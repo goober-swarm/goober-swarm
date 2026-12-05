@@ -159,8 +159,14 @@ ROSTER = [
     oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free"),
     oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
        "openrouter/baidu/ernie-5.5-flash-preview:free"),
-    # TODO: deny Copilot's own tools; `--deny-tool *` is rejected ("Invalid rule format: *"), see PR #4's revert
-    AgentConfig("HONK", "GitHub Copilot CLI", ["copilot", "-p", "{prompt}", "-s"], ["copilot", "login", "--device-code"],
+    # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
+    # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
+    # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
+    # copilot -p "Reply with OK" -s --deny-tool shell --deny-tool write --deny-tool read --deny-tool memory --deny-tool url -> OK
+    AgentConfig("HONK", "GitHub Copilot CLI",
+                ["copilot", "-p", "{prompt}", "-s", "--deny-tool", "shell", "--deny-tool", "write",
+                 "--deny-tool", "read", "--deny-tool", "memory", "--deny-tool", "url"],
+                ["copilot", "login", "--device-code"],
                 "GitHub-native coding, PRs & issue context",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
