@@ -1,0 +1,124 @@
+"""Message handling for SwarmOrchestrator (protocol.py), on the scripted harness.
+
+Standard library only:  python3 -m unittest discover -s orchestrator/tests -v
+"""
+import unittest
+
+from harness import Harness, P
+
+
+class HandlingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_lead_done_in_reply_with_read_is_held(self):
+        """A lead cannot say @DONE in the same turn as a @READ, before seeing the result."""
+        async with Harness(scripts={"BLOOP": ["@READ:a.py\n@DONE:ok", "@DONE:ok"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            await h.handle(tid, "BLOOP", "do it")
+
+            self.assertEqual(t["status"], "RUNNING")
+            self.assertFalse(h.messages(kind="DONE", tid=tid))
+            fb = h.queued("BLOOP")
+            self.assertEqual(len(fb), 1)
+            self.assertIn("print('hi')", fb[0].body)
+            self.assertIn("[DONE HELD]", fb[0].body)
+
+            await h.handle(fb[0])
+            self.assertEqual(t["status"], "DONE")
+
+    async def test_followup_on_reviewed_task_gets_a_new_review(self):
+        """A user follow-up reopens a reviewed task; the next @DONE starts a fresh review."""
+        async with Harness(scripts={
+            "BLOOP": ["@DONE:first version", "@DONE:second version"],
+            "SPLAT": ["@DONE:APPROVED first", "@DONE:APPROVED second"],
+        }) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            t["files"] = ["b.py"]          # a task with work to review
+            h.swarm._save(t)
+
+            await h.handle(tid, "BLOOP", "do it")
+            self.assertTrue(t["reviewed"])
+            self.assertEqual(t["pending_done"], "first version")
+            self.assertEqual(t["status"], "RUNNING")   # held for review, not DONE
+            review1 = h.queued("SPLAT")
+            self.assertEqual(len(review1), 1)
+            self.assertEqual(review1[0].sub, "s1")
+
+            await h.handle(review1[0])                 # reviewer approves
+            self.assertEqual(t["status"], "DONE")
+
+            await h.swarm.continue_task(tid, "one more thing")
+            self.assertNotIn("reviewed", t)            # follow-up cleared the review
+            self.assertEqual(t["status"], "RUNNING")
+            followup = h.queued("BLOOP")
+            self.assertEqual(len(followup), 1)
+
+            await h.handle(followup[0])
+            self.assertTrue(t["reviewed"])             # reviewed afresh
+            self.assertEqual(t["pending_done"], "second version")
+            self.assertEqual(t["status"], "RUNNING")
+            review2 = h.queued("SPLAT")
+            self.assertEqual(len(review2), 1)
+            self.assertEqual(review2[0].sub, "s2")
+
+    async def test_lead_cancel_stops_subtask_and_late_report_is_ignored(self):
+        """@CANCEL:s2 by the lead marks s2 cancelled; a later report from s2's helper is dropped."""
+        async with Harness(names=("BLOOP", "SPLAT"), scripts={
+            "BLOOP": ["@TO:SPLAT|do s1\n@TO:SPLAT|do s2", "@CANCEL:s2"],
+        }) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            await h.handle(tid, "BLOOP", "split work")
+
+            self.assertEqual([s["id"] for s in t["subtasks"]], ["s1", "s2"])
+            assigned = h.queued("SPLAT")
+            self.assertEqual([m.sub for m in assigned], ["s1", "s2"])
+
+            await h.handle(tid, "BLOOP", "cancel s2")
+            self.assertEqual(h.swarm._sub(t, "s2")["status"], "cancelled")
+
+            before = len(h.messages(kind="DONE", tid=tid))
+            late = P.Msg(tid, "SPLAT", "BLOOP", "goal", "@DONE:late report", "s2")
+            await h.handle(late)
+            self.assertEqual(h.swarm._sub(t, "s2")["status"], "cancelled")
+            self.assertEqual(len(h.messages(kind="DONE", tid=tid)), before)
+
+    async def test_message_queued_for_old_lead_goes_to_new_lead(self):
+        """After a reroute changes the lead, a turn still queued for the old lead is reposted to the new one."""
+        async with Harness(names=("BLOOP", "SPLAT"), scripts={"SPLAT": ["@DONE:ok"]}) as h:
+            tid = h.task(lead="BLOOP")
+            t = h.swarm.tasks[tid]
+            h.swarm.agents.agents["BLOOP"].auth_status = "NEEDS_AUTH"   # old lead cannot take a turn
+
+            await h.handle(tid, "BLOOP", "do it")
+            self.assertEqual(t["lead"], "SPLAT")
+            self.assertEqual(len(h.queued("SPLAT")), 1)                 # the rerouted original turn
+
+            old = P.Msg(tid, "USER", "BLOOP", "goal", "message for the old lead")
+            await h.handle(old)
+            moved = h.queued("SPLAT")
+            self.assertEqual(len(moved), 1)
+            self.assertEqual(moved[0].target, "SPLAT")
+            self.assertIn("message for the old lead", moved[0].body)
+            self.assertEqual(h.queued("BLOOP"), [])
+
+    async def test_helper_may_not_cancel(self):
+        """Only the lead cancels: a helper's @CANCEL is refused and its part stays open."""
+        async with Harness(names=("BLOOP", "SPLAT"), scripts={
+            "BLOOP": ["@TO:SPLAT|do s1"],
+            "SPLAT": ["@CANCEL:s1"],
+        }) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            await h.handle(tid, "BLOOP", "split work")
+            assigned = h.queued("SPLAT")
+            self.assertEqual([m.sub for m in assigned], ["s1"])
+
+            await h.handle(assigned[0])
+            self.assertEqual(h.swarm._sub(t, "s1")["status"], "running")
+            feedback = h.queued("SPLAT")
+            self.assertTrue(any("Only the lead cancels parts" in m.body for m in feedback))
+
+
+if __name__ == "__main__":
+    unittest.main()
