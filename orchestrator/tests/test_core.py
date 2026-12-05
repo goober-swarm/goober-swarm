@@ -180,6 +180,11 @@ class AgentCommands(unittest.TestCase):
         blorp = next(a for a in A.ROSTER if a.name == "BLORP")
         self.assertEqual(blorp.cmd, ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"])
 
+    def test_honk_disables_copilots_own_tools(self):
+        """HONK must only use the swarm's @ tags: deny Copilot's own tools in headless mode."""
+        honk = next(a for a in A.ROSTER if a.name == "HONK")
+        self.assertEqual(honk.cmd, ["copilot", "-p", "{prompt}", "-s", "--deny-tool", "*"])
+
 
 def git(cwd, *args):
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)

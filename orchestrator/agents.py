@@ -156,7 +156,10 @@ ROSTER = [
     oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free"),
     oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
        "openrouter/baidu/ernie-5.5-flash-preview:free"),
-    AgentConfig("HONK", "GitHub Copilot CLI", ["copilot", "-p", "{prompt}", "-s"], ["copilot", "login", "--device-code"],
+    # Goobers work only through the swarm's @ tags: deny every Copilot tool, or a headless run uses its own
+    # tools and can get stuck waiting for approval nobody can give. `*` matches all tools (copilot help permissions).
+    AgentConfig("HONK", "GitHub Copilot CLI",
+                ["copilot", "-p", "{prompt}", "-s", "--deny-tool", "*"], ["copilot", "login", "--device-code"],
                 "GitHub-native coding, PRs & issue context",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
