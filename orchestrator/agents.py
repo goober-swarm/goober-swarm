@@ -167,7 +167,10 @@ ROSTER = [
                 "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
                 tier="free", tier_note="Kilo's free models: no login",
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
-    AgentConfig("BLORP", "Mistral Vibe", ["vibe", "-p", "{prompt}", "--max-turns", "8"], ["vibe", "--setup"],
+    # Goobers work only through the swarm's @ tags: switch off every Vibe tool, or a headless run tries one,
+    # waits for an approval nobody can give, and ends with "Stopped: turn_limit". `*` covers all tools and MCP.
+    AgentConfig("BLORP", "Mistral Vibe",
+                ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"], ["vibe", "--setup"],
                 "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
                 key_env="MISTRAL_API_KEY", key_only=True,
                 auth_hint="Paste a Mistral API key (free 'Experiment' plan at console.mistral.ai)."),

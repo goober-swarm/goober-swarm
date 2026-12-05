@@ -169,6 +169,13 @@ class TaskState(unittest.TestCase):
         for k in ("failed", "restart_resume", "lead_reads", "errors"): self.assertEqual(u.get(k), t[k], k)
 
 
+class AgentCommands(unittest.TestCase):
+    def test_blorp_disables_vibes_own_tools(self):
+        """BLORP must only use the swarm's @ tags: a Vibe tool call waits for an approval nobody can give."""
+        blorp = next(a for a in A.ROSTER if a.name == "BLORP")
+        self.assertEqual(blorp.cmd, ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"])
+
+
 def git(cwd, *args):
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
 
