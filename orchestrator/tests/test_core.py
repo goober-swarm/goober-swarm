@@ -113,6 +113,12 @@ class ReadOnlyCommands(unittest.TestCase):
 
 
 class Quotas(unittest.TestCase):
+    def test_classify_verdicts(self):
+        self.assertEqual(A.classify(1, "Unauthorized: invalid API key"), "AUTH")
+        self.assertEqual(A.classify(1, "429 rate limit exceeded"), "RATE")
+        self.assertEqual(A.classify(1, "Maximum context length exceeded"), "CONTEXT")
+        self.assertEqual(A.classify(0, "The answer is 42."), "OK")
+
     def test_quota_is_a_cooldown_for_as_long_as_said(self):
         out = "Individual quota reached. Please upgrade your subscription. Resets in 124h19m19s."
         self.assertEqual(A.classify(1, out), "RATE")
