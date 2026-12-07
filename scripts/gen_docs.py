@@ -25,12 +25,12 @@ SITE = Path(os.environ.get("GOOBER_SITE") or ROOT.parent / "goober-swarm.github.
 ORCH, SRC, OUT = ROOT / "orchestrator", ROOT / "docs-src", SITE / "docs"
 REPO = "https://github.com/goober-swarm/goober-swarm"
 sys.path.insert(0, str(ORCH))
-import agents, browser, protocol  # noqa: E402  (stdlib-only modules)
+import agents, browser, protocol, registry  # noqa: E402  (stdlib-only modules)
 
 # Page order = sidebar order. (file stem, title)
 PAGES = [("index", "Overview"), ("concepts", "How the swarm works"), ("webapp", "The web app"),
          ("goobers", "The Goobers"), ("gooberverse", "The Gooberverse"), ("protocol", "UCP-1 protocol"), ("configuration", "Configuration & security"),
-         ("api", "HTTP API"), ("mcp", "MCP server"), ("development", "Development")]
+         ("providers", "Providers & discovery"), ("api", "HTTP API"), ("mcp", "MCP server"), ("development", "Development")]
 
 esc = html.escape
 
@@ -309,7 +309,10 @@ GEN = {"roster": gen_roster, "cost": gen_cost, "agent_fields": gen_agent_fields,
        "env_file": lambda: "~/" + str(agents.ENV_FILE.relative_to(Path.home())),
        "sessions_file": lambda: "~/" + str(agents.SESSIONS_FILE.relative_to(Path.home())),
        "state_file": lambda: "~/" + str(protocol.STATE_FILE.relative_to(Path.home())),
-       "bid_timeout": lambda: str(protocol.BID_TIMEOUT), "lead_read_budget": lambda: str(protocol.LEAD_READ_BUDGET)}
+       "bid_timeout": lambda: str(protocol.BID_TIMEOUT), "lead_read_budget": lambda: str(protocol.LEAD_READ_BUDGET),
+       "registry_providers": lambda: str(len(registry.CURATED_PROVIDERS)),
+       "registry_models": lambda: str(len(registry.CURATED_MODELS)),
+       "registry_runtimes": lambda: str(len(registry.CURATED_RUNTIMES))}
 
 
 # ---------------------------------------------------------------- page shell
