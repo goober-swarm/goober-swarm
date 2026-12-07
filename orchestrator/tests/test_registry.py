@@ -187,7 +187,10 @@ class TestOpenRouterDiscovery(unittest.TestCase):
             first = reg.discover_openrouter(fetcher=lambda url: payload, limit=500)
             second = reg.discover_openrouter(fetcher=lambda url: payload, limit=30)
             self.assertEqual(len(first), 30)
-            self.assertEqual(second, [])
+            # A capped scan imports the first 30; the next scan can discover the remaining 10.
+            self.assertEqual(len(second), 10)
+            third = reg.discover_openrouter(fetcher=lambda url: payload, limit=30)
+            self.assertEqual(third, [])
 
     def test_invalid_catalogue_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
