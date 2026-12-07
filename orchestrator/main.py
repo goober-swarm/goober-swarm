@@ -187,6 +187,17 @@ async def api_status():
             "registry": agent_mgr.registry.summary()}
 
 
+@app.post("/api/discovery/openrouter")
+async def api_discover_openrouter():
+    """Manually import up to 30 unverified model candidates from OpenRouter's public catalogue."""
+    try:
+        models = await asyncio.to_thread(agent_mgr.registry.discover_openrouter)
+    except (OSError, ValueError, TimeoutError) as e:
+        raise HTTPException(502, f"OpenRouter discovery failed: {e}") from e
+    return {"provider": "openrouter", "discovered": len(models), "models": models,
+            "note": "Candidates remain UNKNOWN and unverified; none are added to the active Goober roster."}
+
+
 @app.post("/api/tasks")
 async def api_submit_task(req: TaskReq):
     """Start a work task. The lead is `lead_agent`, or the best ready Goober when empty. Returns the task id."""
