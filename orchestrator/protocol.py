@@ -82,7 +82,7 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
-GROUP_CAP = {"opencode": 2, "openrouter": 2}   # max concurrent turns on one shared free pool
+GROUP_CAP = {"opencode-pool": 2, "openrouter": 2}   # max concurrent turns per shared provider
 
 # The lead coordinates; it doesn't read the codebase alone. Over this many files (beyond the task's own changed files),
 # its @READs are refused with a hint to @SPLIT the reading, unless no other Goober is available.
@@ -627,9 +627,23 @@ class SwarmOrchestrator:
             and (a.is_available() or a.status == "RUNNING")
 
     def _group(self, name: str) -> str:
+        """Concurrency and rate-limit grouping follows the serving provider, not the CLI/model namespace."""
         a = self.agents.get(name)
-        model = a.config.model if a else ""
-        return model.split("/", 1)[0] if "/" in model else name
+        if not a: return name
+        return a.config.provider_id or (a.config.model.split("/", 1)[0] if "/" in a.config.model else name)
+
+    def _provider_rate_limited(self, name: str, now: Optional[float] = None) -> bool:
+        """A rate limit on one profile temporarily cools every profile using that same provider."""
+        a = self.agents.get(name)
+        if not a: return False
+        provider = self._group(name)
+        now = time.time() if now is None else now
+        for other, state in self.agents.agents.items():
+            other_provider = state.config.provider_id or self._group(other)
+            limited_at = self.stats.get(other, {}).get("limit_at", 0)
+            if other_provider == provider and 0 <= now - limited_at < 900:
+                return True
+        return False
 
     def _busy(self, name: str) -> bool:
         a = self.agents.get(name)
@@ -653,8 +667,12 @@ class SwarmOrchestrator:
 
     def _prescore(self, name: str, text: str) -> float:
         paid = self.settings["paid"] == "last" and self._paid(name)   # spend subscriptions only when needed
+        # A provider-wide cooldown is a strong preference, not a hard ban: if every provider is limited,
+        # the swarm can still try one rather than leaving work stranded.
+        rate_limited = self._provider_rate_limited(name)
         return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
-                + 0.2 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0) - (1.0 if paid else 0))
+                + 0.2 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0)
+                - (0.6 if rate_limited else 0) - (1.0 if paid else 0))
 
     def _load(self, name: str) -> int:
         """How much this Goober has on its plate: its open parts in live tasks, plus a turn running now."""
