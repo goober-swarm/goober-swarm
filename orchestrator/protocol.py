@@ -641,7 +641,7 @@ class SwarmOrchestrator:
         for other, state in self.agents.agents.items():
             other_provider = state.config.provider_id or self._group(other)
             limited_at = self.stats.get(other, {}).get("limit_at", 0)
-            if other_provider == provider and 0 <= now - limited_at < 900:
+            if other_provider == provider and limited_at and 0 <= now - limited_at < 900:
                 return True
         return False
 
