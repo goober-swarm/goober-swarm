@@ -375,9 +375,7 @@ class Registry:
             if not isinstance(row, dict):
                 continue
             upstream_id = row.get("id")
-            if not isinstance(upstream_id, str) or not upstream_id or len(upstream_id) > 240:
-                continue
-            if any(ord(ch) < 32 for ch in upstream_id):
+            if not isinstance(upstream_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}", upstream_id):
                 continue
             model_id = "openrouter/" + upstream_id
             if model_id in self.models:
