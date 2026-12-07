@@ -73,6 +73,21 @@ registered as unverified instead of crashing — a hand-edited roster must never
    benchmark results, approvals), per-provider quota meters, manual scan button, schedule config
    in the settings panel.
 
+## Manual catalogue discovery preview {#discovery-preview}
+
+The first discovery increment is deliberately read-only with respect to the active roster:
+
+- Call `POST /api/discovery/openrouter` to fetch up to 30 entries from OpenRouter's public
+  model catalogue. The scan sends no API key, prompt, or private repository content.
+- New entries are deduplicated and persisted in `~/.config/goober/registry.json`.
+- Every imported entry remains `UNKNOWN` and `verified=false`. Catalogue pricing and modality
+  fields are hints only; they do not establish free-tier eligibility, provider terms, tool support,
+  or model availability.
+- Candidates appear in the registry summary as `discovered_models`; they are not added to the
+  active Goober roster and cannot be selected as free models.
+- This is a manual catalogue import, not the scheduled Goober Scout. Verification, capability
+  probes, benchmarks, approvals, audit history, and configurable scheduling remain future work.
+
 ## Configuration sketch {#configuration}
 
 The issue's `[discovery]` block lands when Milestone 5 ships, adapted to the swarm's real config
