@@ -155,5 +155,46 @@ class TestModelFallbacks(unittest.TestCase):
             self.assertEqual(reg.provider_of_model("openrouter/x/y:free").id, "openrouter")   # prefix rule
 
 
+class TestOpenRouterDiscovery(unittest.TestCase):
+    def test_public_catalogue_adds_only_unverified_candidates(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = R.Registry(Path(td) / "registry.json")
+            payload = json.dumps({"data": [
+                {"id": "vendor/model-new", "name": "New Model", "context_length": 65536,
+                 "pricing": {"prompt": "0", "completion": "0.000001"},
+                 "architecture": {"input_modalities": ["text", "image"]},
+                 "supported_parameters": ["tools"]},
+                {"id": "vendor/model-new-2", "name": "Another", "context_length": "unknown"},
+            ]}).encode()
+            result = reg.discover_openrouter(fetcher=lambda url: payload)
+            self.assertEqual(len(result), 2)
+            model = reg.models["openrouter/vendor/model-new"]
+            self.assertEqual(model.classification, R.UNKNOWN)
+            self.assertFalse(model.verified)
+            self.assertEqual(model.context, 65536)
+            self.assertFalse(model.tools)  # catalogue claims are hints, not capability verification
+            self.assertEqual(model.extra["input_modalities_hint"], ["text", "image"])
+            self.assertEqual(reg.models["openrouter/vendor/model-new-2"].context, 0)
+            loaded = R.Registry(Path(td) / "registry.json")
+            self.assertIn("openrouter/vendor/model-new", loaded.models)
+            self.assertFalse(loaded.models["openrouter/vendor/model-new"].verified)
+
+    def test_discovery_deduplicates_and_caps_candidates(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = R.Registry(Path(td) / "registry.json")
+            rows = [{"id": f"vendor/model-{i}"} for i in range(40)]
+            payload = json.dumps({"data": rows}).encode()
+            first = reg.discover_openrouter(fetcher=lambda url: payload, limit=500)
+            second = reg.discover_openrouter(fetcher=lambda url: payload, limit=30)
+            self.assertEqual(len(first), 30)
+            self.assertEqual(second, [])
+
+    def test_invalid_catalogue_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = R.Registry(Path(td) / "registry.json")
+            with self.assertRaises(ValueError):
+                reg.discover_openrouter(fetcher=lambda url: b'{"unexpected": []}')
+
+
 if __name__ == "__main__":
     unittest.main()
