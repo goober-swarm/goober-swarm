@@ -16,8 +16,9 @@ class FakeAgents:
         return self.agents.get(name)
 
 
-def agent(provider_id, model):
-    return SimpleNamespace(config=SimpleNamespace(provider_id=provider_id, model=model))
+def agent(provider_id, model, cooldown_until=0):
+    return SimpleNamespace(config=SimpleNamespace(provider_id=provider_id, model=model),
+                           cooldown_until=cooldown_until)
 
 
 class TestProviderAwareRouting(unittest.TestCase):
@@ -38,17 +39,20 @@ class TestProviderAwareRouting(unittest.TestCase):
         self.assertEqual(self.swarm._group("LEGACY"), "legacy")
 
     def test_rate_limit_cools_down_other_profiles_on_same_provider(self):
-        self.swarm.stats["POOL_A"] = {"limit_at": 99_900}
+        self.swarm.agents.agents["POOL_A"].cooldown_until = 100_900
         self.assertTrue(self.swarm._provider_rate_limited("POOL_B", now=100_000))
         self.assertFalse(self.swarm._provider_rate_limited("ROUTER", now=100_000))
 
     def test_provider_cooldown_expires_after_fifteen_minutes(self):
-        self.swarm.stats["POOL_A"] = {"limit_at": 99_900}
-        self.assertFalse(self.swarm._provider_rate_limited("POOL_B", now=100_801))
+        self.swarm.agents.agents["POOL_A"].cooldown_until = 100_900
+        self.assertFalse(self.swarm._provider_rate_limited("POOL_B", now=100_901))
 
     def test_missing_rate_limit_timestamp_does_not_cool_provider(self):
-        self.swarm.stats["POOL_A"] = {}
         self.assertFalse(self.swarm._provider_rate_limited("POOL_B", now=100_000))
+
+    def test_long_provider_reset_is_respected(self):
+        self.swarm.agents.agents["POOL_A"].cooldown_until = 200_000
+        self.assertTrue(self.swarm._provider_rate_limited("POOL_B", now=100_000))
 
 
 if __name__ == "__main__":
