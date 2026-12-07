@@ -640,8 +640,11 @@ class SwarmOrchestrator:
         now = time.time() if now is None else now
         for other, state in self.agents.agents.items():
             other_provider = state.config.provider_id or self._group(other)
-            limited_at = self.stats.get(other, {}).get("limit_at", 0)
-            if other_provider == provider and limited_at and 0 <= now - limited_at < 900:
+            # AgentManager owns the authoritative cooldown: it honours Retry-After/reset text and
+            # persists the expiry across restarts. Do not replace a provider's stated reset with
+            # an arbitrary 15-minute window.
+            cooldown_until = getattr(state, "cooldown_until", 0)
+            if other_provider == provider and cooldown_until > now:
                 return True
         return False
 
