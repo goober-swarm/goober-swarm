@@ -183,7 +183,8 @@ async def api_status():
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
-            "env": agent_mgr.env_summary()}
+            "env": agent_mgr.env_summary(),
+            "registry": agent_mgr.registry.summary()}
 
 
 @app.post("/api/tasks")
