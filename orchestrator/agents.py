@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 from db import SwarmDB
 from scrub import Scrubber
+import registry as REG
 
 # CSI / OSC / single-char escape sequences
 ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
@@ -58,6 +59,13 @@ class AgentConfig:
     # (a subscription or paid credits). tier_note says which plan/quota, in a few words.
     tier: str = "free tier"
     tier_note: str = ""
+    # --- registry identity (issue #7): who this Goober is, and what its turns run on. The registry
+    # (registry.py) owns provider/runtime records and cost classification; these ids point into it.
+    runtime_id: str = ""        # RuntimeRecord id; defaults to cmd[0] when empty
+    provider_id: str = ""       # ProviderRecord id: the service that owns auth, quotas and pricing
+    role: str = ""              # specialist role (registry.ROLE_CATALOG): sage, scout, quill, ...
+    avatar: str = ""            # original-artwork avatar concept; never provider logos
+    fallbacks: List[str] = field(default_factory=list)   # model ids to try when the preferred one rotated out
 
     @property
     def api_key_env(self) -> str: return self.key_env or self.requires_env
@@ -122,6 +130,10 @@ def ensure_slim_agent():
 
 
 def oc(name, provider, talents, model, **kw):
+    provider_id = "openrouter" if model.startswith("openrouter/") else "opencode-pool"
+    kw.setdefault("runtime_id", "opencode")
+    kw.setdefault("provider_id", provider_id)
+    kw.setdefault("fallbacks", OC_FALLBACK if provider_id == "opencode-pool" else [])
     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
                        oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
                        auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
@@ -135,30 +147,31 @@ def oc(name, provider, talents, model, **kw):
 AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
 ROSTER = [
     AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
-                session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60,
+                session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60, runtime_id="agy",
+                provider_id="google-antigravity", role="sage",
                 tier="free tier", tier_note="Google account, Antigravity's free quota",
                 auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
                           "to http://localhost:..., paste that URL here to relay it."),
     AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
-                image_args=["-i", "{image}"], tier="free tier",
+                image_args=["-i", "{image}"], tier="free tier", runtime_id="codex", provider_id="openai-codex", role="sage",
                 tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
     # --- OpenCode Console free pool (no key) ---
-    oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free"),
-    oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free"),
-    oc("SNORT", "OpenCode · MiMo V2.6 Flash", "Adversarial edge-case testing", "opencode/mimo-v2.6-flash-free"),
-    oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free"),
-    oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free"),
-    oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True),
-    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True),
-    oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True),
-    oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True),
+    oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free", role="sentinel"),
+    oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free", role="spark"),
+    oc("SNORT", "OpenCode · MiMo V2.6 Flash", "Adversarial edge-case testing", "opencode/mimo-v2.6-flash-free", role="quill"),
+    oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free", role="scout"),
+    oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free", role="scribe"),
+    oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True, role="patch"),
+    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True, role="forge"),
+    oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True, role="oracle"),
+    oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True, role="spark"),
     # --- OpenRouter free models (need OPENROUTER_API_KEY) ---
     oc("GLORP", "OpenCode · OpenRouter Nemotron 3 Ultra", "Heavy reasoning & architecture",
-       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"),
-    oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free"),
+       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", role="atlas"),
+    oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free", role="scribe"),
     oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
-       "openrouter/baidu/ernie-5.5-flash-preview:free"),
+       "openrouter/baidu/ernie-5.5-flash-preview:free", role="scribe"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
@@ -168,6 +181,7 @@ ROSTER = [
                  "--deny-tool", "read", "--deny-tool", "memory", "--deny-tool", "url"],
                 ["copilot", "login", "--device-code"],
                 "GitHub-native coding, PRs & issue context",
+                runtime_id="copilot", provider_id="github-copilot", role="relay",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
                 tier="free tier", tier_note="GitHub Copilot Free (monthly limits); paid Copilot plans for more",
@@ -175,6 +189,7 @@ ROSTER = [
                           "(a free GitHub Copilot plan works)."),
     AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
                 "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
+                runtime_id="kilo", provider_id="kilo", role="forge",
                 tier="free", tier_note="Kilo's free models: no login",
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
     # Goobers work only through the swarm's @ tags: switch off every Vibe tool, or a headless run tries one,
@@ -182,30 +197,36 @@ ROSTER = [
     AgentConfig("BLORP", "Mistral Vibe",
                 ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"], ["vibe", "--setup"],
                 "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
+                runtime_id="vibe", provider_id="mistral", role="spark",
                 key_env="MISTRAL_API_KEY", key_only=True,
                 auth_hint="Paste a Mistral API key (free 'Experiment' plan at console.mistral.ai)."),
     AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
+                runtime_id="grok", provider_id="xai", role="sage",
                 key_env="XAI_API_KEY",
                 tier="free tier", tier_note="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more",
                 auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
     AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
-                "Jira/Confluence-aware development", tier="free tier",
+                "Jira/Confluence-aware development", tier="free tier", runtime_id="acli",
+                provider_id="atlassian-rovo", role="relay",
                 tier_note="Rovo Dev credits on your Atlassian site",
                 auth_hint="Create a Rovo Dev scoped API token at https://go.atlassian.com/rovo-dev-api-token, then "
                           "click Auth and enter your Atlassian email + that token. Your site needs Rovo Dev activated."),
     AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
                 ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development",
+                runtime_id="kiro-cli", provider_id="kiro", role="relay",
                 tier="free tier", tier_note="Kiro Free: 50 credits a month (AWS Builder ID)",
                 auth_hint="Device-code flow with AWS Builder ID (free)."),
     # --- Paid only: no free tier. Only used once you sign in, and by default only when no free Goober fits ---
     AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}"], ["claude", "auth", "login"],
                 "Careful multi-file engineering & code review", tui_cmd=["claude"], max_turns=30,
+                runtime_id="claude", provider_id="anthropic", role="forge",
                 tier="paid", tier_note="Claude Pro/Max subscription or Anthropic API credits; not on Claude Free",
                 key_env="ANTHROPIC_API_KEY",
                 auth_hint="Click Auth, open the link, sign in with a Claude Pro or Max account and paste the code it "
                           "shows back here. Or save ANTHROPIC_API_KEY (pay per token)."),
     AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "-x", "{prompt}"], ["amp", "login"],
-                "Agentic coding with frontier models", tui_cmd=["amp"],
+                "Agentic coding with frontier models", tui_cmd=["amp"], runtime_id="amp",
+                provider_id="sourcegraph-amp", role="forge",
                 tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
                 key_env="AMP_API_KEY",
                 auth_hint="Click Auth and sign in at ampcode.com (paste the URL or code it shows here), "
@@ -216,6 +237,7 @@ ROSTER = [
                                        "--no-venice-prompt", "-q", "-f", "raw", "--", "{prompt}"],
                 [], "Private open models (DeepSeek, Qwen, GLM), uncensored",
                 model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY", key_only=True,
+                runtime_id="venice", provider_id="venice", role="scout",
                 tier="paid", tier_note="Venice API credits (pay per token, DIEM or USDC); no free tier",
                 auth_hint="Paste your Venice API key (create one at venice.ai/settings/api and add credits). To change the "
                           "model, set a model override for VEEP (any id from `venice models`)."),
@@ -408,6 +430,9 @@ class AgentManager:
     def __init__(self, ws_dir: str, db: SwarmDB):
         self.on_settle = None   # callback(name, verdict) after every turn: the orchestrator's usage meter
         self.ws_dir, self.db = ws_dir, db
+        self.registry = REG.Registry()   # providers/models/runtimes/roles (issue #7); curated + discovered
+        self.registry.probe_local()      # detect Ollama / llama.cpp: LOCAL providers become visible when present
+        self._validate_roster()
         self.live_models: set = set()
         self._models_at = 0.0
         self._migrate_env()
@@ -635,11 +660,38 @@ class AgentManager:
             self.get(n).note(f"[ENV] {key} {'saved' if val else 'cleared'} -> verifying…", "33")
         if affected: asyncio.create_task(_reverify())
 
+    def _validate_roster(self):
+        """Every Goober must point at known registry records; unknown ids get registered as unverified
+        (permissive on purpose: a hand-edited ROSTER entry or custom provider must never crash the swarm)."""
+        for c in ROSTER:
+            rid = c.runtime_id or c.cmd[0]
+            if rid not in self.registry.runtimes:
+                self.registry.add_runtime(REG.RuntimeRecord(id=rid, name=rid, verified=False))
+            if c.provider_id and c.provider_id not in self.registry.providers:
+                self.registry.add_provider(REG.ProviderRecord(id=c.provider_id, name=c.provider.split("\u00b7")[0].strip(),
+                                                              protocol="cli", verified=False))
+            if c.model and c.model not in self.registry.models:
+                self.registry.add_model(REG.ModelRecord(id=c.model, provider_id=c.provider_id or "unknown",
+                                                        classification=(REG.PAID if c.tier == "paid" else REG.UNKNOWN),
+                                                        logs_prompts=c.logs_prompts))
+            if c.role and c.role not in REG.ROLES:
+                c.role = ""   # a typo must not show up as a broken role in the dex
+
+    def _record_usage(self, a: AgentState, verdict: str):
+        """One row per finished turn: the provider/model ledger the quota-aware scheduler builds on (issue 6)."""
+        try:
+            model = self.model_for(a)
+            prov = self.registry.provider_of_model(model)
+            self.db.record_usage((a.config.provider_id or (prov.id if prov else "")) or a.config.provider,
+                                 model, verdict, a.last_tokens)
+        except Exception:
+            pass
+
     def model_for(self, a: AgentState) -> str:
         m = self.read_env_file().get(f"{a.config.name}_MODEL") or a.config.model
         live = self.live_models
         if live and m.startswith("opencode/") and m not in live:  # rotated out of the free pool
-            return next((f for f in OC_FALLBACK if f in live), m)
+            return next((f for f in (a.config.fallbacks or OC_FALLBACK) if f in live), m)
         return m
 
     async def refresh_models(self, force: bool = False) -> set:
@@ -698,6 +750,13 @@ class AgentManager:
             elif not self.has_required_env(a): d["status"] = "NEEDS_KEY"
             if a.config.model:
                 d["model"] = self.model_for(a)
+            # registry identity (issue 9): the dex can show provider, runtime, role and cost class
+            prov = self.registry.providers.get(a.config.provider_id)
+            d["runtime_id"] = a.config.runtime_id or a.config.cmd[0]
+            d["provider_id"] = a.config.provider_id
+            d["role"] = a.config.role
+            d["classification"] = prov.classification if prov else REG.UNKNOWN
+            d["provider_verified"] = bool(prov and prov.verified)
             out.append(d)
         return out
 
@@ -954,6 +1013,7 @@ class AgentManager:
 
     def _settle(self, a: AgentState, name: str, verdict: str, out: str, code: Optional[int]) -> Tuple[str, str]:
         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
+        self._record_usage(a, verdict)
         if self.on_settle:
             try: self.on_settle(name, verdict)
             except Exception: pass
