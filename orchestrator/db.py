@@ -33,6 +33,10 @@ class SwarmDB:
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, sender TEXT, target TEXT, kind TEXT, body TEXT
                 );
+                CREATE TABLE IF NOT EXISTS usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, provider TEXT, model TEXT,
+                    verdict TEXT, tokens INTEGER DEFAULT 0
+                );
             """)
             for table, col, ddl in MIGRATIONS:
                 if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
@@ -106,6 +110,28 @@ class SwarmDB:
         with self._conn() as c:
             c.execute("DELETE FROM tasks WHERE id=?", (tid,))
             c.execute("DELETE FROM messages WHERE task_id=?", (tid,))
+
+    def record_usage(self, provider: str, model: str, verdict: str, tokens: int = 0):
+        """One finished turn's provider/model ledger row: the quota-aware scheduler's raw data (issue 6)."""
+        with self._conn() as c:
+            c.execute("INSERT INTO usage (ts, provider, model, verdict, tokens) VALUES (?,?,?,?,?)",
+                      (time.time(), provider or "", model or "", verdict, max(0, int(tokens or 0))))
+
+    def usage_summary(self, hours: float = 24.0) -> Dict[str, dict]:
+        """Per-provider rollup over a window: turns, outcomes and tokens. Quotas live per provider."""
+        since = time.time() - hours * 3600
+        with self._conn() as c:
+            rows = c.execute("""SELECT provider, model, verdict, COUNT(*) AS turns, SUM(tokens) AS tokens
+                                FROM usage WHERE ts > ? GROUP BY provider, model, verdict""", (since,)).fetchall()
+        out: Dict[str, dict] = {}
+        for r in rows:
+            d = out.setdefault(r["provider"] or "?", {"models": {}, "turns": 0, "tokens": 0, "errors": 0})
+            m = d["models"].setdefault(r["model"] or "?", {"turns": 0, "tokens": 0, "verdicts": {}})
+            m["turns"] += r["turns"]; m["tokens"] += r["tokens"] or 0
+            m["verdicts"][r["verdict"]] = m["verdicts"].get(r["verdict"], 0) + r["turns"]
+            d["turns"] += r["turns"]; d["tokens"] += r["tokens"] or 0
+            if r["verdict"] in ("ERROR", "AUTH", "RATE", "TIMEOUT"): d["errors"] += r["turns"]
+        return out
 
     def load_stats(self) -> Dict[str, dict]:
         with self._conn() as c:
