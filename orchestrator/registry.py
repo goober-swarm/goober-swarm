@@ -20,7 +20,7 @@ ship with verified=False and UNKNOWN classification on purpose: candidates, not 
 
 Standard library only, like the rest of the orchestrator.
 """
-import json, shutil, time
+import json, re, shutil, time, urllib.request
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -340,6 +340,81 @@ class Registry:
         """Classifications the swarm may treat as usable now (never UNKNOWN as free)."""
         return [FREE_RECURRING, FREE_LIMITED, LOCAL]
 
+    # ---------- safe, manual discovery (issue 7.4) ----------
+    def discover_openrouter(self, fetcher=None, limit: int = 30) -> List[dict]:
+        """Import unknown candidates from OpenRouter's public catalogue; never verify or activate them.
+
+        This deliberately does not send credentials or prompts. Public catalogue metadata is only
+        a lead: every imported model remains UNKNOWN/unverified until official terms, pricing and
+        capabilities are independently checked.
+        """
+        limit = max(1, min(int(limit), 30))
+        url = "https://openrouter.ai/api/v1/models"
+        if fetcher is None:
+            req = urllib.request.Request(url, headers={"Accept": "application/json",
+                                                       "User-Agent": "GooberSwarm-discovery/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as response:
+                payload = response.read(4 * 1024 * 1024 + 1)
+        else:
+            payload = fetcher(url)
+        if isinstance(payload, str):
+            payload = payload.encode("utf-8")
+        if not isinstance(payload, bytes) or len(payload) > 4 * 1024 * 1024:
+            raise ValueError("OpenRouter catalogue response is invalid or exceeds 4 MiB")
+        try:
+            rows = json.loads(payload).get("data")
+        except (ValueError, AttributeError, TypeError):
+            raise ValueError("OpenRouter catalogue returned invalid JSON") from None
+        if not isinstance(rows, list):
+            raise ValueError("OpenRouter catalogue is missing its data list")
+
+        discovered = []
+        for row in rows:
+            if len(discovered) >= limit:
+                break
+            if not isinstance(row, dict):
+                continue
+            upstream_id = row.get("id")
+            if not isinstance(upstream_id, str) or not upstream_id or len(upstream_id) > 240:
+                continue
+            if any(ord(ch) < 32 for ch in upstream_id):
+                continue
+            model_id = "openrouter/" + upstream_id
+            if model_id in self.models:
+                continue
+            context = row.get("context_length")
+            if not isinstance(context, int) or isinstance(context, bool) or not 1 <= context <= 10_000_000:
+                context = 0
+            name = row.get("name")
+            if not isinstance(name, str):
+                name = ""
+            name = name[:200]
+            pricing = row.get("pricing")
+            if not isinstance(pricing, dict):
+                pricing = {}
+            safe_pricing = {}
+            for key in ("prompt", "completion", "request", "image"):
+                value = pricing.get(key)
+                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                    safe_pricing[key] = str(value)[:80]
+            architecture = row.get("architecture")
+            modalities = architecture.get("input_modalities", []) if isinstance(architecture, dict) else []
+            safe_modalities = [x[:40] for x in modalities[:12] if isinstance(x, str)] if isinstance(modalities, list) else []
+            record = ModelRecord(
+                id=model_id, provider_id="openrouter", classification=UNKNOWN, verified=False,
+                context=context,
+                note="Discovered from public catalogue; pricing, terms, access and capabilities are unverified.",
+                extra={"discovery_source": "openrouter-public-models", "upstream_id": upstream_id,
+                       "display_name": name, "pricing_hint": safe_pricing,
+                       "input_modalities_hint": safe_modalities, "discovered_at": _now()})
+            self.models[model_id] = record
+            discovered.append({"id": model_id, "name": name, "context": context,
+                               "classification": UNKNOWN, "verified": False,
+                               "pricing_hint": safe_pricing, "input_modalities_hint": safe_modalities})
+        if discovered:
+            self.save()
+        return discovered
+
     # ---------- local providers (issue 2.1: local inference is first-class) ----------
     def probe_local(self) -> List[str]:
         """Detect local runtimes that exist on this machine. Only DETECTS: never advertises models
@@ -360,9 +435,13 @@ class Registry:
         provs = {pid: {"name": p.name, "classification": p.classification, "verified": p.verified,
                        "health": p.health, "auth": p.auth.split(":")[0], "models": len(self.models_by_provider(pid))}
                  for pid, p in self.providers.items()}
+        discovered = [{"id": m.id, "provider_id": m.provider_id, "name": m.extra.get("display_name", ""),
+                       "classification": m.classification, "verified": m.verified,
+                       "discovered_at": m.extra.get("discovered_at", 0)}
+                      for m in self.models.values() if m.extra.get("discovery_source")]
         return {"providers": provs,
                 "models": len(self.models), "runtimes": len(self.runtimes),
-                "roles": ROLE_CATALOG}
+                "discovered_models": discovered[-30:], "roles": ROLE_CATALOG}
 
 
 def role_of(name: str) -> dict:
