@@ -495,13 +495,15 @@
   <div class="dexhead">
     <div class="lens"></div>
     <div style="flex:1;min-width:180px"><h2>GOOBER-DEX <a class="q" data-doc="webapp.html#terminals-tab" ></a></h2><div class="meta" id="dexmeta"></div></div>
-    <input id="dexq" placeholder="Search name, talent, model…" oninput="dexFilter()">
+    <input id="dexq" type="search" name="goober-search" autocomplete="off" data-1p-ignore data-lpignore="true"
+      placeholder="Search name, talent, model…" oninput="dexFilter()">
     <span class="dexf" id="dexf"></span>
     <select id="dexsort" onchange="dexFilter()" title="Sort">
       <option value="no">№ order</option><option value="rel">Most reliable</option><option value="speed">Fastest</option>
       <option value="fuel">Most fuel</option><option value="xp">Most experienced</option></select>
   </div>
   <div class="terms" id="terms"></div>
+  <div class="meta" id="dexnone" style="display:none;text-align:center;padding:18px"></div>
 </div>
 </div>
 <div class="pane" id="pane-scout">
@@ -772,7 +774,7 @@ async function authGoober(n) {
     <div class="meta">${a.key_only ? esc(a.auth_hint || '') : `Use an API key (<code>${esc(a.key_env)}</code>) instead of signing in with ${esc(a.provider)}'s login, e.g. to pay per use.`}</div>
     ${saved ? `<div class="row"><span class="online">● ${esc(a.key_env)} saved</span> <code>${esc(saved)}</code>
       <button class="mini sec" onclick="saveKey('${n}', true)">Remove</button></div>` : ''}
-    <div class="row"><input type="password" id="keyin" autocomplete="off" style="flex:1"
+    <div class="row"><input type="password" id="keyin" name="api-key" autocomplete="new-password" data-1p-ignore data-lpignore="true" style="flex:1"
         placeholder="${saved ? 'Paste a new key to replace it' : 'Paste the API key'}" onkeydown="if(event.key==='Enter')saveKey('${n}')">
       <button class="mini" onclick="saveKey('${n}')">Save key</button></div>
     <div class="meta">Saved only in this VM (~/.config/goober/.env), never shown to a Goober or a friend's swarm.
@@ -876,7 +878,7 @@ function makeCard(a) {
       <a id="url-${n}" target="_blank" rel="noopener"></a>
       <button class="mini warn" id="code-${n}" style="display:none" title="Copy the login code"
         onclick="copyText(this.dataset.code, 'Copied code ' + this.dataset.code)"></button>
-      <input id="in-${n}" type="${a.has_tui ? 'text' : 'password'}" placeholder="${a.has_tui ? 'Chat with the session, or paste a code / localhost callback URL → Enter' : 'Paste API key / auth code / http://localhost callback URL → Enter'}"
+      <input id="in-${n}" type="${a.has_tui ? 'text' : 'password'}" name="in-${n}" autocomplete="${a.has_tui ? 'off' : 'new-password'}" data-1p-ignore placeholder="${a.has_tui ? 'Chat with the session, or paste a code / localhost callback URL → Enter' : 'Paste API key / auth code / http://localhost callback URL → Enter'}"
         onkeydown="if(event.key==='Enter')smartSend('${n}')" />
       <button class="mini" onclick="smartSend('${n}')">Send</button>
     </div>
@@ -1234,6 +1236,13 @@ function dexFilter() {
     c.style.display = DEXF[dexFilt](a) && (!qv || hay.includes(qv)) ? '' : 'none';
     c.style.order = k;
   });
+  // Never an empty list without a reason: say what hides the Goobers and how to show them again.
+  const shown = last.agents.filter(a => $(`c-${a.name}`) && $(`c-${a.name}`).style.display !== 'none').length;
+  const why = [qv ? `the search “${esc($('dexq').value)}”` : '', dexFilt !== 'all' ? `the “${esc(dexFilt)}” filter` : '']
+    .filter(Boolean).join(' and ');
+  $('dexnone').style.display = shown || !last.agents.length ? 'none' : '';
+  if (!shown && last.agents.length) $('dexnone').innerHTML = `No Goober matches ${why || 'this view'}. ` +
+    `<button class="mini" onclick="$('dexq').value='';dexFilt='all';dexFilter()">Show all ${last.agents.length}</button>`;
   $('dexf').innerHTML = Object.keys(DEXF).map(f => `<button class="${f === dexFilt ? 'on' : ''}" onclick="dexFilt='${f}';dexFilter()">${f} ${last.agents.filter(DEXF[f]).length}</button>`).join(' ');
 }
 
@@ -1565,7 +1574,7 @@ function renderTg(d) {
     return;
   }
   b.innerHTML = `<div>1. In Telegram, talk to <a href="https://t.me/BotFather" target="_blank" rel="noopener" style="color:#58a6ff">@BotFather</a>: send <code>/newbot</code>, pick a name, and copy the token it gives you.</div>
-    <div class="row"><input type="password" id="tgtok" placeholder="2. Paste the bot token here (123456789:AAE…)" autocomplete="off" onkeydown="if(event.key==='Enter')tgSave()">
+    <div class="row"><input type="password" id="tgtok" name="telegram-token" placeholder="2. Paste the bot token here (123456789:AAE…)" autocomplete="new-password" data-1p-ignore onkeydown="if(event.key==='Enter')tgSave()">
       <button class="mini" onclick="tgSave()">Connect</button></div>
     <div>The token stays in this VM; no Goober and no friend's swarm ever sees it.</div>`;
 }
