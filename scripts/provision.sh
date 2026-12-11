@@ -119,6 +119,57 @@ WantedBy=multi-user.target
 INNER_EOF
 sudo systemctl enable goober-egress.service
 
+# Sandboxed commands (#33): with Settings → Sandbox on, a Goober's @RUN/@SERVE runs as goober-task (no login, no
+# home, no groups, no sudo) in bubblewrap, on a private copy of the repo, from root-owned files in the image. Only
+# aiuser may talk to it (the socket's folder is goober-task:aiuser 0750, and the runner checks SO_PEERCRED). Its own
+# delegated cgroup gives every sandbox memory, CPU and process limits; without it the runner refuses to run anything.
+sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin goober-task
+for f in task_runner.py task_transfer.py sandbox_inner.py repo_snapshot.py seccomp_policy.py sandbox_cgroup.py; do
+  sudo install -o root -g root -m 0644 "/tmp/goober-task/$f" "/usr/local/lib/goober/$f"
+done
+rm -rf /tmp/goober-task
+echo "d /run/goober-task 0750 goober-task aiuser -" | sudo tee /etc/tmpfiles.d/goober-task.conf >/dev/null
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-task.service >/dev/null
+[Unit]
+Description=Goober task runner (sandboxed @RUN and @SERVE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=goober-task
+Group=goober-task
+ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/task_runner.py --socket /run/goober-task/runner.sock --client aiuser
+Environment="GOOBER_TASK_STATE=/var/lib/goober-task"
+Environment="GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/goober-task.service"
+StateDirectory=goober-task
+StateDirectoryMode=0700
+Delegate=cpu memory pids
+DelegateSubgroup=manager
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+# Aggregate ceilings for every sandbox together (each one also has its own cgroup limits).
+MemoryHigh=4G
+MemoryMax=5G
+TasksMax=2600
+CPUQuota=300%
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-task.service
+
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-headless.service >/dev/null
 [Unit]
 Description=Shared Headless Chrome Daemon for AI Agents
