@@ -573,7 +573,8 @@ class SwarmOrchestrator:
         """A failed turn in plain words (the raw CLI tail is often just its banner)."""
         m = f" ({model})" if model else ""
         if verdict == "TIMEOUT":
-            return f"⌛ {name} didn't answer within {timeout or '?'}s{m}. Free model pools are sometimes slow or queued; someone else takes over."
+            return (f"⌛ {name} went quiet for {timeout or '?'}s{m} (or ran past {(timeout or 0) * 4 or '?'}s in all). Free "
+                    f"model pools are sometimes slow or queued; someone else takes over.")
         if verdict == "RATE": return f"⛽ {name} hit its free-tier rate limit{m}; it rests for 15 min."
         if verdict == "AUTH": return f"🔑 {name} is signed out: sign it in on the Terminals tab."
         if verdict == "CONTEXT": return f"{name}'s conversation got too long; it starts a fresh one."

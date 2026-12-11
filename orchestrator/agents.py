@@ -10,6 +10,7 @@ import registry as REG
 
 # CSI / OSC / single-char escape sequences
 ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
+HARD_FACTOR = 4   # a turn that keeps producing output may run this many times its idle timeout in all
 URL_RE = re.compile(r"https?://[^\s<>\"']+")
 _OSC8 = r"\x1B\]8;[^;\x07\x1B]*;{}(?:\x07|\x1B\\)"
 OSC8_SPAN_RE = re.compile(_OSC8.format(r"(https?://[^\x07\x1B\s]+)") + r"(.*?)" + _OSC8.format(""), re.S)
@@ -395,10 +396,12 @@ class AgentState:
     _answer_tail: str = ""
     _answered: set = field(default_factory=set)  # auto-answers fire once per interactive session
     turn_started: float = 0.0     # for the usage meter: model time per request
+    last_activity: float = 0.0    # last output from its CLI: a turn times out when it goes quiet, not when it's long
     last_tokens: int = 0          # tokens the last turn used, when the CLI reports it (OpenCode, Codex)
 
     def push_bytes(self, data: bytes):
         if not data: return
+        self.last_activity = time.time()
         self.buf.append(data)
         # Track the last URL printed, for the clickable link under the terminal (see last_url)
         raw = data.decode("utf-8", errors="replace")
@@ -618,7 +621,7 @@ class AgentManager:
         self._show_prompt(a, prompt)
         try:
             sess = await self._ensure_session(a, cwd)
-            r = await sess.turn(prompt, timeout)
+            r = await self._while_active(a, sess.turn(prompt, timeout * HARD_FACTOR), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
             self.close_session(a)
             return "TIMEOUT", ""
@@ -658,6 +661,7 @@ class AgentManager:
 
         async def _stdout():
             while line := await p.stdout.readline():
+                a.last_activity = time.time()   # every event counts as progress, shown or not
                 try:
                     ev = json.loads(line)
                 except ValueError:
@@ -683,7 +687,7 @@ class AgentManager:
                 errs.append(txt)
                 a.push_bytes(b"\x1b[31m" + _crlf(txt) + b"\x1b[0m")
         try:
-            await asyncio.wait_for(asyncio.gather(_stdout(), _stderr(), p.wait()), timeout)
+            await self._while_active(a, asyncio.gather(_stdout(), _stderr(), p.wait()), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
             self._kill(p)
             return "TIMEOUT", ""
@@ -1124,7 +1128,8 @@ class AgentManager:
                 return "ERROR", str(e)
             pump = self._pump(a, mfd, chunks)
             try:
-                code = await asyncio.wait_for(p.wait(), timeout=timeout)
+                if oneshot: code = await asyncio.wait_for(p.wait(), timeout=timeout)   # pings and bids: strict
+                else: code = await self._while_active(a, p.wait(), timeout, timeout * HARD_FACTOR)
             except asyncio.TimeoutError:
                 self._kill(p)
                 await p.wait()
@@ -1141,6 +1146,26 @@ class AgentManager:
                 verdict = "AUTH"   # it started an interactive login and waited for it (amp without a login does this)
             a.note(f"[EXIT {code} -> {verdict}]", "32" if verdict == "OK" else "31")
             return self._settle(a, name, verdict, out, code)
+
+    @staticmethod
+    async def _while_active(a: AgentState, aw, idle: float, hard: float):
+        """Await `aw` while the Goober keeps producing output: TimeoutError after `idle` seconds without any (it hung,
+        or its free pool queued us), or after `hard` seconds in all. A slow model that is still streaming or working
+        through steps is not cut off at `idle` and its turn is not thrown away."""
+        task = asyncio.ensure_future(aw)
+        start = time.time()
+        a.last_activity = start
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=min(2.0, idle))
+                if done: return task.result()
+                now = time.time()
+                if now - a.last_activity > idle or now - start > hard: raise asyncio.TimeoutError
+        finally:
+            if not task.done():
+                task.cancel()
+                try: await task
+                except BaseException: pass
 
     def _settle(self, a: AgentState, name: str, verdict: str, out: str, code: Optional[int]) -> Tuple[str, str]:
         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
