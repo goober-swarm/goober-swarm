@@ -23,6 +23,13 @@ works everywhere, and a login lasts 30 days. Settings → Swarm password changes
 
 A fresh VM disk (rebuild, reset-state) also starts without a password.
 
+**Token leaked?** Scripts and MCP clients use a bearer token (`auth_cli.py show-token` shows it). If it ended up somewhere
+it shouldn't, make a new one. The old token stops working and every browser login ends; your password stays the same:
+
+```bash
+./vm.sh ssh -t 'cd /mnt/orchestrator && python3 auth_cli.py rotate-token'
+```
+
 ## Logging in to the VM {#login}
 
 ```bash
