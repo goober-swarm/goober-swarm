@@ -205,6 +205,11 @@ def oc(name, provider, talents, model, **kw):
 
 
 AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
+# Codex's own shell is turned off: in `codex exec` it runs in a read-only sandbox, so a Goober that used it instead of
+# the @ tags got "read-only filesystem" errors and blocked (task-1797017927608). approval_policy=never stops the
+# "this thread asks a human for approval" banner a non-interactive run can't answer.
+CODEX_EXEC = ["codex", "exec", "--skip-git-repo-check", "--disable", "shell_tool", "--disable", "unified_exec",
+              "-c", "approval_policy=never"]
 ROSTER = [
     AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
                 session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60, runtime_id="agy",
@@ -212,7 +217,7 @@ ROSTER = [
                 tier="free tier", tier_note="Google account, Antigravity's free quota",
                 auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
                           "to http://localhost:..., paste that URL here to relay it."),
-    AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
+    AgentConfig("CHONK", "Codex CLI", CODEX_EXEC + ["{prompt}"], ["codex", "login", "--device-auth"],
                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
                 image_args=["-i", "{image}"], tier="free tier", runtime_id="codex", provider_id="openai-codex", role="sage",
                 tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
