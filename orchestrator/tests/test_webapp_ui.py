@@ -38,6 +38,11 @@ class WebAppUIContract(unittest.TestCase):
         # #67: without it phones lay the page out at ~980px and no small-screen rule applies.
         self.assertIn('<meta name="viewport" content="width=device-width, initial-scale=1"', self.html)
 
+    def test_auth_wait_message_uses_current_page_address(self):
+        wait_message = self.script.split("wait: ", 1)[1].split("\\n", 1)[0]
+        self.assertIn("location.origin", wait_message)
+        self.assertNotIn("http://127.0.0.1:5700", wait_message)
+
     def test_every_tab_has_a_restorable_hash_and_back_works(self):
         # #68: #scout fell back to Tasks on reload; tab changes replaced history so Back left the app.
         for h in ("'#tasks'", "'#chat'", "'#terms'", "'#goobers'", "'#scout'", "'#verse'"):
