@@ -807,6 +807,12 @@ async function loadGit() {
     ...d.repos.map(r => `<div class="${r.active ? 'on' : ''}"><b>${esc(r.name)}</b><span class="u" title="${escA(r.url)}">${esc(r.url)} · ${esc(r.branch)}</span>
       ${r.active ? '<span class="meta">active</span>' : `<button class="mini sec" onclick="useRepo('${escA(r.name)}')">Use</button>`}</div>`)].join('');
 }
+// Escape closes the topmost open dialog (the ask() dialog handles its own keys first).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || $('askdlg').classList.contains('open')) return;
+  const open = [...document.querySelectorAll('#gitdlg.open, #setdlg.open, #keydlg.open')];
+  if (open.length) { open[open.length - 1].classList.remove('open'); e.preventDefault(); }
+});
 function openGit() { $('gitdlg').classList.add('open'); loadGit(); }
 async function ghLogin() {
   const d = await api('/api/git/auth', {});
