@@ -648,7 +648,7 @@ function setServiceAuthMode(mode) {
     setup: 'Welcome! Choose a password for your swarm (10 or more characters). You\'ll use it on your other devices too.',
     login: 'Enter your swarm password.',
     token: 'Enter a service token: run ./vm.sh ssh -t \'cd /mnt/orchestrator && python3 auth_cli.py show-token\' on the computer the swarm runs on.',
-    wait: 'This swarm has no password yet. Open it on the computer it runs on (http://127.0.0.1:5700) to choose one.',
+      wait: 'This swarm has no password yet. Open it on the computer it runs on (' + location.origin + ') to choose one.',
   }[mode];
   $('serviceAuthTitle').textContent = mode === 'setup' ? 'Set up Goober Swarm' : 'Goober Swarm login';
   $('serviceAuthText').textContent = text;

@@ -135,6 +135,7 @@ SLIM_PREFIXES = ("groq/",)
 SLIM_AGENT = "goober-slim"
 GOOBER_AGENT = "goober"
 OC_CONFIG = Path.home() / ".config" / "opencode" / "opencode.json"
+KILO_CONFIG = Path.home() / ".config" / "kilo" / "kilo.jsonc"   # Kilo is an OpenCode fork: same agent settings
 
 
 def slim_args(model: str) -> List[str]:
@@ -164,6 +165,7 @@ def ensure_slim_agent():
                   "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "external_directory": "deny",
                                  "doom_loop": "deny"},
                   "prompt": want["prompt"]}
+        _ensure_kilo_agent(goober)
         if (cfg.get("agent") or {}).get(SLIM_AGENT) == want and cfg["agent"].get(GOOBER_AGENT) == goober: return
         cfg.setdefault("agent", {})[SLIM_AGENT] = want
         cfg["agent"][GOOBER_AGENT] = goober
@@ -171,6 +173,19 @@ def ensure_slim_agent():
         OC_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
     except (OSError, ValueError) as e:
         print(f"opencode slim agent: {e}")
+
+
+def _ensure_kilo_agent(goober: dict):
+    """The same `goober` agent for Kilo (ZONK): without it, Kilo reaches for its own shell tool, the headless run
+    auto-rejects it and ends with an error, and the lead's turn is lost. A config with comments is left alone."""
+    try:
+        cfg = json.loads(KILO_CONFIG.read_text()) if KILO_CONFIG.exists() else {"$schema": "https://app.kilo.ai/config.json"}
+        if (cfg.get("agent") or {}).get(GOOBER_AGENT) == goober: return
+        cfg.setdefault("agent", {})[GOOBER_AGENT] = goober
+        KILO_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        KILO_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
+    except (OSError, ValueError) as e:
+        print(f"kilo goober agent: {e}")
 
 
 def oc(name, provider, talents, model, **kw):
@@ -836,6 +851,9 @@ class AgentManager:
         model = self.model_for(a)
         cmd = [part.replace("{prompt}", prompt).replace("{model}", model) for part in template]
         if a.config.cmd[0] == "opencode": cmd[2:2] = slim_args(model)    # opencode run --agent goober-slim …
+        elif a.config.cmd[:2] == ["kilo", "run"]:
+            ensure_slim_agent()
+            cmd[2:2] = ["--agent", GOOBER_AGENT]                             # kilo run --agent goober …
         return cmd + self._image_args(a, images), env
 
     @staticmethod
