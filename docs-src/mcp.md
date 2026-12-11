@@ -15,7 +15,7 @@ Streamable HTTP is at `/mcp`; legacy SSE clients use `http://127.0.0.1:5762/sse`
 Connect through the host's forwarded loopback URL shown above; a Tailscale hostname/IP is not an accepted MCP
 origin. This is a browser/DNS-rebinding guard, **not client authentication**: a non-browser client can supply its
 own Host and Origin headers. The MCP listener binds to all guest interfaces, so tailnet network access is still
-possible; treat every tailnet member as trusted. The **Copy MCP JSON** button in the web app copies the snippet.
+possible; treat every tailnet member as trusted. The **Copy MCP JSON** button (web app → ⚙ Settings → AI clients) copies the snippet.
 
 ## Tools {#tools}
 
