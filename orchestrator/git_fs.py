@@ -190,12 +190,12 @@ class WorkspaceManager:
                 "added twice), then @GIT:SYNC to carry on.")
 
     def _is_self(self, repo: Path = None) -> bool:
-        """The active repo is Goober Swarm itself: main-only, every push gated (issue #14, H1)."""
+        """The active repo is Goober Swarm itself: every push gated, to a goober/ branch with a pull request (#14, H1)."""
         return selfdev.is_self_repo(self._git(["remote", "get-url", "origin"], cwd=repo)[1])
 
     def _push_synced(self, gh: dict, branch: str, what: str) -> str:
         if self._is_self():
-            return f"[GIT OK] {what}. Not pushed: this repo is main-only and gated, so @GIT:COMMIT to test and push."
+            return f"[GIT OK] {what}. Not pushed: every push here is gated, so @GIT:COMMIT to test, push and open the PR."
         protected = branch in (gh["default"], "main", "master")
         rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
         return f"[GIT OK] {what}" + (f"; pushed.\n{push[-300:]}" if rc == 0 else f"; push failed: {push[-400:]}")
@@ -244,13 +244,31 @@ class WorkspaceManager:
             return self._conflict_report(branch, f"{remote}/{base}", conflicts.split())
         return self._push_synced(gh, branch, f"Rebased {branch} onto {remote}/{base} ({behind.strip()} new commit(s) from there)")
 
+    def _self_pr(self, branch: str, title: str, body: str = "") -> Tuple[bool, str]:
+        """The pull request for a gated goober/ branch of Goober Swarm itself, into main: opened, or the open one."""
+        if not branch.startswith("goober/"): return False, f"{branch} is not a goober/ branch"
+        rc, out = self._gh(["pr", "list", "--repo", selfdev.SELF_REPO, "--head", branch, "--state", "open",
+                            "--json", "url", "--jq", ".[0].url"], timeout=60)
+        if rc == 0 and out.strip().startswith("https://"): return True, out.strip().splitlines()[0]
+        rc, out = self._gh(["pr", "create", "--repo", selfdev.SELF_REPO, "--head", branch, "--base", "main",
+                            "--title", title[:200], "--body", (body.strip() + "\n\n" if body.strip() else "")
+                            + "_Opened by Goober Swarm. Its commits passed the pre-push gate (compileall + the full "
+                              "unit suite in a fresh clone). A person reviews and merges; Goobers never push main._"],
+                           timeout=90)
+        url = re.search(r"https://github\.com/\S+/pull/\d+", out)
+        return (True, url.group(0)) if url else (False, out.strip()[-400:])
+
     def open_pr(self, title: str, body: str) -> str:
         """@GIT:PR: open a pull request from the current branch: into the upstream repo for a fork, else into the
         repo's default branch. If one is open already, returns it."""
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
-        if self._is_self():
-            return ("[GIT ERROR] Goober Swarm itself takes no pull requests: it is main-only (CONTRIBUTING.md). "
-                    "@GIT:COMMIT:message tests your commit in a fresh clone and pushes it to main.")
+        if self._is_self():   # its branches are pushed by the gate only; this just (re)opens the pull request
+            try: branch = self._branch()
+            except ValueError as e: return f"[GIT ERROR] {e}"
+            if not branch.startswith("goober/"):
+                return "[GIT ERROR] @GIT:COMMIT:message first: it tests your work and pushes it to a goober/ branch."
+            ok, url = self._self_pr(branch, title, body)
+            return f"[GIT OK] Pull request: {url}" if ok else f"[GIT ERROR] gh pr create: {url}"
         try: gh, branch = self._github(), self._branch()
         except ValueError as e: return f"[GIT ERROR] {e}"
         target = gh["parent"] or gh["slug"]
@@ -299,9 +317,10 @@ class WorkspaceManager:
         self._identity(dest)
         if self._is_self(dest):
             selfdev.install_guard(dest)
-            return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on `main`. This repo "
-                    "is main-only: no branches or PRs. @GIT:COMMIT:message runs the full test suite on your commit in "
-                    "a fresh clone and pushes it to main only if it passes. Read AGENTS.md first.")
+            return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on `main`. "
+                    "@GIT:COMMIT:message moves your work to the task's goober/ branch, runs the full test suite on it "
+                    "in a fresh clone and, only if it passes, pushes that branch and opens a pull request. You never "
+                    "push main. Read AGENTS.md first.")
         self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
         return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on branch "
                 "'ai-goober-swarm'. File paths are relative to it.")
@@ -327,7 +346,8 @@ class WorkspaceManager:
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
         self._identity(self.active_repo)
         if self._is_self():
-            return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id)
+            return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id,
+                                      pr=self._self_pr)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
         rc, current = self._git(["branch", "--show-current"])

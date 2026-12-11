@@ -57,6 +57,11 @@ def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
+def _on_branch(entry: dict) -> bool:
+    """A ledger entry for a gated goober/ branch push (with a pull request), not a push to main."""
+    return entry.get("branch", "main") not in ("main", "master")
+
+
 class IssueBridge:
     def __init__(self, swarm=None, gh: GitHub = None, config_dir: Path = None, ledger_dir: Path = None,
                  revert: Callable = None, repo: str = selfdev.SELF_REPO, notify: Callable = None):
@@ -227,8 +232,8 @@ class IssueBridge:
         self.state["started_today"] += 1
         self._log("started", issue=n, task=tid)
         await self._relabel(n, [READY], [PROGRESS])
-        await self._comment(n, f"Picked up by the swarm as `{tid}` (free Goobers only). It lands on `main` through "
-                               f"the pre-push test gate; I'll report the commit(s) here.")
+        await self._comment(n, f"Picked up by the swarm as `{tid}` (free Goobers only). Its work goes through the "
+                               f"pre-push test gate to a `goober/` branch and a pull request; I'll link it here.")
         await self._say(f"picked up #{n} ({issue.get('title', '')[:80]}) as {tid}.")
         return f"started #{n}"
 
@@ -246,6 +251,11 @@ class IssueBridge:
             return "working"
         pushes = self._pushes_for(a["task"], a["started"])
         status, result = (t or {}).get("status", "GONE"), ((t or {}).get("result") or "").strip()[:3000]
+        if prs := [e for e in pushes if _on_branch(e)]:
+            links = sorted({e.get("pr") or e.get("branch") for e in prs})
+            return await self._close(DONE, f"Pull request for review: {', '.join(links)} (its commits passed the "
+                                           f"pre-push gate; a person merges it).\n\n**Result ({status}):**\n"
+                                           f"{result or '(no summary)'}")
         if pushes:
             shas = ", ".join(f"`{c[:10]}`" for e in pushes for c in e.get("commits", []))
             for e in pushes: self._watch(e, a["issue"])
@@ -307,6 +317,7 @@ class IssueBridge:
         switched on. The active task's pushes are left to _check_active, which links them to their issue."""
         active = (self.state["active"] or {}).get("task")
         for e in selfdev.read_pushes(self.ledger_dir, since=time.time() - 86400):
+            if _on_branch(e): continue   # a pull request: its CI shows on the PR, and nothing on main to revert
             if not active or e.get("task") != active: self._watch(e, 0)
         since = max(time.time() - 86400, self.state.get("watch_since") or 0)
         iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since))
@@ -338,7 +349,7 @@ class IssueBridge:
         sha, n, commits = w["sha"], w["issue"], w.get("commits") or [w["sha"]]
         entry = next((e for e in selfdev.read_pushes(self.ledger_dir, since=time.time() - 7 * 86400)
                       if e.get("head") == sha), None)
-        gated = bool(entry) or not w.get("direct")
+        gated = (bool(entry) and not _on_branch(entry)) or (not entry and not w.get("direct"))
         if entry:                                   # first seen on main before its ledger line was written
             commits = entry.get("commits") or commits
             a = self.state["active"] or {}

@@ -99,8 +99,9 @@ async def git_clone_repo(repo_url: str, branch: str = "") -> str:
 
 @mcp.tool()
 async def git_push_changes(commit_message: str, branch: str = "ai-goober-swarm") -> str:
-    """Commit and push workspace changes to GitHub. For Goober Swarm itself (main-only), the commit is tested in a
-    fresh clone first and pushed to main only if it passes; `branch` is ignored there."""
+    """Commit and push workspace changes to GitHub. For Goober Swarm itself, the commit is tested in a
+    fresh clone first and, only if it passes, pushed to the task's goober/ branch with a pull request (never main);
+    `branch` is ignored there."""
     return await asyncio.to_thread(ws_mgr.git_commit_and_push, commit_message, branch)
 
 

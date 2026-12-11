@@ -236,8 +236,9 @@ Goobers can also bring their branch up to date and propose it:
 
 New repos get a commit author: the connected GitHub account, with its private noreply address.
 
-**Goober Swarm's own repo is different: main-only.** Cloned, it stays on `main` (no `ai-goober-swarm` branch).
-`@GIT:COMMIT` (and the `git_push_changes` MCP tool) commits, rebases onto `origin/main`, checks the exact commit
-out in a fresh temporary clone, runs `compileall` and the full unit suite there, and pushes to `main` only if that
-passes. Never with force. `@GIT:PR` is refused and `@GIT:SYNC` rebases without pushing. See
+**Goober Swarm's own repo is different: gated branches.** Cloned, it starts on `main` (no `ai-goober-swarm` branch).
+`@GIT:COMMIT` (and the `git_push_changes` MCP tool) moves the work to the task's branch `goober/<task id>`, commits,
+rebases onto `origin/main`, checks the exact commit out in a fresh temporary clone, runs `compileall` and the full
+unit suite there and, only if that passes, pushes the branch and opens a pull request for you to review. A Goober
+never pushes `main`. `@GIT:PR` shows the pull request and `@GIT:SYNC` rebases without pushing. See
 [self-development](development.html#selfdev).
