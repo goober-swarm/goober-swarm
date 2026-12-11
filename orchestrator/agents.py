@@ -11,6 +11,48 @@ import registry as REG
 # CSI / OSC / single-char escape sequences
 ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
 URL_RE = re.compile(r"https?://[^\s<>\"']+")
+_OSC8 = r"\x1B\]8;[^;\x07\x1B]*;{}(?:\x07|\x1B\\)"
+OSC8_SPAN_RE = re.compile(_OSC8.format(r"(https?://[^\x07\x1B\s]+)") + r"(.*?)" + _OSC8.format(""), re.S)
+OSC8_URL_RE = re.compile(_OSC8.format(r"(https?://[^\x07\x1B\s]+)"))   # a terminal hyperlink's own target
+CURSOR_MOVE_RE = re.compile(r"\x1B\[[0-9;]*[ABEFGHdf]")      # cursor jumps: what follows is elsewhere on the screen
+CURSOR_RIGHT_RE = re.compile(r"\x1B\[[0-9;]*C")             # TUIs draw spaces as cursor-right
+BOX_CHARS = "│┃║╎╏┆┇┊┋|"
+URL_PART_RE = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+")
+
+
+def url_text(raw: str) -> str:
+    """Terminal output as text for finding URLs: cursor jumps become line breaks (else the text after a URL is glued
+    onto it), cursor-right becomes a space, other escapes go."""
+    raw = OSC8_SPAN_RE.sub(lambda m: f"\n{m.group(1)}\n", raw)   # a hyperlink's target, not its (maybe cut) text
+    raw = OSC8_URL_RE.sub(lambda m: f"\n{m.group(1)}\n", raw)
+    return ANSI_RE.sub("", CURSOR_RIGHT_RE.sub(" ", CURSOR_MOVE_RE.sub("\n", raw)))
+
+
+def last_url(text: str, cols: int = 0) -> str:
+    """The last URL in terminal text, put back together when a TUI hard-wrapped it over several lines (Ink-based
+    CLIs such as agy break a long sign-in URL at the pane's width, so the first line alone is a broken link). A line
+    continues the URL when it is one unbroken run of URL characters that looks like URL (has = & % / ? or #), or
+    when the line before it filled the pane."""
+    lines = [ln.strip().strip(BOX_CHARS).strip() for ln in re.split(r"\r\n|\r|\n", text)]
+    found, i = "", 0
+    while i < len(lines):
+        matches = list(URL_RE.finditer(lines[i]))
+        if not matches:
+            i += 1
+            continue
+        m = matches[-1]
+        url, full = m.group(0), m.end() == len(lines[i])
+        width = len(lines[i])
+        j = i + 1
+        while full and j < len(lines) and lines[j] and URL_PART_RE.fullmatch(lines[j]) \
+                and not lines[j].lower().startswith(("http://", "https://")) \
+                and (re.search(r"[=&%/?#]", lines[j]) or (cols and width >= cols - 8)):
+            url += lines[j]
+            width = len(lines[j])
+            j += 1
+        found = url
+        i = max(j, i + 1)
+    return found.rstrip(".,)")
 DEVICE_CODE_RE = re.compile(r"(?i)(?:code|kode)[^A-Za-z0-9\n]{1,20}([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
 
 # Secrets live OUTSIDE the agents' workspace so no Goober can @READ them.
@@ -349,6 +391,7 @@ class AgentState:
     session: Optional["StreamSession"] = None
     conversation_id: str = ""
     _url_tail: str = ""
+    _link_tail: str = ""
     _answer_tail: str = ""
     _answered: set = field(default_factory=set)  # auto-answers fire once per interactive session
     turn_started: float = 0.0     # for the usage meter: model time per request
@@ -357,9 +400,11 @@ class AgentState:
     def push_bytes(self, data: bytes):
         if not data: return
         self.buf.append(data)
-        # Track the last URL printed (OAuth links often wrap across lines in narrow panes)
-        txt = self._url_tail + ANSI_RE.sub("", data.decode("utf-8", errors="replace"))
-        if found := URL_RE.findall(txt): self.last_url = found[-1].rstrip(".,)")
+        # Track the last URL printed, for the clickable link under the terminal (see last_url)
+        raw = data.decode("utf-8", errors="replace")
+        txt = self._url_tail + ANSI_RE.sub("", raw)
+        self._link_tail = (self._link_tail + raw)[-8000:]   # sign-in URLs run to 1000+ characters, wrapped
+        if url := last_url(url_text(self._link_tail), self.cols): self.last_url = url
         if codes := DEVICE_CODE_RE.findall(txt): self.last_code = codes[-1]
         self._url_tail = txt[-300:]
         if self.config.auto_answers and self.interactive and self.master_fd is not None:
