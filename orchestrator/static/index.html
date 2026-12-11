@@ -756,8 +756,15 @@ function ask({title = 'Are you sure?', text = '', ok = 'OK', cancel = 'Cancel', 
 }
 async function forgetEnv(k) { if (await ask({title: `Remove ${k}?`, text: 'Goobers that use it stop working until it is saved again.', ok: 'Remove', danger: true})) await api('/api/env', {key:k, value:''}, `Removed ${k}`); }
 // ---------- signing a Goober in: its CLI's login (terminal) and/or its API key (the one place keys are entered) ----------
-function authGoober(n) {
+async function authGoober(n) {
   const a = (last && last.agents || []).find(x => x.name === n);
+  if (a && a.signin_optional) {   // nothing to sign in to: say so, instead of opening an OpenCode screen that waits
+    if (await ask({title: `${n} needs no sign-in`, ok: 'Ping it', cancel: 'Close',
+        text: `${n} uses OpenCode's free model pool: no account or key. Ping checks that it answers. Signing in to ` +
+              `OpenCode is optional: press TUI on ${n} and type /connect there.`}))
+      api(`/api/agents/${n}/health`, {}, `Pinging ${n}…`);
+    return;
+  }
   if (!a || !a.key_env) return agentAct(n, 'auth');
   const saved = (last.env || {})[a.key_env], users = last.agents.filter(x => x.key_env === a.key_env).map(x => x.name);
   $('keytitle').textContent = `🔑 Sign in ${n} (${a.provider})`;

@@ -441,6 +441,7 @@ class AgentState:
             "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
             "tier": self.config.tier, "tier_note": self.config.tier_note,
             "key_env": self.config.api_key_env, "key_only": self.config.key_only,
+            "signin_optional": self.config.provider_id == "opencode-pool",   # OpenCode's keyless free pool
         }
 
 
@@ -897,9 +898,11 @@ class AgentManager:
         os.set_blocking(mfd, False)
 
         def _child_setup():  # new session + controlling TTY, so Ctrl-C / job control / TUIs behave
+            # The PTY by its own descriptor, not fd 0: under uvloop (uvicorn[standard]) preexec_fn runs before stdin
+            # is redirected, so fd 0 is still the server's /dev/null and the TUI never got resizes (SIGWINCH).
             try:
                 os.setsid()
-                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                fcntl.ioctl(sfd, termios.TIOCSCTTY, 0)
             except OSError as e:  # never block the spawn over it; just say so in the terminal
                 os.write(2, f"[warn: no controlling tty: {e}]\r\n".encode())
         try:
