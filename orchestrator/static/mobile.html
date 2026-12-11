@@ -126,9 +126,9 @@
 <!-- ===== conversation ===== -->
 <section class="screen" id="s-chat">
   <div class="top">
-    <button class="round" onclick="go('tasks')" title="All tasks">←</button>
+    <button class="round" onclick="go('tasks')" title="All tasks" aria-label="All tasks">←</button>
     <div class="ttl"><div class="ic" id="cic">🐝</div><div class="tx"><b id="ctitle">New task</b><small id="csub">The swarm</small></div></div>
-    <button class="round" id="chatter" onclick="setChatter(!chatter)" title="Show or hide the Goobers' own conversation">💬</button>
+    <button class="round" id="chatter" aria-label="Show or hide the Goobers' conversation" onclick="setChatter(!chatter)" title="Show or hide the Goobers' own conversation">💬</button>
   </div>
   <div style="flex:1;min-height:0;display:flex;flex-direction:column;position:relative">
     <div id="log"></div>
@@ -136,9 +136,9 @@
   </div>
   <div class="composer">
     <input type="file" id="img" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="attach(this.files[0]); this.value=''">
-    <button class="round" onclick="$('img').click()" title="Attach an image">＋</button>
-    <textarea id="msg" rows="1" placeholder="Ask the swarm" oninput="grow()"></textarea>
-    <button class="round send" id="send" onclick="send()" title="Send">↑</button>
+    <button class="round" onclick="$('img').click()" title="Attach an image" aria-label="Attach an image">＋</button>
+    <textarea id="msg" rows="1" aria-label="Message" placeholder="Ask the swarm" oninput="grow()"></textarea>
+    <button class="round send" id="send" onclick="send()" title="Send" aria-label="Send">↑</button>
   </div>
 </section>
 
@@ -146,25 +146,25 @@
 <section class="screen" id="s-tasks">
   <div class="top">
     <div class="ttl"><div class="tx"><b>Tasks</b><small id="swarmline">…</small></div></div>
-    <a class="round" href="/" title="Full web app" style="text-decoration:none;color:inherit">🖥</a>
-    <button class="round" onclick="openTask(null)" title="New task">✎</button>
+    <a class="round" href="/" title="Full web app" aria-label="Full web app" style="text-decoration:none;color:inherit">🖥</a>
+    <button class="round" onclick="openTask(null)" title="New task" aria-label="New task">✎</button>
   </div>
   <div class="chips" id="filters"></div>
   <div id="tasks"></div>
 </section>
 
 <nav>
-  <button id="n-chat" onclick="go('chat')" title="Conversation">💬</button>
-  <button id="n-tasks" onclick="go('tasks')" title="Tasks">☰<span class="cnt" id="ncnt" style="display:none"></span></button>
+  <button id="n-chat" onclick="go('chat')" title="Conversation" aria-label="Conversation">💬</button>
+  <button id="n-tasks" onclick="go('tasks')" title="Tasks" aria-label="Tasks">☰<span class="cnt" id="ncnt" style="display:none"></span></button>
 </nav>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg" alt=""></div>
 <div id="auth"><form id="authf" autocomplete="on">
   <h2 style="margin:0">Goober Swarm</h2>
   <div id="authtext" style="color:#a3a29c;font-size:14px">Enter your swarm password.</div>
   <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
-  <input id="token" type="password" autocomplete="current-password" required maxlength="256" placeholder="Password">
+  <input id="token" type="password" aria-label="Password" autocomplete="current-password" required maxlength="256" placeholder="Password">
   <div id="autherr" style="color:#e07a77;font-size:14px;min-height:18px"></div>
   <button class="pill go" type="submit">Sign in</button>
 </form></div>

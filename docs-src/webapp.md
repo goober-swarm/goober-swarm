@@ -13,12 +13,14 @@ The web app lives at **http://127.0.0.1:5700**. It has five tabs (Tasks, Chat, G
 
 ### New task {#new-task}
 
-Describe real work and press **🚀 Start task** (or Ctrl+Enter). With **🗳 Auto** the orchestrator chooses the lead
-([how](concepts.html#choosing)); pick a Goober to make it lead instead. You're taken to the task's chat.
+Describe real work and press **🚀 Start task** (or Ctrl+Enter). You're taken to the task's page. **More ways to
+start** folds out the rest: the **Lead** picker (with **🗳 Auto** the orchestrator chooses the lead,
+[how](concepts.html#choosing); pick a Goober to make it lead instead), **🎨 Demo task**, **🗣 Conversation** and the
+templates below.
 
 ### Templates {#templates}
 
-One click for common jobs. The text in the box is added to the template:
+Under **More ways to start**, one click for common jobs. The text in the box is added to the template:
 
 | Button | The swarm will |
 |---|---|
@@ -33,7 +35,9 @@ One click for common jobs. The text in the box is added to the template:
 **⚙ Settings** (in the header, or `/settings` in the chat; saved in the VM). Its **Orchestration** section holds
 the options below; further sections cover Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
 JSON** / **Copy AI prompt**, see [MCP](mcp.html)) and the swarm password. Running
-commands can also be switched from any work task's header, or with `/mode` in the chat:
+commands can also be switched with `/mode` in the chat. Its other sections: Tailscale, Telegram,
+**🛠 Self-development: issue bridge** (on/off, limits, preflight checks and recent events, see
+[development](development.html)), **⬆ Updates**, AI clients and the password.
 
 - **Choosing who works**: *Bidding* asks candidates to score themselves; *Quick* uses talents and track record only
   ([details](concepts.html#choosing)).
@@ -59,7 +63,7 @@ finished** deletes every finished task. Click a card to open its chat.
 
 ### Task controls {#task-controls}
 
-- **⏸ Off / ▶ On**: pause or resume this task ([details](concepts.html#pause-resume)).
+- **⏸ Pause / ▶ Resume**: pause or resume this task (a finished conversation shows **▶ Restart**) ([details](concepts.html#pause-resume)).
 - **Cancel**: stop it for good.
 - **↻ Retry** (failed or stopped tasks): hand it to a different lead, continuing from the current state.
 - **🗑**: delete the task and its messages, also while it runs or is paused (asks first, and cancels it). Files the swarm wrote stay in the workspace.
@@ -88,9 +92,12 @@ a day with more successes raises the limit again.
 Faded bars mean no limit has been learned yet. Hover for the numbers: requests today and this hour, the learned
 limit, its last 10 results, and the cooldown.
 
-## Chat tab {#chat-tab}
+## A task's page and the Activity tab {#chat-tab}
 
-The selected task on top (with all its controls and subtasks), then its whole conversation: your messages on the
+Opening a task from **Tasks** shows its page (the **Tasks** tab stays highlighted; ← or Back returns to the list).
+**💬 Activity** shows everything the swarm says across all tasks; typing there starts a new task.
+
+On a task's page: the task on top (with all its controls and subtasks), then its whole conversation: your messages on the
 right, Goobers' on the left with their colour and avatar, and small grey lines for file reads/writes, searches, web
 fetches and git. Code is shown as code. The chat stays pinned to the newest message until you scroll up; then a
 **↓ new messages** button takes you back. With notifications allowed, the browser tells you when a task finishes or
@@ -206,8 +213,8 @@ key. See [Configuration](configuration.html#keys).
 Folded under **🧰 Swarm tools** at the top of the Goobers tab:
 
 - **DM**: message one Goober directly.
-- **Health Check** {#health-check}: ping every installed Goober and update `[READY]` / `[NEEDS_AUTH]`.
-- **Probe Talents** {#probe-talents}: ask each ready Goober for its strengths and re-run the vision check now (the
+- **Ping all** {#health-check}: ping every installed Goober and update `[READY]` / `[NEEDS_AUTH]`.
+- **Probe all** {#probe-talents}: ask each ready Goober for its strengths and re-run the vision check now (the
   orchestrator also does this by itself, gently, in the background).
 
 ## GitHub & repos {#git}
