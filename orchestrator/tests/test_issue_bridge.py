@@ -151,6 +151,19 @@ class Bridge(unittest.TestCase):
         self.assertIn("Do NOT change or push", review[1])
         self.assertEqual([w["sha"] for w in self.b.state["watch"]], ["a" * 40])
 
+    def test_branch_push_closes_with_the_pull_request_and_is_never_reverted(self):
+        self.ready(5); self.tick()
+        SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40], "task": "task-1",
+                        "branch": "goober/task-1", "pr": "https://github.com/goober-swarm/goober-swarm/pull/9"},
+                       self.dir / "ledger")
+        self.red("a" * 40)
+        self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
+        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertIn("pull/9", self.gh.posted("/comments")[-1][2]["body"])
+        self.tick()
+        self.assertEqual(self.reverted, [])
+        self.assertEqual(self.b.state["watch"], [])
+
     def test_review_covers_every_pushed_commit(self):
         self.ready(5); self.tick()
         SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40, "f" * 40], "task": "task-1"},

@@ -1,14 +1,15 @@
-"""Self-development: the swarm working on its own repository, main-only (issue #14, H1/H4).
+"""Self-development: the swarm working on its own repository, through gated branches and pull requests (#14).
 
-The project works directly on `main` (no branches, no pull requests), so nothing reviews a commit before it lands.
-The gate therefore runs BEFORE the push: the exact commit is checked out in a fresh clone and must pass
-`compileall` and the full unit suite there. Only then is it pushed to `main`, never with force. Every gated push
-is recorded in a small ledger so the issue bridge can watch its CI run afterwards (H6).
+A Goober never pushes to `main`. @GIT:COMMIT commits on the task's own branch (`goober/<task id>`), rebases it onto
+origin/main, and runs the gate: the exact commit is checked out in a fresh clone and must pass `compileall` and the
+full unit suite there. Only then is the branch pushed (never `main`, and force only with a lease on the swarm's own
+`goober/` branch after a rebase) and a pull request opened (or updated) for a person to review and merge. Every
+gated push is recorded in a small ledger (H6).
 
 The self repo is identified by its GitHub slug (GOOBER_SELF_REPO, default goober-swarm/goober-swarm). Work on it
 happens in the swarm's workspace clone, never in the hot-reloaded orchestrator mount (H4). That clone carries a
 `pre-push` hook that refuses every push except the gated one (#38, N3): a speed bump against `@RUN git push`, not a
-wall (`--no-verify` gets past it); the bridge's watch of every commit on main is the backstop.
+wall (`--no-verify` gets past it); branch protection on `main` is the real wall.
 """
 import json, os, re, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
@@ -21,10 +22,13 @@ LEDGER = "pushes.jsonl"
 GATE_TIMEOUT = 900          # seconds for the whole gate (clone + compile + tests)
 TAIL = 1500                 # characters of failing output handed back to the Goober
 GUARD_MARK = "goober-swarm-guard"
-GUARD = ("#!/bin/sh\n# " + GUARD_MARK + " (issue #38): this clone is main-only and every push must pass the gate.\n"
+GUARD = ("#!/bin/sh\n# " + GUARD_MARK + " (issue #38): every push from this clone must pass the gate.\n"
          "echo 'Goober Swarm: plain git push is refused here. Use @GIT:COMMIT:message: it tests the exact commit in a "
-         "fresh clone and pushes it to main only if it passes (AGENTS.md).' >&2\nexit 1\n")
+         "fresh clone and, only if it passes, pushes your task branch and opens a pull request (AGENTS.md).' >&2\n"
+         "exit 1\n")
 NO_HOOKS = ["-c", "core.hooksPath=/dev/null"]      # the gated push itself skips the guard
+PROTECTED = ("main", "master")
+_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _SLUG = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 
 
@@ -165,16 +169,28 @@ def read_pushes(state_dir: Path = None, since: float = 0.0) -> List[dict]:
     return out
 
 
-# ---------------------------------------------------------------- the gated main-only push (H1)
+# ---------------------------------------------------------------- the gated branch push + pull request (H1)
+def task_branch(task_id: str) -> str:
+    """The branch a task's work goes to: goober/<task id>."""
+    return "goober/" + (_SAFE.sub("-", task_id or "").strip(".-")[:60] or "work")
+
+
 def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, task_id: str = "",
-               gate: Callable = run_gate, state_dir: Path = None) -> str:
-    """Commit everything, rebase onto origin/main, gate the exact commit, push it to main. `git(args)` runs git in
-    `repo` and returns (rc, output). Returns a [GIT OK]/[GIT ERROR] report for the Goober."""
-    rc, branch = git(["branch", "--show-current"])
-    if rc != 0 or branch.strip() != "main":
-        return ("[GIT ERROR] This repository is main-only (CONTRIBUTING.md): work on `main`, not "
-                f"{branch.strip() or 'a detached HEAD'!r}. `git checkout main` (bring your commits along with "
-                "`git cherry-pick`), then @GIT:COMMIT again.")
+               gate: Callable = run_gate, state_dir: Path = None,
+               pr: Optional[Callable[[str, str], Tuple[bool, str]]] = None) -> str:
+    """Commit everything on the task's branch, rebase onto origin/main, gate the exact commit, push the branch and
+    open a pull request. Never pushes main. `git(args)` runs git in `repo` and returns (rc, output); `pr(branch,
+    title)` opens or finds the pull request and returns (ok, url or error). Returns a [GIT OK]/[GIT ERROR] report."""
+    rc, current = git(["branch", "--show-current"])
+    current = current.strip() if rc == 0 else ""
+    if not current:
+        return "[GIT ERROR] Not on a branch (detached HEAD): `git checkout main`, then @GIT:COMMIT again."
+    branch = current if current.startswith("goober/") else task_branch(task_id)
+    if branch in PROTECTED: return "[GIT ERROR] Refusing to push main: Goobers push only their own goober/ branch."
+    if current != branch:   # on main (or a stray branch): move the work, committed or not, onto the task's branch
+        rc, _ = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"])
+        rc, out = git(["checkout", branch] if rc == 0 else ["checkout", "-b", branch])
+        if rc != 0: return f"[GIT ERROR] could not switch to {branch}: {out[-400:]}"
     install_guard(repo)
     git(["add", "-A"])
     rc, out = git(["commit", "-m", msg])
@@ -199,16 +215,18 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
         return (f"[GIT ERROR] Pre-push gate failed at '{g.step}' for {sha[:10]} (fresh clone: compileall + the full "
                 f"unit suite). NOTHING was pushed; your commit(s) are still local. Fix it and @GIT:COMMIT again.\n"
                 f"{g.detail}")
-    rc, out = git(NO_HOOKS + ["push", "origin", "HEAD:refs/heads/main"])
+    rc, out = git(NO_HOOKS + ["push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"])
     if rc != 0:
-        return (f"[GIT ERROR] The gate passed but the push was rejected (someone pushed first?). Nothing was "
-                f"force-pushed. @GIT:COMMIT again to rebase, re-test and retry.\n{out[-400:]}")
+        return (f"[GIT ERROR] The gate passed but pushing {branch} was rejected. @GIT:COMMIT again to rebase, "
+                f"re-test and retry.\n{out[-400:]}")
     commits = [ln.split(" ", 1)[0] for ln in subjects.splitlines() if ln.strip()]
-    record_push({"time": time.time(), "head": sha, "commits": commits, "task": task_id, "subject": msg[:200]},
-                state_dir)
+    ok, url = pr(branch, msg) if pr else (False, "no pull request tool")
+    record_push({"time": time.time(), "head": sha, "commits": commits, "task": task_id, "subject": msg[:200],
+                 "branch": branch, "pr": url if ok else ""}, state_dir)
+    where = f"Pull request: {url}" if ok else f"Opening the pull request failed ({url[-300:]}); @GIT:PR to retry."
     return (f"[GIT OK] Gate passed in {g.seconds:.0f}s (fresh clone: compileall + full unit suite) and pushed "
-            f"{len(commits)} commit(s) to main, head {sha[:10]}. CI has not run yet: don't report it as green until "
-            "the `tests` run for this commit has completed successfully.")
+            f"{len(commits)} commit(s) to branch {branch}, head {sha[:10]}. {where} A person reviews and merges it; "
+            "nothing reached main. CI has not run yet: don't report it as green until the `tests` run has completed.")
 
 
 # ---------------------------------------------------------------- revert a red push (H6), in a fresh clone

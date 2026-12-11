@@ -69,14 +69,15 @@ commands, ports, keys) are read from the code; prose comes from `docs-src/*.md`.
 
 ## Self-development & handover {#selfdev}
 
-Goober Swarm develops itself on `main`: no branches, no pull requests ([CONTRIBUTING.md](https://github.com/goober-swarm/goober-swarm/blob/main/CONTRIBUTING.md),
-[AGENTS.md](https://github.com/goober-swarm/goober-swarm/blob/main/AGENTS.md), issue #14). With no review before a commit
-lands, the safety is in four places:
+Goober Swarm develops itself through gated branches and pull requests: a Goober never pushes `main`, a person
+reviews and merges ([CONTRIBUTING.md](https://github.com/goober-swarm/goober-swarm/blob/main/CONTRIBUTING.md),
+[AGENTS.md](https://github.com/goober-swarm/goober-swarm/blob/main/AGENTS.md), issue #14). The safety is in four places, plus your
+review:
 
 1. **Before the push: the gate** (`orchestrator/selfdev.py`). For this repo, `@GIT:COMMIT` and `git_push_changes`
    commit, rebase onto `origin/main`, clone the exact commit into a fresh temporary folder and run
    `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
-   passing commit is pushed, and never with force. A failure pushes nothing and hands the output back to the Goober.
+   passing commit is pushed, to the task's `goober/<task id>` branch with a pull request; never to `main`. A failure pushes nothing and hands the output back to the Goober.
    Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
    carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
    is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.

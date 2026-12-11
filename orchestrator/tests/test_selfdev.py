@@ -1,5 +1,6 @@
 """Self-development gate checks (issue #14, H1): the pre-push gate runs on the exact commit in a fresh clone, and
-the main-only push never lands a commit that failed it. Standard library + git only, all in temporary folders."""
+the gated push goes to the task's goober/ branch with a pull request, never to main, and never with a commit that
+failed the gate. Standard library + git only, all in temporary folders."""
 import os
 import subprocess
 import sys
@@ -111,6 +112,7 @@ class GatedPush(unittest.TestCase):
         self.work, self.state = self.root / "work", self.root / "state"
         self.gate_ok = True
         self.gated = []
+        self.prs = []
 
     def git(self, args):
         return git(self.work, *args)
@@ -119,23 +121,49 @@ class GatedPush(unittest.TestCase):
         self.gated.append(sha)
         return SD.GateResult(self.gate_ok, "passed" if self.gate_ok else "tests", "" if self.gate_ok else "FAILED x")
 
-    def push(self, msg="change", task=""):
-        return SD.gated_push(self.git, self.work, msg, task, gate=self.gate, state_dir=self.state)
+    def push(self, msg="change", task="task-1"):
+        return SD.gated_push(self.git, self.work, msg, task, gate=self.gate, state_dir=self.state, pr=self.pr)
 
-    def origin_head(self):
-        return must(self.root / "origin.git", "rev-parse", "main").strip()
+    def pr(self, branch, title):
+        self.prs.append((branch, title))
+        return True, "https://github.com/goober-swarm/goober-swarm/pull/99"
 
-    def test_passing_change_is_pushed_to_main_and_recorded(self):
+    def origin_head(self, ref="main"):
+        return must(self.root / "origin.git", "rev-parse", ref).strip()
+
+    def origin_has(self, ref):
+        return git(self.root / "origin.git", "rev-parse", "--verify", "--quiet", ref)[0] == 0
+
+    def test_passing_change_goes_to_a_task_branch_with_a_pr_never_main(self):
+        main_before = self.origin_head()
         (self.work / "new.txt").write_text("hi")
         res = self.push("add new", task="task-1")
         self.assertIn("[GIT OK]", res)
         head = must(self.work, "rev-parse", "HEAD").strip()
-        self.assertEqual(self.origin_head(), head)
+        self.assertEqual(self.origin_head("goober/task-1"), head)
+        self.assertEqual(self.origin_head(), main_before)          # main is untouched
+        self.assertEqual(must(self.work, "branch", "--show-current").strip(), "goober/task-1")
         self.assertEqual(self.gated, [head])                       # the gate saw exactly the pushed commit
+        self.assertEqual(self.prs, [("goober/task-1", "add new")])
+        self.assertIn("pull/99", res)
         entries = SD.read_pushes(self.state)
         self.assertEqual(len(entries), 1)
-        self.assertEqual((entries[0]["head"], entries[0]["task"], entries[0]["commits"]), (head, "task-1", [head]))
+        self.assertEqual((entries[0]["head"], entries[0]["task"], entries[0]["commits"], entries[0]["branch"]),
+                         (head, "task-1", [head], "goober/task-1"))
         self.assertIn("CI has not run yet", res)
+
+    def test_second_commit_updates_the_same_branch(self):
+        (self.work / "a.txt").write_text("a")
+        self.push("a")
+        (self.work / "b.txt").write_text("b")
+        self.assertIn("[GIT OK]", self.push("b"))
+        self.assertEqual(must(self.root / "origin.git", "rev-list", "--count", "main..goober/task-1").strip(), "2")
+        self.assertEqual(len(self.prs), 2)   # the PR tool finds the open one the second time (gh pr list)
+
+    def test_task_ids_make_safe_branch_names(self):
+        self.assertEqual(SD.task_branch("task-1797000074838"), "goober/task-1797000074838")
+        self.assertEqual(SD.task_branch("../x y"), "goober/x-y")
+        self.assertEqual(SD.task_branch(""), "goober/work")
 
     def test_failing_gate_pushes_nothing(self):
         before = self.origin_head()
@@ -145,14 +173,17 @@ class GatedPush(unittest.TestCase):
         self.assertIn("[GIT ERROR] Pre-push gate failed", res)
         self.assertIn("NOTHING was pushed", res)
         self.assertEqual(self.origin_head(), before)
+        self.assertFalse(self.origin_has("goober/task-1"))
+        self.assertEqual(self.prs, [])
         self.assertEqual(SD.read_pushes(self.state), [])
         self.assertNotEqual(must(self.work, "rev-parse", "HEAD").strip(), before)   # the commit is kept locally
 
-    def test_other_branch_is_refused(self):
+    def test_work_on_another_branch_moves_to_the_task_branch(self):
         must(self.work, "checkout", "-q", "-b", "feature")
         (self.work / "new.txt").write_text("hi")
-        self.assertIn("main-only", self.push())
-        self.assertEqual(self.gated, [])
+        self.assertIn("[GIT OK]", self.push())
+        self.assertTrue(self.origin_has("goober/task-1"))
+        self.assertFalse(self.origin_has("feature"))
 
     def test_rebases_onto_newer_main_then_gates_the_result(self):
         other = self.root / "other"
@@ -161,7 +192,7 @@ class GatedPush(unittest.TestCase):
         must(other, "push", "-q", "origin", "main")
         (self.work / "mine.txt").write_text("mine")
         self.assertIn("[GIT OK]", self.push("mine"))
-        head = self.origin_head()
+        head = self.origin_head("goober/task-1")
         self.assertEqual(self.gated, [head])
         self.assertIn("theirs", must(self.work, "log", "--format=%s", "-2", head))
 
@@ -193,8 +224,10 @@ class GatedPush(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("@GIT:COMMIT", out)
         self.assertEqual(self.origin_head(), before)
-        self.assertIn("[GIT OK]", self.push("more"))                 # the gated push still lands it
-        self.assertNotEqual(self.origin_head(), before)
+        branch_before = self.origin_head("goober/task-1")
+        self.assertIn("[GIT OK]", self.push("more"))                 # the gated push still lands it, on the branch
+        self.assertNotEqual(self.origin_head("goober/task-1"), branch_before)
+        self.assertEqual(self.origin_head(), before)
 
     def test_install_guard_is_idempotent_and_repairs(self):
         hook = self.work / ".git" / "hooks" / "pre-push"
@@ -293,10 +326,15 @@ class WorkspaceRouting(unittest.TestCase):
                 mock.patch.object(git_fs.selfdev, "gated_push", return_value="[GIT OK] gated") as gp:
             self.assertEqual(ws.git_commit_and_push("m", "", "task-9"), "[GIT OK] gated")
         self.assertEqual(gp.call_args.args[2:], ("m", "task-9"))
+        self.assertIsNotNone(gp.call_args.kwargs.get("pr"))
 
-    def test_self_repo_refuses_pull_requests(self):
+    def test_self_repo_pull_request_only_from_a_goober_branch(self):
+        ws = self.ws()
         with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):
-            self.assertIn("main-only", self.ws().open_pr("t", "b"))
+            self.assertIn("@GIT:COMMIT", ws.open_pr("t", "b"))   # on main: nothing to open
+            must(ws.active_repo, "checkout", "-q", "-b", "goober/task-9")
+            with mock.patch.object(ws, "_gh", return_value=(0, "https://github.com/goober-swarm/goober-swarm/pull/7")):
+                self.assertIn("pull/7", ws.open_pr("t", "b"))
 
     def test_self_repo_sync_does_not_push(self):
         with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):
