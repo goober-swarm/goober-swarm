@@ -82,6 +82,23 @@ build {
     destination = "/tmp/egress.py"
   }
 
+  # The task runner and what it imports, root-owned in the image too (#33).
+  provisioner "shell" {
+    inline = ["mkdir -p /tmp/goober-task"]
+  }
+
+  provisioner "file" {
+    sources     = [
+      "${path.root}/../orchestrator/task_runner.py",
+      "${path.root}/../orchestrator/task_transfer.py",
+      "${path.root}/../orchestrator/sandbox_inner.py",
+      "${path.root}/../orchestrator/repo_snapshot.py",
+      "${path.root}/../orchestrator/seccomp_policy.py",
+      "${path.root}/../orchestrator/sandbox_cgroup.py",
+    ]
+    destination = "/tmp/goober-task/"
+  }
+
   provisioner "file" {
     source      = "${path.root}/../scripts/finalize-image.sh"
     destination = "/tmp/goober-finalize-image"

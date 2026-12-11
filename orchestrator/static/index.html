@@ -1962,6 +1962,11 @@ function renderSettings(d) {
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>⚠ Allow everything (inside the VM)</option></select>
       ${q('webapp.html#run-approvals')}</div>
+    <div class="srow"><label>Where commands run</label>
+      <select onchange="setSetting('sandbox', this.value === 'on')">
+        <option value="off" ${!s.sandbox ? 'selected' : ''}>In the VM, as the orchestrator's user</option>
+        <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 Sandbox: a private copy, as goober-task</option></select>
+      ${q('command-sandbox.html')}</div>
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
       <input id="allowin" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">

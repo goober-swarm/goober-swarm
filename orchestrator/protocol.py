@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, websearch
+import browser, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -78,7 +78,8 @@ OPEN = ("queued", "running")
 DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
-                    "paid": "last"}             # paid Goobers: last (only when no free one fits) | equal | never
+                    "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
+                    "sandbox": False}           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
@@ -370,6 +371,11 @@ class SwarmOrchestrator:
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
+        self.sandbox = task_sandbox.Client()        # Settings → Sandbox: @RUN/@SERVE through the task runner (#33)
+        try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
+            for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
+        except task_sandbox.SandboxError as e:
+            print(f"[sandbox] {e}")
         self.on = asyncio.Event()
         if self.settings["enabled"]: self.on.set()
 
@@ -385,7 +391,7 @@ class SwarmOrchestrator:
 
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
-                        paid: Optional[str] = None) -> dict:
+                        paid: Optional[str] = None, sandbox: Optional[bool] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -398,6 +404,7 @@ class SwarmOrchestrator:
         if paid is not None:
             if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
             self.settings["paid"] = paid
+        if sandbox is not None: self.settings["sandbox"] = bool(sandbox)
         self._save_settings()
         return self.settings
 
@@ -431,7 +438,7 @@ class SwarmOrchestrator:
             elif r.get("port"):
                 res = await self._serve(r["tid"], r["agent"], r["cmd"], r["port"])
             else:
-                res = await self._run(r["cmd"])
+                res = await self._run(r["cmd"], r["tid"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
                 self._note_run(r["tid"], r["sub"], r["cmd"], res)
         else:
@@ -449,7 +456,7 @@ class SwarmOrchestrator:
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
         if mode == "all" or self.run_allowed(cmd):
             if port: return await self._serve(tid, agent, cmd, port)
-            res = await self._run(cmd)
+            res = await self._run(cmd, tid)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res)
             return res
@@ -1465,8 +1472,12 @@ class SwarmOrchestrator:
         self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}, and no other Goober could take over just now. "
                                                       "Press ▶ to carry on.", task["id"])
 
-    async def _run(self, cmd: str) -> str:
-        """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env."""
+    async def _run(self, cmd: str, tid: str = "") -> str:
+        """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env.
+        With Settings → Sandbox on, it runs as goober-task in a sandbox instead (task_sandbox; fails closed)."""
+        if self.settings.get("sandbox"):
+            return await task_sandbox.run_command(self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd,
+                                                  RUN_TIMEOUT)
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         try:
@@ -1619,6 +1630,10 @@ class SwarmOrchestrator:
 
     async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
+        if self.settings.get("sandbox"):
+            res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port)
+            self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
+            return res
         live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]
         if any(x["port"] == port for x in live): return f"SERVING already on http://localhost:{port}"
         if len(live) >= MAX_SERVERS: return f"[SERVE ERROR] at most {MAX_SERVERS} servers per task"
@@ -1656,6 +1671,9 @@ class SwarmOrchestrator:
 
     def _stop_servers(self, tid: str):
         for x in self.servers.pop(tid, []): self._stop_server(x["proc"])
+        if tid in task_sandbox.SPACES:   # sandboxed servers and private copies go with the task
+            try: asyncio.get_running_loop().create_task(task_sandbox.end_task(self.sandbox, tid))
+            except RuntimeError: pass
 
     @property
     def ws(self) -> WorkspaceManager:
