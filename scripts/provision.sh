@@ -333,11 +333,12 @@ Environment="PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true"
 Environment="PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable"
 Environment="CHROME_DEBUG_URL=http://127.0.0.1:9222"
 # 9p mounts don't deliver inotify events for host-side edits: poll so --reload sees them.
+# Tests are excluded: adding or editing one on the host must not restart the swarm mid-task.
 Environment="WATCHFILES_FORCE_POLLING=true"
 Environment="GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/ai-orchestrator.service"
 Delegate=cpu memory pids
 DelegateSubgroup=manager
-ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload --timeout-graceful-shutdown 1
+ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload --reload-exclude /mnt/orchestrator/tests --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=3
 # Aggregate ceilings for the orchestrator and every child CLI/sandbox process.
