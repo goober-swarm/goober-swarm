@@ -88,6 +88,8 @@ GROUP_CAP = {"opencode-pool": 2, "openrouter": 2}   # max concurrent turns per s
 # The lead coordinates; it doesn't read the codebase alone. Over this many files (beyond the task's own changed files),
 # its @READs are refused with a hint to @SPLIT the reading, unless no other Goober is available.
 LEAD_READ_BUDGET = 6
+LOOK_TURNS_NUDGE = 8     # turns in a row of only looking (read/search/run…) before a Goober is told to act
+LOOK_TURNS_FIRM = 14     # …and told firmly
 RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\s+[^=\s]")  # `nl=chr(10)` isn't nl
 LEAD_ORDER = ["DERP", "CHONK", "HONK", "GRONK", "SPLAT", "ZONK", "BLORP", "KLONK", "SNOOT",
               "GLORP", "GOOBER", "DOOFUS", "WOBBLE", "SNORT", "WIBBLE", "PLONK", "PICKLE", "SQUONK", "BLOOP", "FIZZ"]  # fallback order
@@ -367,6 +369,7 @@ class SwarmOrchestrator:
         self.chat_loops: Dict[str, asyncio.Task] = {}
         self.group_sems: Dict[str, asyncio.Semaphore] = {}
         self._nudges: Dict[str, int] = {}
+        self._looking: Dict[Tuple[str, str], int] = {}   # (task, Goober) -> turns in a row that only looked
         self._repeats: Dict[Tuple[str, str], Tuple[frozenset, int]] = {}   # (task, Goober) -> (last commands, times in a row)
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
@@ -1119,6 +1122,7 @@ class SwarmOrchestrator:
         if t["status"] != "RUNNING":
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             self._nudges.pop(t["id"], None)
+            for k in [k for k in self._looking if k[0] == t["id"]]: self._looking.pop(k, None)
         self._save(t)
 
     async def submit_task(self, goal: str, lead: Optional[str] = None, kind: str = "work", **extra) -> str:
@@ -1976,6 +1980,20 @@ class SwarmOrchestrator:
             if n >= 3:
                 fb.append(f"[LOOP] This is the {n}th turn in a row with exactly the same commands. Stop re-checking: "
                           "decide with what you have and finish your part now (@EDIT/@DONE, or @BLOCKED with why).")
+        # Looking without ever acting (the swarm's commonest stall): after a while, say so, then insist.
+        if task:
+            key = (tid, target)
+            acted = bool(WRITE_RE.search(reply) or EDIT_RE.search(reply)) or any(
+                c.group(1) in ("SPLIT", "DONE", "BLOCKED", "ASK", "GIT", "SUBTASK", "DELEGATE") for c in CMD_RE.finditer(reply))
+            n = 0 if acted or not looked else self._looking.get(key, 0) + 1
+            self._looking[key] = n
+            if n == LOOK_TURNS_NUDGE:
+                fb.append(f"[FOCUS] {n} turns in a row of only reading, searching and running. You have enough to act: "
+                          "make the change now (@EDIT/@WRITE), @SPLIT the rest, or finish with @DONE (what you found) or "
+                          "@BLOCKED (what is missing). One more look only if the change truly depends on it.")
+            elif n >= LOOK_TURNS_FIRM and (n - LOOK_TURNS_FIRM) % 4 == 0:
+                fb.append(f"[FOCUS] {n} turns of looking and no change yet. Stop investigating. This turn: @EDIT/@WRITE the "
+                          "fix, or @DONE with your findings and the exact change you recommend, or @BLOCKED with why.")
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith("[FS OK]") for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):
