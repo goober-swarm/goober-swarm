@@ -34,6 +34,23 @@ CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARC
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
 EDIT_RE = re.compile(r"^@EDIT:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
+# Models often leave the fence out: the hunks straight after the @EDIT line count too (aider's own format).
+EDIT_BARE_RE = re.compile(r"^@EDIT:[ \t]*([^\n]+?)[ \t]*\n((?:[ \t]*<<<<<<< SEARCH[ \t]*\n[\s\S]*?^[ \t]*>>>>>>> REPLACE[ \t]*$\n?)+)",
+                          re.MULTILINE)
+EDIT_LINE_RE = re.compile(r"^@EDIT:[ \t]*([^\n]*)$", re.MULTILINE)
+
+
+def find_edits(reply: str) -> List[Tuple[str, str]]:
+    """(path, hunks) of every @EDIT in a reply, fenced or not; a bad @EDIT comes back with hunks None."""
+    out, taken = [], []
+    for rx in (EDIT_RE, EDIT_BARE_RE):
+        for e in rx.finditer(reply):
+            if any(a <= e.start() < b for a, b in taken): continue
+            taken.append((e.start(), e.end()))
+            out.append((e.start(), e.group(1), e.group(2)))
+    for e in EDIT_LINE_RE.finditer(reply):   # an @EDIT with neither: say so instead of dropping it silently
+        if not any(a <= e.start() < b for a, b in taken): out.append((e.start(), e.group(1), None))
+    return [(path, body) for _, path, body in sorted(out)]
 HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")   # (simple form)
 
 
@@ -1767,12 +1784,15 @@ class SwarmOrchestrator:
             if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
                 task["files"].append(wm.group(1))
             fb.append(res)
-        for e in EDIT_RE.finditer(reply):
-            path = MARKUP_RE.sub("", e.group(1)).strip()
-            if task and (busy := self._owner(task, path, target)):
+        for raw_path, body in find_edits(reply):
+            path = MARKUP_RE.sub("", raw_path).strip()
+            if body is None:
+                res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
+                       f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
+            elif task and (busy := self._owner(task, path, target)):
                 res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
                       "Wait for its report instead of editing it yourself."
-            else: res = self._edit(path, e.group(2))
+            else: res = self._edit(path, body)
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
             if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
             fb.append(res)
@@ -1983,7 +2003,7 @@ class SwarmOrchestrator:
         # Looking without ever acting (the swarm's commonest stall): after a while, say so, then insist.
         if task:
             key = (tid, target)
-            acted = bool(WRITE_RE.search(reply) or EDIT_RE.search(reply)) or any(
+            acted = bool(WRITE_RE.search(reply) or find_edits(reply)) or any(
                 c.group(1) in ("SPLIT", "DONE", "BLOCKED", "ASK", "GIT", "SUBTASK", "DELEGATE") for c in CMD_RE.finditer(reply))
             n = 0 if acted or not looked else self._looking.get(key, 0) + 1
             self._looking[key] = n

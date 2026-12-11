@@ -42,6 +42,18 @@ class HandlingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(focus, [P.LOOK_TURNS_NUDGE, n])
             self.assertEqual(h.swarm._looking[(tid, "BLOOP")], 1)   # the write reset it; one look since
 
+    async def test_unfenced_edit_is_applied_and_an_empty_one_is_reported(self):
+        """Models often write @EDIT hunks without the ``` fence: apply them. An @EDIT with no hunks at all gets an
+        error back instead of vanishing (a real task lost its main change that way)."""
+        reply = ("@EDIT:a.py\n<<<<<<< SEARCH\nprint('hi')\n=======\nprint('hello')\n>>>>>>> REPLACE\n"
+                 "@EDIT:b.py\n")
+        async with Harness(scripts={"BLOOP": [reply, "@DONE:ok"]}) as h:
+            tid = h.task()
+            await h.handle(tid, "BLOOP", "do it")
+            self.assertIn("print('hello')", (h.ws.active_repo / "a.py").read_text())
+            fb = h.queued("BLOOP")
+            self.assertIn("[EDIT ERROR] b.py: no change found", fb[0].body)
+
     async def test_web_search_results_come_back_and_hold_done(self):
         """@WEB is a look: its results come back next turn (a @DONE in the same reply waits), through the shared
         WebSearch (one polite pace for the whole swarm), and the user sees that a search ran."""
