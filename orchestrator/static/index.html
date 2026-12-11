@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" /><title>Goober Swarm</title>
+<meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Goober Swarm</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
@@ -227,7 +227,8 @@
   #keydlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:41; padding:80px 14px; }
   #keydlg.open { display:flex; } #keydlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:12px 16px; width:100%; }
   #setdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
-  #setdlg.open, #gitdlg.open { display:flex; } #setdlg .box, #gitdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
+  #setdlg.open, #gitdlg.open { display:flex; }
+  #setdlg, #gitdlg, #keydlg { overflow-y:auto; }   /* a dialog taller than the screen scrolls instead of being cut off */ #setdlg .box, #gitdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
   .cm { position:relative; }
   .cm .cp { position:absolute; top:3px; right:4px; background:#21262d; border:1px solid #30363d; color:#8b949e; font-size:10px;
             padding:0 5px; border-radius:5px; opacity:0; font-weight:normal; }
@@ -274,8 +275,8 @@
   img.av.big { width:26px; height:26px; }
   .cm { border-left-width:3px; }
   @media (max-width: 820px) {
-    header { padding:6px 8px; } header > div { width:100%; } .hide-sm { display:none; }
-    #power { flex:1; }
+    header { padding:6px 8px; gap:6px; } .hide-sm { display:none; }
+    #power { min-width:0; padding:5px 12px; font-size:12.5px; }
     nav.tabs { padding:0 4px; } nav.tabs button { padding:8px 10px; flex:1; }
     .controls { grid-template-columns:1fr; padding:8px; }
     .grid { padding:0 8px 8px; }
@@ -286,6 +287,12 @@
     .cm { max-width:96%; }
     .sb { flex-wrap:wrap; } .sb .txt { flex-basis:100%; white-space:normal; padding-left:20px; }
     .row { flex-wrap:wrap; }
+  }
+  @media (max-width: 560px) {   /* #67: five tabs fit a phone: icon over a short label, counters as dots of text */
+    nav.tabs { gap:0; } nav.tabs button { flex:1 1 0; min-width:0; padding:6px 2px; display:flex; flex-direction:column; align-items:center;
+      gap:1px; font-size:10.5px; position:relative; }
+    nav.tabs .ti { font-size:15px; } nav.tabs .tl { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    nav.tabs .cnt { position:absolute; top:3px; left:calc(50% + 8px); margin:0; }
   }
   a.q { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; border:1px solid #484f58;
         color:#8b949e; font:bold 10px system-ui, sans-serif; text-decoration:none; vertical-align:middle; flex-shrink:0; }
@@ -313,7 +320,7 @@
   .chip button { background:none; border:none; padding:0 3px; color:#f85149; }
   .tpl { display:flex; gap:5px; flex-wrap:wrap; }
   .tpl button { font-weight:normal; }
-  #approvec { cursor:pointer; background:#9e6a03; border-color:#d29922; color:#fff; display:none; }
+  #approvec { cursor:pointer; background:#9e6a03; border-color:#d29922; color:#fff; } #approvec[hidden] { display:none; }
   .stats { color:#8b949e; } .stats .bench { color:#f85149; }
   .cm.shot, .cm.ask, .cm.approve, .cm.run { white-space:normal; }
   .cm.shot { max-width:94%; } .cm .txt { white-space:pre-wrap; }
@@ -340,27 +347,24 @@
 <body>
 <header>
   <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
-    <a class="credit" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
+    <a class="credit hide-sm" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
     <a class="docs" href="https://goober-swarm.github.io/docs/" target="_blank" title="Documentation">📖 Docs</a>
     <a class="docs" href="/m" title="Simple view for phones: you and the swarm in one conversation">📱 Simple</a>
-    <span class="badge hide-sm">MCP :5762/mcp + /sse <a class="q" data-doc="mcp.html"></a></span>
-    <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
-    <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
     <button class="sec" id="ghbtn" onclick="openGit()" title="GitHub sign-in and the repo the swarm works in">🐙 GitHub</button>
-    <button class="sec" onclick="openSettings()" title="Orchestration settings: who works, review, running commands">⚙</button>
-    <span class="badge" id="approvec" onclick="openFirstApproval()"></span>
+    <button class="sec" onclick="openSettings()" title="Who works, review, running commands, remote access, AI clients, password" aria-label="Settings">⚙<span class="hide-sm"> Settings</span></button>
+    <button class="badge" id="approvec" hidden onclick="openFirstApproval()" title="Open the first task with a command waiting for your OK"></button>
     <span class="badge" id="readyc"></span>
     <a class="q" data-doc="concepts.html#swarm-switch"></a>
     <button id="power" class="on" onclick="togglePower()" title="Global on/off: OFF stops every running turn and holds all queued work">⏻ SWARM ON</button>
   </div>
 </header>
 <nav class="tabs">
-  <button id="tab-tasks" onclick="showTab('tasks')">📋 Tasks<span class="cnt" id="runc" style="display:none"></span></button>
-  <button id="tab-chat" onclick="showTab('chat')">💬 Chat</button>
-  <button id="tab-terms" onclick="showTab('terms')">📟 Goobers <span class="cnt" id="readytab"></span></button>
-  <button id="tab-scout" onclick="showTab('scout')">🧭 Scout</button>
-  <button id="tab-verse" onclick="showTab('verse')">🌌 Gooberverse <span class="cnt" id="versetab" style="display:none"></span></button>
+  <button id="tab-tasks" onclick="showTab('tasks')"><span class="ti">📋</span> <span class="tl">Tasks</span><span class="cnt" id="runc" style="display:none"></span></button>
+  <button id="tab-chat" onclick="showTab('chat')"><span class="ti">💬</span> <span class="tl">Chat</span></button>
+  <button id="tab-terms" onclick="showTab('terms')"><span class="ti">📟</span> <span class="tl">Goobers</span> <span class="cnt" id="readytab"></span></button>
+  <button id="tab-scout" onclick="showTab('scout')"><span class="ti">🧭</span> <span class="tl">Scout</span></button>
+  <button id="tab-verse" onclick="showTab('verse')"><span class="ti">🌌</span> <span class="tl">Gooberverse</span> <span class="cnt" id="versetab" style="display:none"></span></button>
 </nav>
 
 <div class="pane" id="pane-tasks"><div class="wrap">
@@ -384,7 +388,6 @@
     <button class="sec mini" onclick="newTemplate('design')" title="Text in the box describes the UI; the swarm screenshots and iterates on it">🎨 Design loop…</button>
     <a class="q" data-doc="webapp.html#templates"></a>
   </div>
-  <div><button class="sec mini" onclick="openSettings()">⚙ Orchestration settings: who works, review, running commands</button> <a class="q" data-doc="webapp.html#settings"></a></div>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="filters" id="filters"></div>
     <button class="mini sec" onclick="clearFinished()" title="Delete every finished task">🗑 Clear finished</button>
     <a class="q" data-doc="webapp.html#task-cards"></a></div>
@@ -550,9 +553,9 @@
     <div class="scoutfoot">Approval adds a supported candidate to the dynamic roster on the next orchestrator start. It does not install software or verify provider pricing, terms, or model quality.</div>
   </div>
 </div>
-<div id="gitdlg" class="dlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
-  <div style="display:flex;justify-content:space-between;align-items:center"><b>🐙 GitHub &amp; repos <a class="q" data-doc="webapp.html#git"></a></b>
-    <button class="mini sec" onclick="$('gitdlg').classList.remove('open')">Close</button></div>
+<div id="gitdlg" class="dlg" onclick="if(event.target===this)closeDlg('gitdlg')"><div class="box" role="dialog" aria-modal="true" aria-labelledby="gittitle" tabindex="-1">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="gittitle">🐙 GitHub &amp; repos <a class="q" data-doc="webapp.html#git"></a></b>
+    <button class="mini sec" onclick="closeDlg('gitdlg')">Close</button></div>
   <div id="ghstate" style="margin:10px 0"></div>
   <h4>Clone a repo</h4>
   <div class="row"><input id="gurl" placeholder="owner/repo or https://… (private repos need sign-in)" onkeydown="if(event.key==='Enter')cloneRepo()" />
@@ -563,10 +566,11 @@
   <div class="row"><input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button></div>
   <div id="gout" style="font-size:11px;color:#8b949e;white-space:pre-wrap;max-height:120px;overflow:auto"></div>
 </div></div>
-<div id="setdlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
-  <div style="display:flex;justify-content:space-between;align-items:center"><b>⚙ Orchestration settings</b>
-    <button class="mini sec" onclick="$('setdlg').classList.remove('open')">Close</button></div>
-  <div id="setbody" class="settings" style="border:none;padding:0"></div>
+<div id="setdlg" onclick="if(event.target===this)closeDlg('setdlg')"><div class="box" role="dialog" aria-modal="true" aria-labelledby="settitle" tabindex="-1">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="settitle">⚙ Settings</b>
+    <button class="mini sec" onclick="closeDlg('setdlg')">Close</button></div>
+  <div class="tsbox" style="border-top:none;margin-top:6px;padding-top:0"><div><b>🗳 Orchestration</b> <a class="q" data-doc="webapp.html#settings"></a></div>
+    <div id="setbody" class="settings" style="border:none;padding:0"></div></div>
   <div class="tsbox"><div><b>📱 Open it from anywhere: Tailscale</b> <a class="q" data-doc="configuration.html#tailscale"></a></div>
     <div class="meta">Put this VM on your own Tailscale network (free for personal use), then open the swarm from your
       phone or laptop wherever you are, while it keeps running at home.</div>
@@ -575,6 +579,9 @@
     <div class="meta">Start tasks, get told when they're done, answer your Goobers' questions and approve commands and
       Gooberverse requests from your phone. Only your own chat can use the bot.</div>
     <div id="tgbody" class="meta">…</div></div>
+  <div class="tsbox"><div><b>🔌 Use the swarm from an AI client (MCP)</b> <a class="q" data-doc="mcp.html"></a></div>
+    <div class="meta">Point any MCP client at <code>http://127.0.0.1:5762/mcp</code> (Streamable HTTP; legacy SSE at <code>/sse</code>).</div>
+    <div class="row"><button class="mini sec" onclick="copyCfg()">Copy MCP JSON</button><button class="mini sec" onclick="copyPrm()">Copy AI prompt</button></div></div>
   <div class="tsbox"><div><b>🔒 Swarm password</b> <a class="q" data-doc="vm-access.html#web-login"></a></div>
     <div class="meta">Changing it signs out every other browser and phone.</div>
     <form id="pwform" class="row" style="flex-wrap:wrap" autocomplete="on" onsubmit="event.preventDefault(); changePassword()">
@@ -587,14 +594,14 @@
   <b id="asktitle"></b><div id="asktext"></div>
   <input id="askin" autocomplete="off" spellcheck="false">
   <div class="btns"><button class="mini sec" id="askno">Cancel</button><button class="mini" id="askyes">OK</button></div></div></div>
-<div id="keydlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box" style="max-width:560px">
+<div id="keydlg" onclick="if(event.target===this)closeDlg('keydlg')"><div class="box" style="max-width:560px" role="dialog" aria-modal="true" aria-labelledby="keytitle" tabindex="-1">
   <div style="display:flex;justify-content:space-between;align-items:center"><b id="keytitle"></b>
-    <button class="mini sec" onclick="$('keydlg').classList.remove('open')">Close</button></div>
+    <button class="mini sec" onclick="closeDlg('keydlg')">Close</button></div>
   <div id="keybody" style="display:flex;flex-direction:column;gap:8px;margin-top:10px"></div></div></div>
-<div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
-<div id="toast"></div>
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Image" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <div id="serviceAuth" style="display:none;position:fixed;inset:0;z-index:10000;background:#0d1117ee;place-items:center;padding:20px">
-  <form id="serviceAuthForm" class="box" style="width:min(420px,100%);padding:22px" autocomplete="on">
+  <form id="serviceAuthForm" class="box" style="width:min(420px,100%);padding:22px" autocomplete="on" role="dialog" aria-modal="true" aria-labelledby="serviceAuthTitle">
     <h2 id="serviceAuthTitle" style="margin:0 0 8px">Goober Swarm login</h2>
     <p id="serviceAuthText" class="meta">Enter your swarm password.</p>
     <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
@@ -665,6 +672,11 @@ function setServiceAuthMode(mode) {
 $('serviceTokenToggle').addEventListener('click', e => {
   e.preventDefault(); setServiceAuthMode(serviceAuthMode === 'token' ? 'login' : 'token');
 });
+function setLoginShown(on) {   // #69: while the login is up, nothing behind it can be reached with Tab
+  $('serviceAuth').style.display = on ? 'grid' : 'none';
+  for (const el of document.body.children) if (!['serviceAuth', 'toast'].includes(el.id) && el.tagName !== 'SCRIPT') el.inert = on;
+  if (on) setTimeout(() => ($('servicePassword').offsetParent ? $('servicePassword') : $('serviceAuthBtn')).focus(), 30);
+}
 async function serviceAuthPost(path, body) {
   const r = await nativeFetch(path, {method:'POST', credentials:'same-origin',
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -672,17 +684,17 @@ async function serviceAuthPost(path, body) {
   if (!r.ok) throw new Error(d.detail || 'Login failed');
   serviceCsrf = d.csrf_token || '';
   $('servicePassword').value = ''; $('servicePassword2').value = '';
-  $('serviceAuth').style.display = 'none';
+  setLoginShown(false);
 }
 async function initializeServiceAuth() {
   let d = {};
   try {
     const r = await nativeFetch('/api/auth/session', {credentials:'same-origin', cache:'no-store'});
     d = await r.json().catch(() => ({}));
-    if (r.ok) { serviceCsrf = d.csrf_token || ''; $('serviceAuth').style.display = 'none'; return true; }
+    if (r.ok) { serviceCsrf = d.csrf_token || ''; setLoginShown(false); return true; }
   } catch (e) {}
   setServiceAuthMode(d.setup_allowed ? 'setup' : d.password_set === false ? 'wait' : 'login');
-  $('serviceAuth').style.display = 'grid';
+  setLoginShown(true);
   return false;
 }
 $('serviceAuthForm').addEventListener('submit', async e => {
@@ -721,7 +733,7 @@ async function copyText(text, msg) {
   catch (e) { toast('Clipboard blocked: ' + e, true); }
 }
 function toast(msg, bad) {
-  const t = $('toast'); t.textContent = msg; t.style.background = bad ? '#8e1519' : '#1f6feb';
+  const t = $('toast'); t.setAttribute('aria-live', bad ? 'assertive' : 'polite'); t.textContent = msg; t.style.background = bad ? '#8e1519' : '#1f6feb';
   t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500);
 }
 async function api(u, body, okMsg, method) {
@@ -735,6 +747,32 @@ async function api(u, body, okMsg, method) {
 }
 function dm() { const m = v('dmi'); if (!m) return; $('dmi').value = ''; api('/api/message', {agent_name:v('dma'), message:m}, 'Message queued'); }
 async function saveEnv() { if (await api('/api/env', {key:v('envk') + '_MODEL', value:v('envv')}, 'Saved')) $('envv').value = ''; }
+// ---------- modal dialogs (#69): Escape closes, focus moves in, stays in, and returns to where it was ----------
+const DIALOGS = ['keydlg', 'setdlg', 'gitdlg'];   // topmost first
+function openDlg(id) {
+  const d = $(id); if (!d.classList.contains('open')) d._before = document.activeElement;
+  d.classList.add('open');
+  setTimeout(() => { const box = d.querySelector('[role=dialog]'); if (box && !box.contains(document.activeElement)) box.focus(); }, 30);
+}
+function closeDlg(id) {
+  const d = $(id); if (!d.classList.contains('open')) return;
+  d.classList.remove('open');
+  const b = d._before; d._before = null; if (b && b.isConnected && b.focus) b.focus();
+}
+const focusables = el => [...el.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+  .filter(e => !e.disabled && !e.hidden && e.type !== 'hidden' && e.offsetParent !== null);
+document.addEventListener('keydown', e => {
+  if ($('askdlg').classList.contains('open')) return;                 // ask() handles its own keys
+  if (e.key === 'Escape' && $('lightbox').style.display === 'flex') { $('lightbox').style.display = 'none'; return; }
+  const id = DIALOGS.find(x => $(x).classList.contains('open')); if (!id) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeDlg(id); return; }
+  if (e.key !== 'Tab') return;
+  const box = $(id).querySelector('[role=dialog]'), f = focusables(box); if (!f.length) return;
+  const first = f[0], lastEl = f[f.length - 1];
+  if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) { e.preventDefault(); lastEl.focus(); }
+  else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
+});
 // ---------- our own confirm/prompt (never the browser's popups) ----------
 // ask({title, text, ok, danger, value}) → true/false; with `value` (a string) it asks for text → the text or null.
 function ask({title = 'Are you sure?', text = '', ok = 'OK', cancel = 'Cancel', danger = false, value} = {}) {
@@ -746,7 +784,7 @@ function ask({title = 'Are you sure?', text = '', ok = 'OK', cancel = 'Cancel', 
     const before = document.activeElement;
     const end = res => { dlg.classList.remove('open'); document.removeEventListener('keydown', key, true);
       dlg.onclick = yes.onclick = no.onclick = null; if (before && before.focus) before.focus(); done(res); };
-    const key = e => { if (e.key === 'Escape') { e.preventDefault(); end(input ? null : false); }
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(input ? null : false); }
       else if (e.key === 'Enter' && (input || document.activeElement !== no)) { e.preventDefault(); end(input ? inp.value : true); } };
     yes.onclick = () => end(input ? inp.value : true); no.onclick = () => end(input ? null : false);
     dlg.onclick = e => { if (e.target === dlg) end(input ? null : false); };
@@ -770,14 +808,14 @@ function authGoober(n) {
       <button class="mini" onclick="saveKey('${n}')">Save key</button></div>
     <div class="meta">Saved only in this VM (~/.config/goober/.env), never shown to a Goober or a friend's swarm.
       ${users.length > 1 ? `One key for ${users.map(esc).join(', ')}.` : ''}</div>
-    ${a.key_only ? '' : `<div class="row"><button class="mini sec" onclick="$('keydlg').classList.remove('open'); agentAct('${n}','auth')">Or sign in with ${esc(a.provider)}'s own login →</button></div>`}`;
-  $('keydlg').classList.add('open'); setTimeout(() => $('keyin') && $('keyin').focus(), 50);
+    ${a.key_only ? '' : `<div class="row"><button class="mini sec" onclick="closeDlg('keydlg'); agentAct('${n}','auth')">Or sign in with ${esc(a.provider)}'s own login →</button></div>`}`;
+  openDlg('keydlg'); setTimeout(() => $('keyin') && $('keyin').focus(), 50);
 }
 async function saveKey(n, remove) {
   if (remove && !await ask({title: 'Remove this key?', text: 'Goobers that use it stop working until you add one again.', ok: 'Remove', danger: true})) return;
   const key = remove ? '' : $('keyin').value.trim(); if (!remove && !key) return;
   const d = await api(`/api/agents/${n}/key`, {key});
-  if (d) { $('keydlg').classList.remove('open'); if (!remove) toast(d.output + `: checking ${n}…`); }
+  if (d) { closeDlg('keydlg'); if (!remove) toast(d.output + `: checking ${n}…`); }
 }
 async function git(u, body) {
   $('gout').textContent = 'Running git…';
@@ -798,10 +836,10 @@ async function loadGit() {
     ...d.repos.map(r => `<div class="${r.active ? 'on' : ''}"><b>${esc(r.name)}</b><span class="u" title="${escA(r.url)}">${esc(r.url)} · ${esc(r.branch)}</span>
       ${r.active ? '<span class="meta">active</span>' : `<button class="mini sec" onclick="useRepo('${escA(r.name)}')">Use</button>`}</div>`)].join('');
 }
-function openGit() { $('gitdlg').classList.add('open'); loadGit(); }
+function openGit() { openDlg('gitdlg'); loadGit(); }
 async function ghLogin() {
   const d = await api('/api/git/auth', {});
-  if (d) { $('gitdlg').classList.remove('open'); showTab('terms'); toggleTerm(d.terminal, true);
+  if (d) { closeDlg('gitdlg'); showTab('terms'); toggleTerm(d.terminal, true);
            setTimeout(() => $(`c-${d.terminal}`).scrollIntoView({behavior:'smooth'}), 200);
            toast(`GitHub sign-in is running in ${d.terminal}'s terminal: copy the code, open the link`); }
 }
@@ -852,16 +890,7 @@ function makeCard(a) {
     <div class="head">
       <b><span id="nm-${n}"></span><span id="gg-${n}"></span> <span id="au-${n}"></span></b>
       <span id="st-${n}" style="color:#8b949e"></span>
-      <span style="display:flex;gap:3px">
-        <button class="mini warn" title="Sign this Goober in" onclick="authGoober('${n}')">Auth</button>
-        ${a.has_tui ? `<button class="mini warn" title="Open the interactive UI on this agent's persistent conversation" onclick="api('/api/agents/${n}/interactive/tui',{})">TUI</button>` : ''}
-        <button class="mini sec" title="Interactive bash in the workspace" onclick="api('/api/agents/${n}/interactive/shell',{})">Shell</button>
-        <button class="mini" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
-        <button class="mini bad" title="Kill the running process" onclick="api('/api/agents/${n}/kill',{})">Kill</button>
-        <button class="mini sec" title="Forget its conversation and reset the turn counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
-        ${q('webapp.html#terminal-buttons', 'What these buttons do')}
-        ${q('goobers.html#' + n.toLowerCase(), 'About ' + n + ' and how to sign it in')}
-      </span>
+      ${q('webapp.html#terminal-buttons', 'What the terminal shows')}
     </div>
     <div class="sub" id="tl-${n}"></div>
     <div class="term" id="t-${n}"></div>
@@ -1125,6 +1154,14 @@ function toggleTerm(n, open) {
   if (c.classList.contains('open')) setTimeout(() => sendSize(n), 60);
   dexKeys[n] = '';  // re-render the button label
 }
+async function killGoober(n) {   // #70: destructive, so ask first
+  if (await ask({title: `Kill ${n}'s running process?`, text: 'Whatever it is running right now stops.', ok: 'Kill', danger: true}))
+    api(`/api/agents/${n}/kill`, {});
+}
+async function resetGoober(n) {
+  if (await ask({title: `Reset ${n}?`, text: 'It forgets its current conversation and starts the next turn fresh.', ok: 'Reset', danger: true}))
+    api(`/api/agents/${n}/reset`, {});
+}
 function agentAct(n, what) {  // sign-in, TUI and shell need the terminal: open it
   if (['auth', 'tui', 'shell'].includes(what)) toggleTerm(n, true);
   api(`/api/agents/${n}/interactive/${what}`, {});
@@ -1198,8 +1235,8 @@ function renderDex(a, i) {
         <button class="mini sec" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
         <button class="mini sec" title="Re-learn its talents and re-run the vision check" onclick="api('/api/agents/${n}/probe',{},'Probing ${n}')">Probe</button>
         <button class="mini sec" title="Talk to ${n} directly" onclick="showTab('chat'); $('chatin').value='@${n} '; $('chatin').focus()">DM</button>
-        <button class="mini sec" title="Forget its conversation and reset the turn counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
-        <button class="mini sec kill" title="Kill the running process" onclick="api('/api/agents/${n}/kill',{})">Kill</button>
+        <button class="mini sec" title="Forget its conversation and reset the turn counter" onclick="resetGoober('${n}')">Reset</button>
+        <button class="mini sec kill" title="Kill the running process" onclick="killGoober('${n}')">Kill</button>
         ${q('goobers.html#' + n.toLowerCase(), 'About ' + n + ' and how to sign it in')}
       </div>
     </div>
@@ -1455,9 +1492,19 @@ async function decideScout(id, decision) {
 }
 
 // ---------- tabs ----------
-function showTab(t) {
+// Routing (#68): every tab and an open task has its own hash; tab clicks add a history entry, so Back and Forward
+// move between them, and a reload or a pasted link opens the same view.
+const TAB_HASH = {'#tasks':'tasks', '#chat':'chat', '#terms':'terms', '#goobers':'terms', '#scout':'scout', '#verse':'verse'};
+function route(h = location.hash) {
+  if (h.startsWith('#task=')) { selTask = decodeURIComponent(h.slice(6)); return showTab('chat', true); }
+  if (h === '#chat') selTask = null;
+  showTab(TAB_HASH[h] || 'tasks', true);
+}
+window.addEventListener('popstate', () => route());
+function showTab(t, fromRoute) {
   ['tasks', 'chat', 'terms', 'scout', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
-  history.replaceState(null, '', t === 'chat' && selTask ? '#task=' + selTask : '#' + t);
+  const want = t === 'chat' && selTask ? '#task=' + encodeURIComponent(selTask) : '#' + t;
+  if (location.hash !== want) history[fromRoute ? 'replaceState' : 'pushState'](null, '', want);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
   else if (t === 'scout') refreshScout();
@@ -1528,7 +1575,7 @@ async function decideRun(rid, decision, cmd) {
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
 function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
-function openSettings() { $('setdlg').classList.add('open'); tsPoll(); tgPoll(); }
+function openSettings() { openDlg('setdlg'); tsPoll(); tgPoll(); }
 let tgTimer = null;
 async function tgPoll() {
   clearTimeout(tgTimer);
@@ -1726,7 +1773,11 @@ async function runCommand(t) {
   if (/^\/delete$/i.test(t)) return need() && deleteTask(task.id);
   toast('Unknown command: type /help', true);
 }
- { if (last) api('/api/swarm', {on: !last.enabled}, last.enabled ? 'Swarm OFF: everything stopped' : 'Swarm ON'); }
+async function togglePower() {   // the global switch (#65): off stops every running turn, so ask first
+  if (!last) return;
+  if (last.enabled && !await ask({title: 'Switch the swarm off?', text: 'Every running turn stops and all queued work waits until you switch it on again.', ok: 'Switch off', danger: true})) return;
+  api('/api/swarm', {on: !last.enabled}, last.enabled ? 'Swarm OFF: everything stopped' : 'Swarm ON');
+}
 function toggleTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/toggle`, {}); }
 function setFilter(f) { filter = f; if (last) renderTasks(last); }
 function cancelTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/cancel`, {}, 'Task cancelled'); }
@@ -1914,7 +1965,7 @@ function renderChat(d, fromThread) {
   $('taskhead').innerHTML = t ? taskCard(t, d, true)
     : `<div class="tk" style="cursor:default"><button class="back" onclick="showTab('tasks')">← Tasks</button>
        &nbsp;All swarm activity. Open a task from <b>Tasks</b> to see its own conversation.</div>`;
-  $('tab-chat').textContent = t ? '💬 ' + (t.goal.split('\n')[0].slice(0, 28) + (t.goal.length > 28 ? '…' : '')) : '💬 Chat';
+  $('tab-chat').querySelector('.tl').textContent = t ? t.goal.split('\n')[0].slice(0, 28) + (t.goal.length > 28 ? '…' : '') : 'Chat';
   $('chatin').placeholder = t
     ? (t.asking ? `Answer ${t.asking.agent}'s question…` : t.kind === 'chat' ? 'Join the conversation…' : `Message ${t.lead} (the lead)${t.status !== 'RUNNING' ? ' — reopens the task' : ''}… · @NAME message = one Goober`)
     : 'Start a new task… · @NAME message = talk to one Goober';
@@ -1950,7 +2001,7 @@ function renderSettings(d) {
         <option value="on" ${s.review ? 'selected' : ''}>🔍 On: a second Goober reviews changed files</option>
         <option value="off" ${!s.review ? 'selected' : ''}>Off</option></select>
       ${q('concepts.html#review')}</div>
-    <div class="row"><b style="min-width:150px">Paid Goobers</b>
+    <div class="srow"><label>Paid Goobers</label>
       <select onchange="setSetting('paid', this.value)">
         <option value="last" ${s.paid === 'last' ? 'selected' : ''}>💸 Only when no free Goober fits</option>
         <option value="equal" ${s.paid === 'equal' ? 'selected' : ''}>Like any other Goober</option>
@@ -2000,7 +2051,7 @@ function render(d) {
   for (const t of d.tasks) t.pending = d.pending_runs.filter(r => r.tid === t.id);
   pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); watch(d);
   const n = d.pending_runs.length;
-  $('approvec').style.display = n ? '' : 'none'; $('approvec').textContent = `⚠ ${n} to approve`;
+  $('approvec').hidden = !n; $('approvec').textContent = `⚠ ${n} to approve`;
 }
 
 // ---------- status polling ----------
@@ -2059,13 +2110,12 @@ async function tick() {
   }
 }
 const startHash = location.hash;
-if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link to one task's chat
-else if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join.html: someone's invite
-  showTab('verse'); $('vjoin').value = 'https://goober-swarm.github.io/join.html#' + decodeURIComponent(startHash.slice(6));
+if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join.html: someone's invite
+  showTab('verse', true); $('vjoin').value = 'https://goober-swarm.github.io/join.html#' + decodeURIComponent(startHash.slice(6));
   history.replaceState(null, '', '#verse');
   setTimeout(async () => { if (await ask({title: 'Join this swarm\'s Gooberverse?', text: 'They get a request, and you\'re connected once they accept.', ok: 'Ask to join'})) verseJoin(); }, 600);
 }
-else showTab(['#chat', '#terms', '#verse'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
+else route(startHash);   // #tasks, #chat, #terms (#goobers), #scout, #verse or #task=<id>
 initializeServiceAuth().then(ok => { if (ok) tick(); }); setInterval(() => { if (serviceCsrf) tick(); }, 1500);
 </script>
 </body>

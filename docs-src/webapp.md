@@ -1,13 +1,13 @@
-The web app lives at **http://127.0.0.1:5700**. It has three tabs; the **?** next to a control links to its section here.
+The web app lives at **http://127.0.0.1:5700**. It has five tabs (Tasks, Chat, Goobers, Scout, Gooberverse); the **?** next to a control links to its section here.
 
 ## Header {#header}
 
 - **N/{{n_goobers}} Goobers ready**: how many passed their last health ping.
-- **⚙**: [orchestration settings](#settings), from any tab.
+- **⚙ Settings**: [settings](#settings), from any tab (or `/settings` in the chat).
 - **⚠ N to approve**: commands waiting for your OK; click to jump there ([running commands](concepts.html#running)).
 - **with … from supernihil**: who made this.
-- **⏻ SWARM ON/OFF** {#swarm-switch-ui}: the global switch, see [Swarm on/off](concepts.html#swarm-switch).
-- **Copy MCP JSON / Copy AI Prompt**: config for using the swarm from an AI client, see [MCP](mcp.html).
+- **⏻ SWARM ON/OFF** {#swarm-switch-ui}: the global switch, see [Swarm on/off](concepts.html#swarm-switch). Switching
+  off asks first, because it stops every running turn.
 
 ## Tasks tab {#tasks-tab}
 
@@ -30,7 +30,9 @@ One click for common jobs. The text in the box is added to the template:
 
 ### Settings {#settings}
 
-**⚙ Orchestration settings** (the ⚙ in the header, or the button on the Tasks tab; saved in the VM). Running
+**⚙ Settings** (in the header, or `/settings` in the chat; saved in the VM). Its **Orchestration** section holds
+the options below; further sections cover Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
+JSON** / **Copy AI prompt**, see [MCP](mcp.html)) and the swarm password. Running
 commands can also be switched from any work task's header, or with `/mode` in the chat:
 
 - **Choosing who works**: *Bidding* asks candidates to score themselves; *Quick* uses talents and track record only
@@ -172,8 +174,8 @@ you press Auth, TUI or Shell, or when a Goober starts an interactive session.
 | **TUI** | opens the CLI's interactive UI on the *same* conversation the swarm uses (Antigravity & OpenCode Goobers) |
 | **Shell** | a bash shell in the workspace |
 | **Ping** | health check this Goober: `[READY]` or `[NEEDS_AUTH]` |
-| **Kill** | stop whatever it's running |
-| **Reset** | forget its conversation and reset its turn counter |
+| **Kill** | stop whatever it's running (asks first) |
+| **Reset** | forget its conversation and reset its turn counter (asks first) |
 | **✨ Probe** | re-learn its talents and re-run the vision check |
 | **💬 DM** | talk to it directly in the chat |
 
