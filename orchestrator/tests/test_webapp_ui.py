@@ -23,6 +23,15 @@ class WebAppUIContract(unittest.TestCase):
         missing = sorted(n for n in called - KEYWORDS if n != "$" and not self.defined(n))
         self.assertEqual(missing, [], f"inline handlers call undefined functions: {missing}")
 
+    def test_inline_handlers_are_whole_calls(self):
+        # PR 79 put aria-label="..." inside five onchange="setSetting('x' ..., this.value)" attributes: the attribute
+        # ended at the label's quote, so every Settings select (run mode included) silently did nothing.
+        broken = [h for h in re.findall(r'\son[a-z]+="([^"]*)"', self.html) if h.count("(") != h.count(")")]
+        self.assertEqual(broken, [], f"inline handlers cut short: {broken}")
+        self.assertIsNone(re.search(r'\son[a-z]+="[^"]*\saria-label=$', self.html, re.M))
+        for key in ("bidding", "review", "paid", "run_mode", "sandbox"):
+            self.assertRegex(self.html, rf"onchange=\"setSetting\('{key}', this\.value")
+
     def test_swarm_switch_asks_before_switching_off(self):
         body = self.script.split("async function togglePower()", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("ask(", body)

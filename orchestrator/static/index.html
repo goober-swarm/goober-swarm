@@ -2016,29 +2016,29 @@ function renderSettings(d) {
   $('setbody').dataset.key = key;
   $('setbody').innerHTML = `
     <div class="srow"><label>Choosing who works</label>
-      <select onchange="setSetting('bidding' aria-label="Choosing who works", this.value)">
+      <select aria-label="Choosing who works" onchange="setSetting('bidding', this.value)">
         <option value="full" ${s.bidding === 'full' ? 'selected' : ''}>🗳 Bidding: ask candidates (best picks)</option>
         <option value="quick" ${s.bidding === 'quick' ? 'selected' : ''}>⚡ Quick: talents + track record only</option></select>
       ${q('concepts.html#choosing')}</div>
     <div class="srow"><label>Review before done</label>
-      <select onchange="setSetting('review' aria-label="Review before done", this.value === 'on')">
+      <select aria-label="Review before done" onchange="setSetting('review', this.value === 'on')">
         <option value="on" ${s.review ? 'selected' : ''}>🔍 On: a second Goober reviews changed files</option>
         <option value="off" ${!s.review ? 'selected' : ''}>Off</option></select>
       ${q('concepts.html#review')}</div>
     <div class="srow"><label>Paid Goobers</label>
-      <select onchange="setSetting('paid' aria-label="Paid Goobers", this.value)">
+      <select aria-label="Paid Goobers" onchange="setSetting('paid', this.value)">
         <option value="last" ${s.paid === 'last' ? 'selected' : ''}>💸 Only when no free Goober fits</option>
         <option value="equal" ${s.paid === 'equal' ? 'selected' : ''}>Like any other Goober</option>
         <option value="never" ${s.paid === 'never' ? 'selected' : ''}>Never (unless I pick one)</option></select>
       ${q('goobers.html#cost', 'Which Goobers are free and which are paid')}</div>
     <div class="srow"><label>Running commands</label>
-      <select onchange="setSetting('run_mode' aria-label="Running commands", this.value)">
+      <select aria-label="Running commands" onchange="setSetting('run_mode', this.value)">
         <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>⚠ Allow everything (inside the VM)</option></select>
       ${q('webapp.html#run-approvals')}</div>
     <div class="srow"><label>Where commands run</label>
-      <select onchange="setSetting('sandbox' aria-label="Where commands run", this.value === 'on')">
+      <select aria-label="Where commands run" onchange="setSetting('sandbox', this.value === 'on')">
         <option value="off" ${!s.sandbox ? 'selected' : ''}>In the VM, as the orchestrator's user</option>
         <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 Sandbox: a private copy, as goober-task</option></select>
       ${q('command-sandbox.html')}</div>
