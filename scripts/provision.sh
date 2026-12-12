@@ -312,9 +312,10 @@ INNER_EOF
 
 chown -R aiuser:aiuser /home/aiuser
 sudo mkdir -p /mnt/orchestrator
+# Read-only: vm.sh also shares it readonly=on. The swarm runs this code; Goobers must not edit it in place.
 # Only aiuser (and root) can reach the 9p-mounted source tree; other service and task users can't even look (#36).
 sudo chown root:aiuser /mnt && sudo chmod 0750 /mnt
-echo "orchestrator /mnt/orchestrator 9p trans=virtio,version=9p2000.L,rw,_netdev 0 0" | sudo tee -a /etc/fstab
+echo "orchestrator /mnt/orchestrator 9p trans=virtio,version=9p2000.L,ro,_netdev 0 0" | sudo tee -a /etc/fstab
 
 echo "==> [STEP 8/9] Creating Systemd Service for In-VM Orchestrator"
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/ai-orchestrator.service >/dev/null
