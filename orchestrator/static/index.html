@@ -219,6 +219,7 @@
   select.runmode { font-size:11px; padding:1px 4px; width:auto; }
   #gitdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
   #gitdlg h4 { margin:14px 0 6px; font-size:12px; color:var(--text-2); }
+  #ghcode { margin:6px 0 2px; } #ghcode .code { font-size:22px; font-weight:700; letter-spacing:2px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
   .repolist div { display:flex; gap:8px; align-items:center; padding:4px 6px; border-radius:6px; font-size:12px; }
   .repolist div.on { background:#1f6feb22; border:1px solid #1f6feb55; }
   .repolist .u { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
@@ -551,6 +552,7 @@
   <div style="display:flex;justify-content:space-between;align-items:center"><b id="gittitle">🐙 GitHub &amp; repos <a class="q" data-doc="webapp.html#git"></a></b>
     <button class="mini sec" onclick="closeDlg('gitdlg')">Close</button></div>
   <div id="ghstate" style="margin:10px 0"></div>
+  <div id="ghcode" aria-live="polite"></div>
   <h4>Clone a repo</h4>
   <div class="row"><input id="gurl" aria-label="Repository to clone" placeholder="owner/repo or https://… (private repos need sign-in)" onkeydown="if(event.key==='Enter')cloneRepo()" />
     <input id="gbr" aria-label="Branch to clone" placeholder="branch (optional)" style="flex:0 1 130px" /><button onclick="cloneRepo()">Clone</button></div>
@@ -848,19 +850,60 @@ async function loadGit() {
        <button class="mini sec" onclick="ghLogin()" title="Sign in again, e.g. as someone else">Switch account</button>`
     : `${gh.checked ? 'Not signed in to GitHub.' : 'Checking GitHub sign-in…'} Public repos clone without it; private repos
        and pushing need it. <button class="mini" onclick="ghLogin()">Sign in to GitHub</button>
-       <div class="meta">A terminal opens with a one-time code: copy it, open the link, paste it.</div>`;
+       <div class="meta">A one-time code and link appear here: open the link, enter the code, approve.</div>`;
   $('repolist').innerHTML = [`<div class="${d.repos.every(r => !r.active) ? 'on' : ''}"><b>workspace</b><span class="u">the workspace itself (no repo)</span>
       ${d.repos.some(r => r.active) ? `<button class="mini sec" onclick="useRepo('')">Use</button>` : '<span class="meta">active</span>'}</div>`,
     ...d.repos.map(r => `<div class="${r.active ? 'on' : ''}"><b>${esc(r.name)}</b><span class="u" title="${escA(r.url)}">${esc(r.url)} · ${esc(r.branch)}</span>
       ${r.active ? '<span class="meta">active</span>' : `<button class="mini sec" onclick="useRepo('${escA(r.name)}')">Use</button>`}</div>`)].join('');
 }
 // (Escape for these dialogs: the shared handler next to openDlg(), #69.)
-function openGit() { openDlg('gitdlg'); loadGit(); }
+function openGit() { openDlg('gitdlg'); loadGit(); ghResume(); }
+let ghTimer = null, ghLast = '';
+function ghStopPoll() { if (ghTimer) { clearInterval(ghTimer); ghTimer = null; } }
+function renderGhLogin(st) {
+  const box = $('ghcode'); if (!box) return;
+  const prev = ghLast; ghLast = st ? st.state : '';
+  if (!st || st.state === 'idle') { ghStopPoll(); box.innerHTML = ''; return; }
+  if (st.state === 'error') {
+    ghStopPoll();
+    box.innerHTML = `<div class="meta" style="color:var(--bad-text)">${esc(st.error || 'GitHub sign-in failed.')}</div>
+      <button class="mini" onclick="ghLogin()">Try again</button>`;
+    return;
+  }
+  if (st.state === 'ok') {
+    ghStopPoll(); box.innerHTML = '<div class="meta">✓ Signed in to GitHub.</div>';
+    if (prev !== 'ok') { loadGit(); toast('Signed in to GitHub'); }
+    return;
+  }
+  box.innerHTML = `<div class="meta">To sign in, open this link and enter the code, then approve. Waiting…</div>
+    <div class="row" style="align-items:center;gap:10px">
+      <span class="code">${esc(st.code || '••••-••••')}</span>
+      <button class="mini" onclick="ghCopy()">Copy code</button>
+      <a class="mini sec" href="${escA(st.url || 'https://github.com/login/device')}" target="_blank" rel="noopener">Open GitHub</a>
+    </div>`;
+}
+function ghCopy() {
+  const code = (($('ghcode').querySelector('.code') || {}).textContent || '').trim();
+  navigator.clipboard.writeText(code).then(() => toast('Copied the code')).catch(() => toast('Copy failed; select the code by hand'));
+}
 async function ghLogin() {
-  const d = await api('/api/git/auth', {});
-  if (d) { closeDlg('gitdlg'); showTab('terms'); toggleTerm(d.terminal, true);
-           setTimeout(() => $(`c-${d.terminal}`).scrollIntoView({behavior:'smooth'}), 200);
-           toast(`GitHub sign-in is running in ${d.terminal}'s terminal: copy the code, open the link`); }
+  ghStopPoll(); ghLast = '';
+  const st = await api('/api/git/auth', {});
+  if (!st) return;
+  renderGhLogin(st);
+  if (st.state === 'waiting') ghPoll();
+}
+function ghPoll() {
+  ghStopPoll();
+  ghTimer = setInterval(() => {
+    fetch('/api/git/auth').then(r => r.json()).then(renderGhLogin).catch(() => {});
+  }, 3000);
+}
+async function ghResume() {
+  const st = await fetch('/api/git/auth').then(r => r.json()).catch(() => null);
+  if (!st) return;
+  renderGhLogin(st);
+  if (st.state === 'waiting') ghPoll();
 }
 async function cloneRepo() {
   const u = v('gurl'); if (!u) return;
