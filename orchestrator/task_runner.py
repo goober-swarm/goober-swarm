@@ -26,7 +26,13 @@ import sys
 import time
 from pathlib import Path
 
-import task_transfer as T
+# The service starts this with `python3 -I`, which (3.11+) leaves the script's own folder off sys.path: put the
+# root-owned /usr/local/lib/goober back so its sibling modules import (without it the runner crash-looped and the
+# sandbox was never reachable).
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path: sys.path.insert(0, _HERE)
+
+import task_transfer as T  # noqa: E402
 
 SOCKET = os.environ.get("GOOBER_TASK_SOCKET", "/run/goober-task/runner.sock")
 CLIENT_USER = os.environ.get("GOOBER_TASK_CLIENT", "aiuser")
