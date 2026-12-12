@@ -175,11 +175,28 @@ def ensure_slim_agent():
         print(f"opencode slim agent: {e}")
 
 
+def _has_jsonc_comments(text: str) -> bool:
+    """True when JSON text carries JSONC `//` or `/* */` comments (outside string literals)."""
+    scrubbed = re.sub(r'"(?:\\.|[^"\\])*"', "", text)
+    return "//" in scrubbed or "/*" in scrubbed
+
+
 def _ensure_kilo_agent(goober: dict):
     """The same `goober` agent for Kilo (ZONK): without it, Kilo reaches for its own shell tool, the headless run
-    auto-rejects it and ends with an error, and the lead's turn is lost. A config with comments is left alone."""
+    auto-rejects it and ends with an error, and the lead's turn is lost. A config with comments is JSONC: leave it
+    exactly as it is and say so in one quiet line instead of failing to parse it."""
     try:
-        cfg = json.loads(KILO_CONFIG.read_text()) if KILO_CONFIG.exists() else {"$schema": "https://app.kilo.ai/config.json"}
+        if KILO_CONFIG.exists():
+            text = KILO_CONFIG.read_text()
+            try:
+                cfg = json.loads(text)
+            except ValueError:
+                if _has_jsonc_comments(text):
+                    print("kilo goober agent: config has comments (JSONC); leaving it unchanged")
+                    return
+                raise
+        else:
+            cfg = {"$schema": "https://app.kilo.ai/config.json"}
         if (cfg.get("agent") or {}).get(GOOBER_AGENT) == goober: return
         cfg.setdefault("agent", {})[GOOBER_AGENT] = goober
         KILO_CONFIG.parent.mkdir(parents=True, exist_ok=True)
