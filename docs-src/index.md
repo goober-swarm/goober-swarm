@@ -27,11 +27,13 @@ Open **http://127.0.0.1:5700**. Then:
 {{vm_commands}}
 
 Logins, keys and the workspace live on a persistent overlay disk (`images/session-overlay.qcow2`), so they survive
-`down`/`up` and `rebuild`.
+`down`/`up`. `rebuild` starts a fresh overlay, so sign in again after it.
 
 ## What the base image contains {#base-image}
 
-Built by `scripts/provision.sh`:
+Built in two layers. The OS layer (`packer/os.pkr.hcl`, `scripts/provision-os.sh`) is reused while its inputs are
+unchanged and it is less than a week old; the CLI layer (`packer/ai-vm.pkr.hcl`, `scripts/provision.sh`) is rebuilt
+every time. `GOOBER_REBUILD_OS=1 ./vm.sh build` rebuilds both. The steps, in order:
 
 {{build_steps}}
 

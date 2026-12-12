@@ -34,10 +34,17 @@ variable "dev_admin" {
   description = "Add goober-admin (key-only SSH, sudo) for development. aiuser never keeps sudo."
 }
 
+variable "os_image" {
+  type        = string
+  default     = "../images/os/os-ai.qcow2"
+  description = "The OS layer built by packer/os.pkr.hcl (vm.sh build passes its absolute path)."
+}
+
 source "qemu" "ai_base" {
-  # Ubuntu's minimal cloud image (#61): same Ubuntu and apt, about 380 fewer packages than the server image.
-  iso_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
-  iso_checksum     = "file:https://cloud-images.ubuntu.com/minimal/releases/noble/release/SHA256SUMS"
+  # Starts from a copy of the OS layer (packer/os.pkr.hcl), which vm.sh build makes or reuses first. The copy is a
+  # standalone image, not a backing-file chain, so the session overlay and a distributed image depend on one file only.
+  iso_url          = var.os_image
+  iso_checksum     = "none"
   disk_image       = true
   output_directory = "../images/base"
   vm_name          = "base-ai.qcow2"
@@ -59,6 +66,7 @@ source "qemu" "ai_base" {
       ssh_public_key = trimspace(var.ssh_public_key)
       dev_admin      = var.dev_admin
     })
+    # The same instance-id as the OS layer: cloud-init already made the users there and must not redo it.
     "meta-data" = "instance-id: goober-ai-orchestrator\n"
   }
   cd_label  = "cidata"

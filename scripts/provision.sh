@@ -1,75 +1,12 @@
 #!/usr/bin/env bash
+# The CLI layer of the VM image (packer/ai-vm.pkr.hcl), run on top of the OS layer that scripts/provision-os.sh built:
+# agent CLIs, the swarm's services and its root-owned files, then cleanup. The OS layer already set the dpkg no-docs
+# rules, purged snapd and installed the apt packages, Node.js, Chrome and uv.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
-echo "==> [STEP 1/9] Installing Headless Base Tools & Python"
-# No docs, man pages or translations in the image (#61), for every package installed from here on. Copyright files stay.
-cat << 'INNER_EOF' | sudo tee /etc/dpkg/dpkg.cfg.d/01-goober-nodoc >/dev/null
-path-exclude=/usr/share/doc/*
-path-include=/usr/share/doc/*/copyright
-path-exclude=/usr/share/man/*
-path-exclude=/usr/share/info/*
-path-exclude=/usr/share/locale/*
-path-include=/usr/share/locale/locale.alias
-path-exclude=/usr/share/lintian/*
-INNER_EOF
-# The minimal image still ships snapd; nothing here uses snaps.
-sudo apt-get purge -y --auto-remove snapd || true
-sudo rm -rf /snap /var/snap /var/lib/snapd /var/cache/snapd /home/*/snap
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
-  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg less fonts-liberation \
-  ripgrep fonts-noto-color-emoji ffmpeg imagemagick gifsicle webp bubblewrap libseccomp2   # @SEARCH; emoji in @SHOT; media tools; codex sandbox + syscall policy
-
-# Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
-# AppArmor, so allow them for bwrap only (not system-wide).
-sudo tee /etc/apparmor.d/bwrap >/dev/null <<'BWRAP_EOF'
-abi <abi/4.0>,
-include <tunables/global>
-
-profile bwrap /usr/bin/bwrap flags=(unconfined) {
-  userns,
-  include if exists <local/bwrap>
-}
-BWRAP_EOF
-sudo apparmor_parser -r /etc/apparmor.d/bwrap || true
-
-echo "==> [STEP 2/9] Installing GitHub CLI (gh) & Tailscale"
-sudo mkdir -p -m 755 /etc/apt/keyrings
-GH_HOST="cli.github.com"
-curl -fsSL "https://${GH_HOST}/packages/githubcli-archive-keyring.gpg" | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
-sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://${GH_HOST}/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-sudo apt-get update && sudo apt-get install -y gh
-
-# Tailscale (official apt repo): "Connect Tailscale" in the web UI's settings puts the VM on the user's own tailnet.
-# Not connected until the user signs in. The VM's user is its operator, so the orchestrator needs no sudo.
-TS_CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
-curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
-sudo apt-get update && sudo apt-get install -y tailscale
-sudo systemctl enable --now tailscaled
-sudo tailscale set --operator=aiuser || echo "   (tailscale operator not set: run 'sudo tailscale set --operator=aiuser' later)"
-
-echo "==> [STEP 3/9] Installing Node.js 22 LTS"
-NS_HOST="deb.nodesource.com"
-curl -fsSL "https://${NS_HOST}/gpgkey/nodesource-repo.gpg.key" | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://${NS_HOST}/node_22.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list >/dev/null
-sudo apt-get update && sudo apt-get install -y nodejs
-
-echo "==> [STEP 4/9] Installing Google Chrome Stable & Shared Puppeteer"
-GC_HOST="dl.google.com"
-curl -fsSL "https://${GC_HOST}/linux/linux_signing_key.pub" | sudo gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg
-echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://${GC_HOST}/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
-sudo apt-get update && sudo apt-get install -y google-chrome-stable
-
-cat << 'INNER_EOF' | sudo tee -a /etc/environment >/dev/null
-PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
-CHROME_DEBUG_URL=http://127.0.0.1:9222
-INNER_EOF
-
+echo "==> [STEP 1/7] Installing Shared Puppeteer, Egress Proxy, Task Runner & Chrome Service"
 sudo npm install -g puppeteer-core chrome-devtools-mcp
 
 # Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
@@ -210,15 +147,13 @@ sudo systemctl daemon-reload
 
 
 
-echo "==> [STEP 5/9] Installing Python uv & Orchestrator Python Dependencies"
-UV_HOST="astral.sh"
-curl -LsSf "https://${UV_HOST}/uv/install.sh" | sudo env UV_INSTALL_DIR="/usr/local/bin" sh
+echo "==> [STEP 2/7] Installing the Orchestrator's Python Dependencies"
 # Orchestrator runtime. mcp>=2.3 is required (MCPServer API); uvicorn[standard] brings websockets for the terminals.
 sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" "mcp>=2.3,<3" pydantic
 python3 -c "import fastapi, uvicorn, websockets, pydantic; from mcp.server.mcpserver import MCPServer" \
   || { echo "[!] Orchestrator Python dependencies are broken"; exit 1; }
 
-echo "==> [STEP 6/9] Installing Free AI CLIs Globally"
+echo "==> [STEP 3/7] Installing Free AI CLIs Globally"
 # One package per npm call so a single failure doesn't skip the rest.
 # opencode-ai provides the `opencode` launcher; @xai-official/grok is xAI's Grok Build (published by xai-security).
 # Paid-only (optional, unused until signed in): @anthropic-ai/claude-code, @sourcegraph/amp, veniceai-cli
@@ -245,7 +180,7 @@ sudo -u aiuser -H bash -c 'curl -fsSL https://antigravity.google/cli/install.sh 
 sudo -u aiuser -H bash -c 'curl -fsSL https://cli.kiro.dev/install | bash' || echo "[!] kiro-cli install failed"
 for bin in agy kiro-cli; do sudo -u aiuser -H test -x "/home/aiuser/.local/bin/$bin" || echo "[!] MISSING CLI: $bin"; done
 
-echo "==> [STEP 7/9] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
+echo "==> [STEP 4/7] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
 mkdir -p /home/aiuser/workspace /home/aiuser/.chrome-shared
 
 cat << 'INNER_EOF' | sudo tee /usr/local/bin/shared-browser >/dev/null
@@ -318,7 +253,7 @@ sudo mkdir -p /mnt/orchestrator
 sudo chown root:aiuser /mnt && sudo chmod 0750 /mnt
 echo "orchestrator /mnt/orchestrator 9p trans=virtio,version=9p2000.L,ro,_netdev 0 0" | sudo tee -a /etc/fstab
 
-echo "==> [STEP 8/9] Creating Systemd Service for In-VM Orchestrator"
+echo "==> [STEP 5/7] Creating Systemd Service for In-VM Orchestrator"
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/ai-orchestrator.service >/dev/null
 [Unit]
 Description=Goober Multi-AI Swarm Orchestrator
@@ -356,6 +291,7 @@ INNER_EOF
 
 sudo systemctl enable ai-orchestrator.service
 
+echo "==> [STEP 6/7] Installing the Gooberverse Link"
 # The Gooberverse link (other swarms, over iroh): a prebuilt goober-link from the latest release. It reads messages
 # from the internet, so it runs as its own user (#35), locked down: no new privileges, read-only system, writes only its
 # own state folder (the swarm's identity key). It reaches the orchestrator only through /run/goober/link.sock, where the
@@ -409,7 +345,7 @@ WantedBy=multi-user.target
 INNER_EOF
 sudo systemctl enable goober-link.service
 
-echo "==> [STEP 9/9] Cleanup"
+echo "==> [STEP 7/7] Cleanup"
 # Packer's shutdown command: removes aiuser's provisioning sudo, checks the identity rules, powers off (#36).
 sudo install -o root -g root -m 0700 /tmp/goober-finalize-image /usr/local/sbin/goober-finalize-image
 rm -f /tmp/goober-finalize-image

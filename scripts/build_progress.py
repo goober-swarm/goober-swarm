@@ -82,6 +82,9 @@ def download_watcher(tracker: BuildTracker):
 
 
 def main():
+    # usage: build_progress.py [template] [image name]. vm.sh build runs it once per layer: os.pkr.hcl, then ai-vm.pkr.hcl.
+    template = sys.argv[1] if len(sys.argv) > 1 else "ai-vm.pkr.hcl"
+    image = sys.argv[2] if len(sys.argv) > 2 else "base-ai.qcow2"
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     tracker = BuildTracker()
 
@@ -94,14 +97,9 @@ def main():
 
     threading.Thread(target=ticker, daemon=True).start()
 
-    step_pcts = {
-        "1/9": 50, "2/9": 58, "3/9": 65, "4/9": 72,
-        "5/9": 80, "6/9": 88, "7/9": 91, "8/9": 94, "9/9": 96,
-    }
-
     with LOG_FILE.open("w", encoding="utf-8") as log_fp:
         proc = subprocess.Popen(
-            ["packer", "build", "-force", "ai-vm.pkr.hcl"],
+            ["packer", "build", "-force", template],
             cwd=ROOT / "packer",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -136,17 +134,17 @@ def main():
                 elif "connected to ssh" in low or "provisioning with shell" in low:
                     tracker.set_progress(48, "SSH connected — running provision.sh...")
                 elif "gracefully halting" in low or "shutting down" in low:
-                    tracker.set_progress(98, "Shutting down VM & finalizing base-ai.qcow2...")
+                    tracker.set_progress(98, f"Shutting down VM & finalizing {image}...")
                 elif "builds finished" in low and "no artifacts" not in low:
-                    tracker.set_progress(100, "Build complete! base-ai.qcow2 ready.")
+                    tracker.set_progress(100, f"Build complete! {image} ready.")
 
-                step_m = re.search(r"\[STEP (\d/9)\]\s*(.*)", line)
+                step_m = re.search(r"\[STEP (\d+)/(\d+)\]\s*(.*)", line)
                 if step_m:
-                    s_num, s_desc = step_m.group(1), step_m.group(2)
-                    tracker.set_progress(step_pcts.get(s_num, tracker.pct), f"Step {s_num}: {s_desc}")
+                    n, total, s_desc = int(step_m.group(1)), int(step_m.group(2)), step_m.group(3)
+                    tracker.set_progress(48 + 48 * n // max(n, total), f"{image} step {n}/{total}: {s_desc}")
 
-                if line.startswith("==> qemu.ai_base:") or line.startswith("--> qemu.ai_base:"):
-                    clean_line = re.sub(r"^[-=]+>\s*qemu\.ai_base:\s*", "", line)
+                if re.match(r"^[-=]+>\s*qemu\.\w+:", line):
+                    clean_line = re.sub(r"^[-=]+>\s*qemu\.\w+:\s*", "", line)
                     if clean_line:
                         tracker.print_log(f"  {clean_line}")
 

@@ -285,7 +285,9 @@ def gen_ports() -> str:
 
 
 def gen_build_steps() -> str:
-    steps = re.findall(r'echo "==> \[STEP (\d+)/\d+\] (.+?)"', (ROOT / "scripts" / "provision.sh").read_text())
+    # The OS layer's steps, then the CLI layer's: the order they run in on a full build.
+    text = "".join((ROOT / "scripts" / f).read_text() for f in ("provision-os.sh", "provision.sh"))
+    steps = re.findall(r'echo "==> \[STEP (\d+)/\d+\] (.+?)"', text)
     return "<ol>" + "".join(f"<li>{esc(t)}</li>" for _, t in steps) + "</ol>"
 
 

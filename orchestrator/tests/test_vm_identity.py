@@ -59,6 +59,34 @@ class TestPackerTemplate(unittest.TestCase):
         self.assertIn("orchestrator/egress.py", self.template)
 
 
+class TestOsLayer(unittest.TestCase):
+    """The OS layer (packer/os.pkr.hcl) is a reused intermediate: same key-only identity, never the saved base image."""
+
+    def setUp(self):
+        self.template = read("packer/os.pkr.hcl")
+        self.main = read("packer/ai-vm.pkr.hcl")
+
+    def test_key_auth_and_no_password(self):
+        self.assertNotIn("ssh_password", self.template)
+        self.assertIn("ssh_private_key_file = var.ssh_private_key_file", self.template)
+        self.assertIn('can(regex("^ssh-ed25519 [A-Za-z0-9+/]{68}( .*)?$", trimspace(var.ssh_public_key)))', self.template)
+        self.assertIn('templatefile("${path.root}/cloud-init/user-data.tftpl"', self.template)
+        block = self.template.split('variable "dev_admin"', 1)[1].split("}", 1)[0]
+        self.assertIn("default     = false", block)
+
+    def test_layers_share_one_cloud_init_instance(self):
+        # Same instance-id: booting the OS layer again must not make cloud-init redo users and keys.
+        ids = re.findall(r'"meta-data" = "(instance-id: [^"\\]+)', self.template + self.main)
+        self.assertEqual(ids, ["instance-id: goober-ai-orchestrator"] * 2)
+
+    def test_os_layer_writes_somewhere_else_and_runs_only_os_provisioning(self):
+        self.assertIn('output_directory = "../images/os"', self.template)
+        self.assertNotIn("images/base", self.template)
+        self.assertIn('script = "../scripts/provision-os.sh"', self.template)
+        self.assertNotIn("provision.sh", self.template.replace("provision-os.sh", ""))
+        self.assertNotIn("goober-finalize-image", self.template)
+
+
 class TestFinalize(unittest.TestCase):
     def setUp(self):
         self.script = read("scripts/finalize-image.sh")
@@ -133,6 +161,20 @@ class TestVmScript(unittest.TestCase):
         self.assertIn('rm -f "$STATE_IMG"', rebuild)
         self.assertIn("GOOBER_YES", rebuild)
         self.assertLess(rebuild.index("cmd_build"), rebuild.index('rm -f "$STATE_IMG"'))
+
+    def test_build_reuses_the_os_layer_only_while_its_inputs_match(self):
+        build = self.vm.split("cmd_build() {", 1)[1].split("\n}\n", 1)[0]
+        hashfn = self.vm.split("os_layer_hash() {", 1)[1].split("\n}\n", 1)[0]
+        for f in ("packer/os.pkr.hcl", "scripts/provision-os.sh", "packer/cloud-init/user-data.tftpl", "$SSH_KEY.pub"):
+            self.assertIn(f, hashfn)
+        self.assertIn("dev_admin=$PKR_VAR_dev_admin", hashfn)
+        self.assertIn("GOOBER_REBUILD_OS", build)
+        self.assertIn("GOOBER_OS_MAX_AGE_DAYS", build)
+        # The stamp is cleared before an OS build and written only after it succeeds, and the OS layer comes first.
+        self.assertLess(build.index('rm -f "$OS_STAMP"'), build.index("build_progress.py\" os.pkr.hcl"))
+        self.assertLess(build.index("build_progress.py\" os.pkr.hcl"), build.index('> "$OS_STAMP"'))
+        self.assertLess(build.index("os.pkr.hcl os-ai.qcow2"), build.index("ai-vm.pkr.hcl base-ai.qcow2"))
+        self.assertIn('PKR_VAR_os_image="$OS_IMG"', build)
 
     def test_build_driver_has_no_host_specific_paths(self):
         driver = read("scripts/build_progress.py")

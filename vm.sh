@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_IMG="$ROOT_DIR/images/base/base-ai.qcow2"
+# The OS layer (packer/os.pkr.hcl) the base image is built on, and the hash of the inputs it was built from.
+OS_IMG="$ROOT_DIR/images/os/os-ai.qcow2"
+OS_STAMP="$ROOT_DIR/images/os-layer.sha256"
 STATE_IMG="$ROOT_DIR/images/session-overlay.qcow2"
 ORCH_DIR="$ROOT_DIR/orchestrator"
 PID_FILE="/tmp/ai-orchestrator-vm.pid"
@@ -58,6 +61,13 @@ ensure_key() {
   fi
 }
 
+# Everything the OS layer is built from: a change to any of these rebuilds it.
+os_layer_hash() {
+  cat "$ROOT_DIR/packer/os.pkr.hcl" "$ROOT_DIR/scripts/provision-os.sh" "$ROOT_DIR/packer/cloud-init/user-data.tftpl" \
+    "$SSH_KEY.pub" | sha256sum | cut -d' ' -f1 | tr -d '\n'
+  echo "-dev_admin=$PKR_VAR_dev_admin"
+}
+
 cmd_build() {
   check_deps qemu-system-x86_64 qemu-img packer xorriso python3 ssh-keygen
   ensure_key
@@ -68,10 +78,31 @@ cmd_build() {
     PKR_VAR_dev_admin=true
     echo "[*] GOOBER_DEV_ADMIN=1: adding goober-admin (sudo) for development. Goobers still get no sudo."
   fi
-  echo "[*] Initializing and building base image with live VNC/OCR progress..."
   cd "$ROOT_DIR/packer"
+  packer init os.pkr.hcl
   packer init ai-vm.pkr.hcl
-  python3 "$ROOT_DIR/scripts/build_progress.py"
+  # Two layers: the OS layer (apt packages, Node.js, Chrome) is slow and changes rarely, so it is reused while its
+  # inputs are unchanged and it is younger than GOOBER_OS_MAX_AGE_DAYS (default 7, so security updates still land).
+  # GOOBER_REBUILD_OS=1 forces it. The CLI layer (agent CLIs, services, the orchestrator's files) is always rebuilt.
+  local os_hash reason=""
+  os_hash="$(os_layer_hash)"
+  if [[ "${GOOBER_REBUILD_OS:-0}" == "1" ]]; then reason="GOOBER_REBUILD_OS=1"
+  elif [[ ! -f "$OS_IMG" ]]; then reason="no OS layer yet"
+  elif [[ "$(cat "$OS_STAMP" 2>/dev/null)" != "$os_hash" ]]; then reason="its inputs changed"
+  elif [[ -n "$(find "$OS_IMG" -mtime +"${GOOBER_OS_MAX_AGE_DAYS:-7}" 2>/dev/null)" ]]; then
+    reason="it is older than ${GOOBER_OS_MAX_AGE_DAYS:-7} days"
+  fi
+  if [[ -n "$reason" ]]; then
+    echo "[*] Building the OS layer ($reason)..."
+    rm -f "$OS_STAMP"
+    python3 "$ROOT_DIR/scripts/build_progress.py" os.pkr.hcl os-ai.qcow2
+    echo "$os_hash" > "$OS_STAMP"
+  else
+    echo "[*] Reusing the OS layer at $OS_IMG (GOOBER_REBUILD_OS=1 rebuilds it)."
+  fi
+  echo "[*] Building the base image on the OS layer..."
+  export PKR_VAR_os_image="$OS_IMG"
+  python3 "$ROOT_DIR/scripts/build_progress.py" ai-vm.pkr.hcl base-ai.qcow2
   # A new image has a new SSH host key.
   [[ -f "$KNOWN_HOSTS" ]] && ssh-keygen -q -R "[127.0.0.1]:2222" -f "$KNOWN_HOSTS" >/dev/null 2>&1 || true
   echo "[+] Base image ready at $BASE_IMG"
@@ -227,7 +258,7 @@ case "${1:-}" in
     echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|ssh|vnc}"
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
     echo "  check        only check that the host tools and KVM access are there"
-    echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI)"
+    echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
     echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
     echo "  status       is the VM running?"
     echo "  rebuild      rebuild the base image and start a fresh session disk (push your work first)"

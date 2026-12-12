@@ -9,8 +9,9 @@
 | `orchestrator/git_fs.py` | sandboxed workspace file access and git |
 | `orchestrator/browser.py`, `shot.js` | `@SHOT` / `@FETCH`: the VM's headless Chrome via puppeteer-core |
 | `orchestrator/static/index.html` | the web app (single file, no build step) |
-| `scripts/provision.sh` | everything installed into the base image |
-| `packer/` | Packer template and cloud-init |
+| `scripts/provision-os.sh` | the image's OS layer: apt packages, gh, Tailscale, Node.js, Chrome, uv (reused between builds) |
+| `scripts/provision.sh` | the image's CLI layer: agent CLIs, services, the swarm's root-owned files (rebuilt every build) |
+| `packer/` | Packer templates (`os.pkr.hcl` for the OS layer, `ai-vm.pkr.hcl` on top of it) and cloud-init |
 | `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
 | `.github/workflows/appimage.yml` | builds the AppImage and publishes it as the only release |
 | `docs-src/` | prose for these docs (hand-written; the reference parts are read from the code) |
@@ -28,7 +29,8 @@ The egress proxy is the exception to hot reload: it runs from a root-owned copy 
 
 ## Adding a Goober {#add-goober}
 
-1. Install its CLI in `scripts/provision.sh` (and in the running VM).
+1. Install its CLI in `scripts/provision.sh` (and in the running VM). Put new apt packages in
+   `scripts/provision-os.sh`: changing it rebuilds the OS layer on the next `./vm.sh build`.
 2. Add an `AgentConfig` to `ROSTER` in `orchestrator/agents.py`. `{prompt}` and `{model}` in commands are substituted.
 3. Optionally add it to `LEAD_ORDER` in `orchestrator/protocol.py`.
 4. Regenerate the docs.

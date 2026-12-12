@@ -47,4 +47,4 @@ passed only when the run for your commit has completed successfully; otherwise s
 | `orchestrator/tests/` | the unit suite (stdlib only) |
 | `orchestrator/static/index.html` | the web app, one file |
 | `docs-src/` | docs prose; `scripts/gen_docs.py` builds the site |
-| `scripts/provision.sh`, `packer/` | the VM image |
+| `scripts/provision-os.sh`, `scripts/provision.sh`, `packer/` | the VM image (OS layer, then CLI layer) |
