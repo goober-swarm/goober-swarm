@@ -29,3 +29,15 @@ class TaskRunnerIsolatedStart(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskRunnerUnitLetsBwrapMountProc(unittest.TestCase):
+    def test_no_proc_overmounts_in_goober_task_unit(self):
+        """bwrap mounts a fresh /proc per sandbox; systemd's ProtectKernelTunables/Logs overmount /proc and make the
+        kernel refuse it, so every sandboxed @RUN failed on a fresh VM."""
+        prov = (ROOT / "scripts" / "provision.sh").read_text()
+        unit = prov.split("goober-task.service >/dev/null", 1)[1].split("INNER_EOF", 1)[0]
+        self.assertIn("User=goober-task", unit)
+        for line in unit.splitlines():
+            self.assertNotIn(line.strip(), ("ProtectKernelTunables=yes", "ProtectKernelLogs=yes", "ProtectProc=invisible"))
+        self.assertIn("CapabilityBoundingSet=", unit)

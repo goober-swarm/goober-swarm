@@ -153,9 +153,10 @@ CapabilityBoundingSet=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ProtectKernelTunables=yes
+# No ProtectKernelTunables/ProtectKernelLogs here: they mount over parts of /proc, and the kernel then refuses the
+# fresh /proc each bwrap sandbox mounts ("Can't mount proc on /newroot/proc: Operation not permitted"). The runner
+# has no capabilities, so it can't write kernel tunables anyway; every sandbox gets its own read-only view.
 ProtectKernelModules=yes
-ProtectKernelLogs=yes
 ProtectClock=yes
 LockPersonality=yes
 RestrictSUIDSGID=yes
