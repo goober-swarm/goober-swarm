@@ -4,9 +4,13 @@ Work model (fully automatic orchestration)
 - Every Goober has its own queue + worker, so different Goobers work IN PARALLEL; one Goober handles one turn at a time.
 - The ORCHESTRATOR picks who works on what: candidates are shortlisted by talent match, track record, idleness and
   provider load, then (bidding mode "full") asked in parallel to score how well they fit. Best total wins.
-- The task's LEAD does the work itself by default. When the goal has sizeable independent parts it emits @SPLIT; the
-  orchestrator runs ONE bid round for the batch and assigns each part to the best-suited free Goober. @TO:NAME stays
-  as an explicit override. Helpers do exactly their part and report back; they cannot re-delegate.
+- The task's LEAD plans, delegates, reviews and integrates; teammates do most of the building. It splits the goal into
+  parts with @SPLIT; the orchestrator runs ONE bid round for the batch and assigns each part to the best-suited free
+  Goober, and they run in parallel. @TO:NAME stays as an explicit override. Helpers do exactly their part and report
+  back; they cannot re-delegate. Only a small goal is done by the lead alone: past LEAD_WRITE_BUDGET files of its own
+  (while teammates are free) its writes are refused with a hint to @SPLIT.
+- A turn that runs out of time isn't thrown away: the complete @ tags it wrote before the cut are applied (a few times
+  per Goober per task), and it carries on. A lead that fails for good hands over with a note; its parts keep running.
 - Before a task is marked done, another Goober reviews the changed files (setting "review").
 - Reports that pile up for a busy lead are merged into one turn.
 - Swarm on/off (global) and pause/resume (per task) stop in-flight turns; their messages are re-queued or parked.
@@ -108,6 +112,13 @@ GROUP_CAP = {"opencode-pool": 2, "openrouter": 2}   # max concurrent turns per s
 # The lead coordinates; it doesn't read the codebase alone. Over this many files (beyond the task's own changed files),
 # its @READs are refused with a hint to @SPLIT the reading, unless no other Goober is available.
 LEAD_READ_BUDGET = 6
+# …and it delegates the building. Over this many files of its own (files that parts changed don't count: fixing and
+# integrating them is its job), its @WRITE/@EDITs are refused with a hint to @SPLIT, unless nobody else is available.
+LEAD_WRITE_BUDGET = 4
+TURN_IDLE = 180          # seconds a work turn may go without output (agents.run_raw's timeout)…
+TURN_MINUTES = TURN_IDLE * 4 // 60   # …and about how long it may run in all (agents.HARD_FACTOR): told to the Goobers
+MAX_SALVAGE = 2          # timed-out turns per Goober per task whose complete tags are still applied
+SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)   # never from a cut-off reply
 LOOK_TURNS_NUDGE = 8     # turns in a row of only looking (read/search/run…) before a Goober is told to act
 LOOK_TURNS_FIRM = 14     # …and told firmly
 RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\s+[^=\s]")  # `nl=chr(10)` isn't nl
@@ -772,6 +783,23 @@ class SwarmOrchestrator:
         read.append(path)
         return True
 
+    def _lead_may_write(self, task: dict, lead: str, path: str) -> bool:
+        """Lead write budget: the lead delegates the building. Files it already changed, and files parts changed
+        (integrating and fixing them is its job), are free; new ones count. Unlimited when nobody else could take a
+        part, and outside work tasks."""
+        if task.get("kind") not in ("work", "demo"): return True
+        path = path.strip().lstrip("./")
+        mine = task.setdefault("lead_writes", [])
+        if path in mine or path in task.get("files", []): return True
+        if len(mine) >= LEAD_WRITE_BUDGET and self._candidates("", exclude=(lead,) + self._not_for(task), n=1): return False
+        mine.append(path)
+        return True
+
+    def _write_limit(self, path: str) -> str:
+        return (f"[DELEGATE] Not written: {path}. You've changed {LEAD_WRITE_BUDGET} files yourself in this task, and you "
+                "lead: hand the building to teammates. @SPLIT the rest (each part = a complete brief + the files it "
+                "owns), @WAIT for their reports, then review and integrate. Files the parts changed stay yours to fix.")
+
     def _lead_run_reads(self, task: dict, lead: str, cmd: str) -> List[str]:
         """Files a lead's @RUN would print (cat, sed -n, nl, head, tail, less, awk, grep -n on whole files…) that are
         over its read budget. Each file counts once, like @READ."""
@@ -972,21 +1000,34 @@ class SwarmOrchestrator:
             return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
         if name == task["lead"]:
             files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
-            return (base + "You are the LEAD for this goal.\n"
+            team = [n for n, x in self.agents.agents.items() if n != name and self._usable(x)
+                    and n not in self._not_for(task)]
+            team_line = (f"Teammates who can take parts now: {len(team)} ({', '.join(team[:12])}{', ...' if len(team) > 12 else ''}).\n"
+                         if team else "No teammates are available right now: do the work yourself.\n")
+            return (base + "You are the LEAD for this goal. You plan, delegate, review and integrate; your teammates do most\n"
+                    "of the building, in parallel. That is the point of a swarm.\n"
+                    + team_line +
                     "How to work:\n"
-                    "- Small, focused goals: do the work yourself (@READ, @WRITE, @RUN to test). No busywork, no ceremony.\n"
-                    "- You coordinate; don't read the codebase alone. Orient with the repo tree above and @SEARCH, then\n"
-                    f"  @READ only the few files you need (at most {LEAD_READ_BUDGET} in this task). When the goal needs many files\n"
-                    "  read (a review, an audit, 'go through the code', a feature that touches many modules), @SPLIT the\n"
-                    "  reading: each part = a group of files + what to look for or do; helpers report their findings in\n"
-                    "  @DONE and you combine them. Reading parts may overlap in time freely.\n"
-                    "- When the goal has sizeable parts that are genuinely independent (separate files/modules) and\n"
-                    "  can be built AT THE SAME TIME, describe each with @SPLIT:brief|files it owns. The orchestrator\n"
-                    "  picks the best-suited teammate for each part and they run in parallel. Briefs must be complete and\n"
-                    "  self-contained. Never split trivial work or split just to involve more agents.\n"
+                    "- Orient quickly: the repo tree above, @SEARCH, and @READ only the few files you need (at most\n"
+                    f"  {LEAD_READ_BUDGET} in this task). Then make a plan and give the parts away.\n"
+                    "- Each sizeable part goes to a teammate: @SPLIT:brief|files it owns. The orchestrator picks the\n"
+                    "  best-suited teammate and parts run AT THE SAME TIME, so split work that touches different files into\n"
+                    "  separate parts. When one part needs another's result, split the first now and the next once it reports.\n"
+                    "- Briefs must be complete and self-contained: a helper sees only its brief and the goal. Say what to\n"
+                    "  build or find, which files it owns, the interfaces it shares with other parts (names, formats), and\n"
+                    "  how to check it (which tests to run).\n"
+                    "- Do it yourself only when the whole goal is small (a file or two, a few dozen lines), and for the glue:\n"
+                    "  integrating parts, small fixes after review, the commit and pull request. Past "
+                    f"{LEAD_WRITE_BUDGET} files of your own,\n"
+                    "  your writes are refused while teammates are free.\n"
+                    f"- Every turn has a time limit (about {TURN_MINUTES} minutes). A turn that tries to build everything is cut\n"
+                    "  off and the unfinished part of it is lost. Keep each turn to one step and give the big work away.\n"
+                    "- When the goal needs many files read (a review, an audit, a feature across many modules), @SPLIT the\n"
+                    "  reading too: each part = a group of files + what to look for; helpers report findings in @DONE.\n"
                     "- Investigating something? Keep it short: once a few probes have shown the answer, act on it (tests and\n"
                     "  the reviewer catch mistakes). Don't keep digging for certainty; if you truly can't tell, @ASK.\n"
-                    "- Results come back to you: review them (@READ, @RUN tests), integrate and fix.\n"
+                    "- While parts run, @WAIT: their reports wake you. Review each (@DIFF, @READ, @RUN the tests), then\n"
+                    "  integrate, fix, or @SPLIT a follow-up part with exactly what is missing.\n"
                     "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
                     "  and every part has reported back.\n"
                     + tags_help("lead")
@@ -1000,6 +1041,7 @@ class SwarmOrchestrator:
                 "seen them),\n"
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
+                f"Every turn has a time limit (about {TURN_MINUTES} minutes): a step or two per turn, not everything at once.\n"
                 + tags_help("helper")
                 + f"OVERALL GOAL (do only your part, but its rules and limits apply to you too): {m.goal}\n"
                   f"YOUR PART:\n{brief}{latest}")
@@ -1481,11 +1523,28 @@ class SwarmOrchestrator:
         alt = cands[0] if cands else self.pick_lead(exclude=ex)
         if not alt: return False
         self.log_msg("ORCHESTRATOR", alt, "REROUTE", f"{m.target} {why}; handing to {alt}", m.tid)
-        if task and task["lead"] == m.target: task["lead"] = alt
+        body = m.body
+        if task and task["lead"] == m.target:
+            task["lead"] = alt
+            if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
+                running = ", ".join(f"{s['id']} ({s.get('to') or '?'})" for s in self._open_subs(task))
+                body = (f"[HANDOFF] You take over as LEAD from {m.target}, who {why}. Its finished work is in the repo "
+                        f"(@DIFF to see it) and in the story above: keep it, don't redo it."
+                        + (f" Parts still running for this task: {running}; their reports come to you." if running else "")
+                        + " Plan what is left and hand sizeable parts to teammates with @SPLIT.\n" + body)
         if s := self._sub(task, m.sub): s["to"] = alt
         self._save(task)
-        await self._post(Msg(m.tid, m.sender, alt, m.goal, m.body, m.sub, m.attempts + 1, m.images))
+        await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
         return True
+
+    @staticmethod
+    def _salvage(reply: str) -> str:
+        """The complete part of a reply that was cut off: its tags minus the ones that end or commit something
+        (@DONE/@BLOCKED/@ASK/@GIT/@WAIT), or "" when nothing in it can be applied. An unfinished @WRITE/@EDIT block
+        has no closing fence, so its regex never matches: half a file is never written."""
+        cut = SALVAGE_DROP.sub("", LEAK_RE.sub("", reply or ""))
+        if WRITE_RE.search(cut) or find_edits(cut) or CMD_RE.search(cut): return cut
+        return ""
 
     def _stall(self, task: dict, m: Msg, why: str):
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
@@ -1741,7 +1800,7 @@ class SwarmOrchestrator:
         prompt = self.build_prompt(m, task)
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
-        verdict, reply = await self.agents.run_raw(target, prompt, cwd=str(self.ws.active_repo),
+        verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
                                                    images=m.images if self.sees(target) else ())
         self._mark(task, target, False)
 
@@ -1759,6 +1818,20 @@ class SwarmOrchestrator:
             self._save(task)
         if task and task["status"] == "CANCELLED": return
 
+        salvaged = ""
+        if verdict == "TIMEOUT" and task and (cut := self._salvage(reply)):
+            n = task.setdefault("salvaged", {}).get(target, 0)
+            if n < MAX_SALVAGE:   # its turn ran out of time, but what it finished still counts
+                task["salvaged"][target] = n + 1
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⌛ {target}'s turn ran out of time; the complete steps "
+                                                              "in it are applied and it carries on.", tid)
+                reply, ok, salvaged = cut, True, (
+                    f"[TIMEOUT] Your last turn ran past the time limit (about {TURN_MINUTES} minutes) and was cut off. "
+                    "The complete tags in it were applied (results below); anything cut off mid-way, and any "
+                    "@DONE/@BLOCKED/@ASK/@GIT, was not. Keep each turn to one step"
+                    + (", and hand sizeable work to teammates with @SPLIT." if task["lead"] == target else ".")
+                    + " Check the state (@DIFF) and carry on.")
+
         if not ok:
             self.log_msg(target, "ORCHESTRATOR", "BLOCKED", self.why(target, verdict, reply, 180, self.agents.model_for(a)), tid)
             if await self._reroute(m, task, f"returned {verdict}"): return
@@ -1769,7 +1842,7 @@ class SwarmOrchestrator:
 
         is_lead = bool(task) and task["lead"] == target
         is_helper = bool(task) and not is_lead
-        fb: List[str] = []
+        fb: List[str] = [salvaged] if salvaged else []
         shots: List[str] = []
         new_subs: List[str] = []
         forced: Dict[str, str] = {}
@@ -1781,6 +1854,10 @@ class SwarmOrchestrator:
                 res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
                       "Wait for its report (or let it fix things) instead of writing it yourself."
                 self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid); fb.append(res); continue
+            if is_lead and not self._lead_may_write(task, target, path):
+                res = self._write_limit(path)
+                self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
+                fb.append(res); continue
             try: res = self.ws.write_file(path, w.group(2) + "\n")
             except Exception as e: res = f"[FS ERROR] {e}"
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
@@ -1795,6 +1872,10 @@ class SwarmOrchestrator:
             elif task and (busy := self._owner(task, path, target)):
                 res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
                       "Wait for its report instead of editing it yourself."
+            elif is_lead and not self._lead_may_write(task, target, path):
+                res = self._write_limit(path)
+                self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
+                fb.append(res); continue
             else: res = self._edit(path, body)
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
             if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)

@@ -33,13 +33,27 @@ new-task box.
 
 ## The lead {#lead}
 
-The lead does **small, focused goals itself**: no busywork, no splitting work just to involve more agents. But it
-**coordinates rather than reads the codebase alone**: it orients with the repo tree and `@SEARCH`, and reads at most
-{{lead_read_budget}} files in a task (re-reading them, and the files the task changed, is free; printing files with
-`cat`, `sed -n`, `nl` or `head` in `@RUN` counts too). A goal that needs many files read, like a review, an audit or
-"go through the code", gets its reading split: each `@SPLIT` part is a group of files plus what to look for, helpers
-read in parallel and report their findings, and the lead combines them. Past the budget, a lead's reads are refused
-with that hint. The budget is lifted when no other Goober is available.
+The lead **plans, delegates, reviews and integrates**; its teammates do most of the building, in parallel. It orients
+quickly, makes a plan and hands each sizeable part to a teammate with `@SPLIT` (see [Parallel parts](#parallel)). It
+builds alone only when the whole goal is small (a file or two), plus the glue: integrating parts, fixes after review,
+the commit and pull request. Its prompt names the teammates who are free right now.
+
+Two budgets keep it that way, and both are lifted when no other Goober is available:
+
+- **Reading.** It reads at most {{lead_read_budget}} files in a task (re-reading them, and the files the task changed,
+  is free; printing files with `cat`, `sed -n`, `nl` or `head` in `@RUN` counts too). A goal that needs many files read,
+  like a review, an audit or "go through the code", gets its reading split: each part is a group of files plus what to
+  look for, helpers read in parallel and report their findings, and the lead combines them.
+- **Building.** It changes at most {{lead_write_budget}} files of its own. Files it already changed, and files its parts
+  changed, are free: fixing and integrating them is its job. Past the budget, its writes are refused with a hint to
+  `@SPLIT` the rest.
+
+**Turns have a time limit** (about {{turn_minutes}} minutes; a Goober that goes quiet for {{turn_idle}}s is cut off
+sooner). A turn that runs out of time isn't thrown away: the complete steps in it (finished `@WRITE`/`@EDIT` blocks,
+`@SPLIT`s, reads) are applied, and the Goober is told to keep its turns short and carry on. A half-written file is never
+written, and a `@DONE`, `@ASK` or `@GIT` from a cut-off turn is ignored. After {{max_salvage}} such turns in a task, or
+when a turn produced nothing usable, another Goober takes over. A new lead is told it is taking over, which parts are
+still running (their reports now come to it) and to build on what is in the repo rather than start again.
 
 If nobody can be chosen, the first ready Goober in this order leads:
 

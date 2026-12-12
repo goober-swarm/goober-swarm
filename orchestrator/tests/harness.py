@@ -53,7 +53,8 @@ class FakeAgents:
         if self.on_settle:
             self.on_settle(name, "OK")
         script = self.replies.get(name) or []
-        return "OK", (script.pop(0) if script else "@DONE:done")
+        reply = script.pop(0) if script else "@DONE:done"
+        return reply if isinstance(reply, tuple) else ("OK", reply)   # a (verdict, text) item scripts a failed turn
 
     def read_env_file(self):
         return {}

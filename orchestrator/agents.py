@@ -531,6 +531,7 @@ class StreamSession:
     def __init__(self, a: AgentState, proc: asyncio.subprocess.Process, cwd: str, on_conversation):
         self.a, self.proc, self.cwd, self.on_conversation = a, proc, cwd, on_conversation
         self.waiter: Optional[asyncio.Future] = None
+        self.partial: List[str] = []   # this turn's answer so far: kept when a turn is cut off (its tags still count)
         self._readers = [asyncio.create_task(self._read_stdout()), asyncio.create_task(self._read_stderr())]
 
     @property
@@ -566,7 +567,9 @@ class StreamSession:
             su = ev.get("step_update", {})
             st = su.get("step_type", "")
             if st == "agent_response":
-                if d := su.get("text_delta"): self.a.push_bytes(_crlf(d))
+                if d := su.get("text_delta"):
+                    self.partial.append(d)
+                    self.a.push_bytes(_crlf(d))
             elif st != "user_input" and su.get("state") == "DONE":
                 self.a.push_bytes(f"\x1b[90m· {st}\x1b[0m\r\n".encode())
         elif kind == "result":
@@ -574,6 +577,7 @@ class StreamSession:
 
     async def turn(self, text: str, timeout: int) -> dict:
         self.waiter = asyncio.get_running_loop().create_future()
+        self.partial = []
         msg = json.dumps({"event": "user", "message": {"role": "user", "content": text}}) + "\n"
         self.proc.stdin.write(msg.encode())
         await self.proc.stdin.drain()
@@ -660,8 +664,9 @@ class AgentManager:
             sess = await self._ensure_session(a, cwd)
             r = await self._while_active(a, sess.turn(prompt, timeout * HARD_FACTOR), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
+            partial = "".join(a.session.partial).strip() if a.session else ""
             self.close_session(a)
-            return "TIMEOUT", ""
+            return "TIMEOUT", partial   # what it wrote before the cut: the orchestrator salvages complete tags
         except Exception as e:
             self.close_session(a)
             return "ERROR", str(e)
@@ -727,7 +732,7 @@ class AgentManager:
             await self._while_active(a, asyncio.gather(_stdout(), _stderr(), p.wait()), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
             self._kill(p)
-            return "TIMEOUT", ""
+            return "TIMEOUT", "".join(texts).strip()   # what it wrote before the cut: complete tags are salvaged
         finally:
             a.proc = None
         tok = stats.get("tokens") or {}
