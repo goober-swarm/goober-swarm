@@ -1,5 +1,8 @@
 """ZONK (Kilo CLI) runs as the swarm's `goober` agent: Kilo's own tools are denied, so a headless run doesn't end
-in an auto-rejected tool call and lose the turn."""
+in an auto-rejected tool call and lose the turn. Every test points OC_CONFIG/KILO_CONFIG at a temporary folder, so
+the suite never reads or writes the real ~/.config/opencode or ~/.config/kilo of whoever runs it."""
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -14,8 +17,10 @@ import agents as A
 class TestKiloAgent(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.p = [mock.patch.object(A, "OC_CONFIG", self.tmp / "opencode" / "opencode.json"),
-                  mock.patch.object(A, "KILO_CONFIG", self.tmp / "kilo" / "kilo.jsonc")]
+        self.oc = self.tmp / "opencode" / "opencode.json"
+        self.kilo = self.tmp / "kilo" / "kilo.jsonc"
+        self.p = [mock.patch.object(A, "OC_CONFIG", self.oc),
+                  mock.patch.object(A, "KILO_CONFIG", self.kilo)]
         for x in self.p: x.start()
 
     def tearDown(self):
@@ -29,20 +34,28 @@ class TestKiloAgent(unittest.TestCase):
             cmd, _ = mgr.command_for(zonk, "hi")
         self.assertEqual(cmd[:4], ["kilo", "run", "--agent", "goober"])
         self.assertEqual(cmd[-1], "hi")
-        agent = json.loads((self.tmp / "kilo" / "kilo.jsonc").read_text())["agent"]["goober"]
+        agent = json.loads(self.kilo.read_text())["agent"]["goober"]
         self.assertEqual(agent["permission"]["bash"], "deny")
 
     def test_existing_kilo_settings_are_kept_and_comments_left_alone(self):
-        cfg = self.tmp / "kilo" / "kilo.jsonc"
-        cfg.parent.mkdir(parents=True)
-        cfg.write_text(json.dumps({"$schema": "x", "model": "mine"}))
+        self.kilo.parent.mkdir(parents=True)
+        self.kilo.write_text(json.dumps({"$schema": "x", "model": "mine"}))
         A.ensure_slim_agent()
-        got = json.loads(cfg.read_text())
+        got = json.loads(self.kilo.read_text())
         self.assertEqual(got["model"], "mine")
         self.assertIn("goober", got["agent"])
-        cfg.write_text('{ // my notes\n "model": "mine" }')
-        A.ensure_slim_agent()
-        self.assertIn("// my notes", cfg.read_text())
+
+    def test_commented_kilo_config_is_left_unchanged_without_an_error(self):
+        """A JSONC config (comments) is left exactly as it is, with a one-line note, never a parse error."""
+        self.kilo.parent.mkdir(parents=True)
+        original = '{ // my notes\n "model": "mine" /* keep me */\n}\n'
+        self.kilo.write_text(original)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            A.ensure_slim_agent()          # must not raise
+        self.assertEqual(self.kilo.read_text(), original)       # untouched
+        self.assertIn("comments", out.getvalue())               # clear one-line note
+        self.assertNotIn("Expecting property name", out.getvalue())
 
 
 if __name__ == "__main__":
