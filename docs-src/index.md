@@ -19,7 +19,7 @@ cd goober-swarm
 Open **http://127.0.0.1:5700**. Then:
 
 1. Go to the **Goobers** tab and click **Auth** on the Goobers you want ([details](webapp.html#auth)).
-2. Click **Health Check**: working Goobers turn `[READY]`.
+2. Click **Ping all** (Goobers tab → 🧰 Swarm tools): working Goobers turn `[READY]`.
 3. On the **Tasks** tab, try a **🎨 Demo task**, then give the swarm real work.
 
 ## vm.sh commands {#vm-commands}

@@ -11,7 +11,7 @@ has a status:
 | `CANCELLED` | You cancelled it. |
 | `FAILED` / `BLOCKED` | It couldn't finish (for example, no Goober was able to work on it); the result says why. |
 
-There is no turn limit: a task runs until the lead reports it done or you stop it (**Cancel**, **⏸ Off**, or the swarm
+There is no turn limit: a task runs until the lead reports it done or you stop it (**Cancel**, **⏸ Pause**, or the swarm
 switch). If the lead keeps answering without tags, another Goober takes over as lead; if none is free, the task pauses
 until you resume it. The progress bar shows how many of its parts have finished.
 
@@ -149,7 +149,7 @@ is lost. **ON** carries on where it stopped. The setting survives restarts (`{{s
 
 ## Pause, resume, cancel {#pause-resume}
 
-Each task has its own **⏸ Off / ▶ On** switch. Off stops that task's running turns and parks its messages; On
+Each task has its own **⏸ Pause / ▶ Resume** button. Pause stops that task's running turns and parks its messages; Resume
 releases them (or, if nothing was parked, asks the lead to check the current state and continue). **Cancel** ends the
 task for good.
 

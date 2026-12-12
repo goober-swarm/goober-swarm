@@ -65,6 +65,60 @@ class WebAppUIContract(unittest.TestCase):
         self.assertEqual(self.html.count(">Kill</button>"), 1)
         self.assertEqual(self.html.count(">Reset</button>"), 1)
 
+    def test_every_field_and_icon_button_has_a_name(self):
+        # #76: placeholders are not names. A field needs aria-label, or must sit inside a <label>.
+        bad = []
+        for m in re.finditer(r"<(input|select|textarea)\b[^>]*", self.html):
+            tag = m.group(0)
+            if "aria-label=" in tag or re.search(r'\b(hidden|type="hidden"|name="username")', tag):
+                continue
+            before = self.html[:m.start()]
+            if before.rfind("<label") > before.rfind("</label>"):
+                continue
+            bad.append(tag[:60])
+        self.assertEqual(bad, [], f"fields without an accessible name: {bad}")
+        for icon in ("📎", "🤝", "💬", "✕", "🔇", "↻", "🗑", "←"):
+            for b in re.findall(rf"<button\b[^>]*>{re.escape(icon)}</button>", self.html):
+                self.assertTrue("aria-label=" in b or icon in ("↻",) and "title=" in b, b)
+
+    def test_colours_are_tokens_and_buttons_have_contrast(self):
+        # #75: colours defined once; light text on the old green/amber failed WCAG AA.
+        css = self.html.split("<style>", 1)[1].split("</style>", 1)[0]
+        self.assertIn(":root {", css)
+        for old in ("#238636", "#9e6a03", "color:#6e7681"):
+            self.assertNotIn(old, css)
+        self.assertNotRegex(css, r"font-size:10(\.5)?px")
+        self.assertIn("STATUS_LABEL[t.status]", self.script)
+
+    def test_open_task_is_a_page_of_tasks_and_has_no_global_setting(self):
+        # #73: the Activity tab keeps its name; an open task highlights Tasks; no run-mode picker in a task.
+        self.assertIn('<span class="tl">Activity</span>', self.html)
+        self.assertNotIn("$('tab-chat').querySelector('.tl').textContent", self.script)
+        self.assertIn("t === 'chat' && selTask ? 'tasks' : t", self.script)
+        self.assertNotIn('class="runmode"', self.html)
+
+    def test_one_primary_way_to_start(self):
+        # #74: Start is the only start button outside "More ways to start".
+        composer = self.html.split('<div class="newtask">', 1)[1].split('<details class="more"', 1)[0]
+        self.assertEqual(re.findall(r"onclick=\"(new\w+)\(", composer), ["newTask"])
+        more = self.html.split('<details class="more"', 1)[1].split("</details>", 1)[0]
+        for fn in ("newDemo()", "newChat()", "newTemplate('fix-tests')", 'id="lead"'):
+            self.assertIn(fn, more)
+
+    def test_bridge_and_updates_live_in_settings_not_scout(self):
+        # #72: the bridge kill switch belongs with settings, not under a compass labelled Scout.
+        scout = self.html.split('id="pane-scout"', 1)[1].split('<div id="gitdlg"', 1)[0]
+        settings = self.html.split('<div id="setdlg"', 1)[1].split('<div id="askdlg"', 1)[0]
+        for el in ('id="bridgeEnabled"', 'id="updateEnabled"'):
+            self.assertNotIn(el, scout)
+            self.assertIn(el, settings)
+        self.assertIn("refreshBridge(); refreshUpdate();", self.script.split("function openSettings()", 1)[1].split("\n", 1)[0])
+
+    def test_pause_resume_wording(self):
+        # #77: one word per concept.
+        self.assertIn("'⏸ Pause'", self.script)
+        self.assertNotIn("'⏸ Off'", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()

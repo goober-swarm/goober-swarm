@@ -123,7 +123,7 @@ promise in a release note.
 
 ## Checking for updates {#update-check}
 
-The Scout pane's *Updates* panel (#31) compares the running version with the latest GitHub release of this repo.
+The *Updates* section in ⚙ Settings (#31) compares the running version with the latest GitHub release of this repo.
 It is off by default, and switching it on is stored in `~/.config/goober/update_check.json`. It only compares
 versions: nothing is downloaded or installed. The running version comes from `GOOBER_VERSION`, a `VERSION` file,
 or `git describe --tags`, in that order. If GitHub can't be reached, the panel says *couldn't check*. API:
