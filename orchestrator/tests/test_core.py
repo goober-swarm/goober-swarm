@@ -26,9 +26,13 @@ class Tags(unittest.TestCase):
     def test_blaming_own_tools_is_recognised(self):
         """A Goober whose CLI tools are off (on purpose) mustn't give up: such a @BLOCKED is held with a hint."""
         for s in ("Shell access was denied for all five investigations", "I have no shell access",
-                  "permission to run the command was rejected"):
+                  "permission to run the command was rejected",
+                  "This turn is blocked by the protocol interface: I am not able to submit or receive "
+                  "@READ/@SEARCH/@EDIT/@RUN/@GIT messages from the orchestrator.",
+                  "I can't send @RUN commands here"):
             self.assertTrue(P.OWN_TOOLS_RE.search(s), s)
-        for s in ("The npm package was not found", "tests failed", "iFlow shut down in April"):
+        for s in ("The npm package was not found", "tests failed", "iFlow shut down in April",
+                  "I cannot reproduce the bug without a GPU", "unable to reach pypi.org"):
             self.assertFalse(P.OWN_TOOLS_RE.search(s), s)
 
     def test_leaked_markup_is_cut(self):

@@ -28,7 +28,10 @@ from scrub import SECRET_FILES, Guard, secrets_in_file
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
-                          r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access", re.I)
+                          r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access|"
+                          # HONK, task-1797000074838, after a dozen working @READs: "I am not able to submit or receive
+                          # @READ/@SEARCH/@EDIT/@RUN/@GIT messages from the orchestrator"
+                          r"\b(?:not able to|unable to|cannot|can't|can not)\b[^.\n]{0,60}(?:@[A-Z]{3,}|protocol|orchestrator)", re.I)
 CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
@@ -1978,7 +1981,8 @@ class SwarmOrchestrator:
                     hinted.add((tid, target))
                     fb.append("[BLOCKED HELD] Your CLI's own tools (shell, file edits) are switched off on purpose. "
                               "That's not a block: the orchestrator does it for you. Run commands with @RUN:cmd, "
-                              "read with @READ:path, change files with @EDIT/@WRITE, then carry on.")
+                              "read with @READ:path, change files with @EDIT/@WRITE, then carry on. Your @ tags "
+                              "do reach the orchestrator: put each on its own line and their results come back next turn.")
                     continue
                 if is_helper and m.sub:
                     self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
