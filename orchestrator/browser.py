@@ -13,8 +13,13 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 SHOT_TIMEOUT = 90
 BLOCKED_PORTS = {5700, 5762, 5763, 9222, 9223}   # the orchestrator UI/MCP, the egress proxy and Chrome's debug port
-STEP_VERBS = {"click", "hover", "type", "press", "scroll", "wait", "mouse", "shot", "record"}
+STEP_VERBS = {"click", "hover", "type", "press", "scroll", "wait", "mouse", "shot", "record",
+              "waitfor", "waittext", "idle", "tab"}
 SIZE_RE = re.compile(r"^(\d{2,4})x(\d{2,4})$")
+WAIT_LIMIT = 30.0     # seconds: hard cap on any explicit wait, also sent to shot.js as "wait_limit"
+WAIT_MS = 5000        # default timeout for `waitfor`/`waittext`
+MAX_TABS = 8          # tabs one @SHOT may open (all of them closed when the call ends)
+A11Y_LIMIT = 60       # accessibility rows put into the text digest
 PRESETS = {"mobile": (390, 844), "tablet": (820, 1180), "desktop": (1280, 800), "wide": (1600, 900)}
 
 
