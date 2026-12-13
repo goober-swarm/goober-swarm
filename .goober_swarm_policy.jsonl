@@ -1,0 +1,2 @@
+{"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797252631.0811327, "key": "RUN:05c323cce4a3435d"}
+{"tool": "WEB", "args": {"query": "groq free tier limits"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797252635.038197, "key": "WEB:73bf28acf6de2d4a"}

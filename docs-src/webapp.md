@@ -30,6 +30,18 @@ Under **More ways to start**, one click for common jobs. The text in the box is 
 | ✨ Add a feature… | build what you typed, with tests |
 | 🎨 Design loop… | build the UI you typed, then screenshot, fix, repeat ([seeing the work](concepts.html#seeing)) |
 
+### Marketing templates (draft-only) {#marketing-templates}
+
+Five more templates under **More ways to start** draft marketing work for you to review — landing-page copy,
+an SEO audit (via `@FETCH`/`@SHOT` of a site you name: titles, meta descriptions, headings, links and speed hints
+only), competitor research, social drafts kept within each platform's length limits, and a newsletter as both
+Markdown and HTML.
+
+Everything is written to `marketing/` in the repo, with an index at `marketing/README.md` linking each draft for
+human review. Nothing is ever posted, sent or published, and nothing is spent: you read the drafts, edit them and
+share them yourself. Competitor or statistic claims in a draft must cite their source URL, so you can check them
+before anything goes out.
+
 ### Settings {#settings}
 
 **⚙ Settings** (in the header, or `/settings` in the chat; saved in the VM). Its **Orchestration** section holds

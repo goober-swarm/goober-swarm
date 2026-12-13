@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 import browser, selfdev, task_sandbox, websearch
+import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -333,6 +334,18 @@ CHAT_TOPICS = [
     "Which fictional spaceship is the best place to work, and what is the on-call rotation like",
 ]
 
+_MARKETING_DRAFT_ONLY = ("Draft-only: never post, send, email, publish or buy ads/spend anything, and never log in to a "
+                         "marketing/social account — everything you produce is a file for a person to review. Write outputs "
+                         "under marketing/ in the repo and keep marketing/README.md as a short index (one line per draft: "
+                         "title linking to the file, plus a one-line description; update the existing line for a file you "
+                         "overwrite instead of duplicating it). Every claim about a competitor or a statistic (prices, "
+                         "percentages, counts, dates, features) must cite the exact URL it came from, inline; if you cannot "
+                         "source a claim, mark it [VERIFY] instead of inventing it. Find facts with @WEB, read pages with "
+                         "@FETCH, and quote the URLs. ")
+# Built from marketing.PLATFORM_LIMITS so the social template cannot drift from the helper's limits.
+_MARKETING_PLATFORM_LIMITS = ", ".join(f"{name} ≤ {limit} characters"
+                                        for name, limit in marketing.PLATFORM_LIMITS.items())
+
 TEMPLATES = {
     "fix-tests": "Run the test suite (@RUN), find why tests fail, fix the code (not the tests, unless they are wrong) "
                  "and re-run until green.",
@@ -343,6 +356,44 @@ TEMPLATES = {
     "design": "Build or improve this UI, iterating on how it LOOKS: after each change @SHOT it at mobile and desktop "
               "sizes (with steps to show interactions), fix every issue the layout report or the images show, and "
               "repeat until it looks polished (at most 4 rounds). Finish with a final @SHOT. The UI: ",
+    "marketing-copy": _MARKETING_DRAFT_ONLY
+    + "Write landing-page copy for the product/page described below: a headline, a sub-headline, a primary CTA "
+      "(call to action), body sections, and 2 alternate headlines. Base every claim only on what the user provided "
+      "or on sources you fetched; use placeholders like [VERIFY: price] for unknowns, with no invented "
+      "testimonials/stats. If the user names an existing page, suggest @SHOT of it before rewriting. Save the draft "
+      "to marketing/copy/<slug>.md (choose a short slug) and add/update its marketing/README.md index line. "
+      "Landing page / product brief: ",
+    "marketing-seo": _MARKETING_DRAFT_ONLY
+    + "Audit the site named below for SEO (the URL is in the text the user appends; if no URL is given, say so in "
+      "the output and ask for one — do not invent a site). Use @FETCH on the named site and report: page title, "
+      "meta description, heading structure (h1/h2/h3...), internal links, external links, image alt text where "
+      "visible, and canonical/robots hints if visible. Use @SHOT at desktop and mobile sizes for layout/visual "
+      "issues, and label any speed observations as hints only — @SHOT/@FETCH do not measure real load speed, so "
+      "never invent Lighthouse scores or timing numbers. Write a prioritised fix checklist (highest impact first) "
+      "to marketing/seo/<slug>.md and add/update its marketing/README.md index line. Site to audit: ",
+    "marketing-competitors": _MARKETING_DRAFT_ONLY
+    + "Research the competitors named below. For each competitor use @WEB to find sources and @FETCH to read them, "
+      "and capture positioning plus pricing/features ONLY with a cited URL per claim — present pricing/features in a "
+      "table with a Source URL column (one exact URL per claim). Include a 'not found / unverified' list for "
+      "anything you could not source instead of guessing. Save to marketing/competitors/<slug>.md and add/update "
+      "its marketing/README.md index line. Competitors / market to research: ",
+    "marketing-social": _MARKETING_DRAFT_ONLY
+    + (f"Draft social posts for only the platforms the user names below; if no platform is named, draft for x, "
+       f"linkedin and threads and label them. Platform character limits (from marketing.PLATFORM_LIMITS, so they "
+       f"cannot drift): {_MARKETING_PLATFORM_LIMITS}. Keep every draft within its platform limit, with hashtags "
+       f"and URLs counted in the length, and show each draft with its platform and character count. Provide "
+       f"variants per platform (different hooks/wording), and if unsure check lengths with "
+       f"marketing.validate_social_draft via @RUN python3. Nothing is posted — drafts only. Save to "
+       f"marketing/social/<slug>.md and add/update its marketing/README.md index line. Platforms / topic / "
+       f"announcement to draft for: "),
+    "marketing-newsletter": _MARKETING_DRAFT_ONLY
+    + "Draft a newsletter for the topic/audience described below, in BOTH formats with the same content: Markdown "
+      "at marketing/newsletter/<slug>.md and a standalone HTML file at marketing/newsletter/<slug>.html (inline "
+      "CSS only, no external scripts/trackers or external assets). Include subject-line options, preheader "
+      "options, and body copy with [VERIFY] placeholders for links, dates, prices or claims you cannot source — "
+      "never invent them. End with a pre-send checklist section for the human (links checked, "
+      "unsubscribe/footer placeholder present, proofread done). Nothing is sent/emailed — draft only. Add/update "
+      "the marketing/README.md index line for the draft. Newsletter brief: ",
 }
 
 WORD_RE = re.compile(r"[a-z]{3,}")

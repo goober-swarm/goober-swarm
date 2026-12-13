@@ -739,7 +739,8 @@ async def api_retry_task(tid: str):
 
 @app.post("/api/tasks/template")
 async def api_task_template(req: TemplateReq):
-    """Start a task from a template (`fix-tests`, `docs`, `review`, `feature`); `text` is appended to it."""
+    """Start a task from a template (`fix-tests`, `docs`, `review`, `feature`, `design`, `marketing-copy`,
+    `marketing-seo`, `marketing-competitors`, `marketing-social`, `marketing-newsletter`); `text` is appended to it."""
     try: return {"task_id": await swarm.submit_template(req.template, req.text)}
     except ValueError as e: raise HTTPException(400, str(e))
 
