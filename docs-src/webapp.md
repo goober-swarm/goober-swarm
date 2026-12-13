@@ -221,9 +221,10 @@ Folded under **🧰 Swarm tools** at the top of the Goobers tab:
 
 The **🐙 GitHub** button in the header (it shows your GitHub name and the active repo once set) opens:
 
-- **Sign in to GitHub**: runs `gh auth login` in an idle Goober's terminal, which opens by itself. Copy the one-time
-  code (📋), open the link, paste it. After that, git uses the same login (`gh auth setup-git`), so the swarm can clone
-  your private repos and push. Public repos clone without signing in.
+- **Sign in to GitHub**: runs `gh auth login` in the background (no terminal, no browser) and shows the one-time code
+  and the `github.com/login/device` link right in the dialog. Copy the code (📋), open the link, enter it, approve. After
+  that, git uses the same login (`gh auth setup-git`), so the swarm can clone your private repos and push. Public repos
+  clone without signing in.
 - **Clone a repo**: `owner/repo`, `github.com/owner/repo` or any `https://` URL, optionally a branch. The repo lands
   in the workspace, becomes the **active repo** (where Goobers read and write files, for every task) and gets a branch
   `ai-goober-swarm`. Cloning a repo that's already there switches to it and pulls.

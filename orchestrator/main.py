@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
+import benchmark, benchmark_fixtures, browser, evidence_store, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -880,15 +880,17 @@ def gh_state() -> dict:
 
 @app.post("/api/git/auth")
 async def api_git_auth():
-    """Run `gh auth login` (browser + device code) in an idle Goober's terminal; git then uses it for private repos."""
-    states = agent_mgr.all_states()
-    idle = [a["name"] for a in states if a.get("installed") and not a.get("interactive") and a.get("status") == "IDLE"]
-    if not idle: raise HTTPException(409, "No idle terminal right now; try again in a moment.")
-    name = "DERP" if "DERP" in idle else idle[0]
-    try: await agent_mgr.start_interactive(name, mode="auth", custom_cmd=["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
-    except RuntimeError as e: raise HTTPException(409, str(e))
-    _gh["at"] = 0.0   # re-check soon
-    return {"ok": True, "terminal": name}
+    """Start a headless `gh auth login`: returns the state and, once read, the one-time code and URL to open."""
+    return gh_login.start()
+
+
+@app.get("/api/git/auth")
+async def api_git_auth_state():
+    """The GitHub sign-in state: idle | waiting | ok | error, with the code and URL while waiting."""
+    st = gh_login.state()
+    if st["state"] == "ok" and not _gh["busy"] and time.time() - _gh["at"] > 5:
+        await _gh_refresh()   # signed in: look up who, so the dialog can show it
+    return st
 
 
 @app.get("/api/tailscale")
