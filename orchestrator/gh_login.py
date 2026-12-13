@@ -31,7 +31,9 @@ class Login:
 
     @staticmethod
     def _run_setup_git():
-        subprocess.run(SETUP_CMD, capture_output=True, timeout=30)
+        res = subprocess.run(SETUP_CMD, capture_output=True, text=True, timeout=30)
+        if res.returncode != 0:
+            raise RuntimeError(f"`gh auth setup-git` exited with status {res.returncode}.")
 
     def view(self) -> dict:
         """A copy of the current state: {state, code, url, error}."""
@@ -89,8 +91,11 @@ class Login:
         if rc == 0:
             try:
                 self._setup()
-            except Exception:
-                pass
+            except Exception as e:
+                with self._lock:
+                    self._state = {"state": "error", "code": code, "url": url,
+                                   "error": f"Signed in, but git could not be set up to use the login: {e}"}
+                return
             with self._lock:
                 self._state = {"state": "ok", "code": code, "url": url, "error": ""}
         else:

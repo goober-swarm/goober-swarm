@@ -85,6 +85,17 @@ class GHLoginTest(unittest.TestCase):
         self.wait_state(login, "ok")
         self.assertEqual(setups, [1])
 
+    def test_setup_git_failure_is_an_error(self):
+        def boom():
+            raise RuntimeError("`gh auth setup-git` exited with status 1.")
+        login = gh_login.Login(popen=lambda args, **kw: FakeProc([CODE_LINE, URL_LINE]),
+                               setup=boom, timeout=5.0)
+        login.start()
+        st = self.wait_state(login, "error")
+        self.assertIn("git could not be set up", st["error"])
+        self.assertIn("setup-git", st["error"])
+        self.assertEqual(st["code"], "ABCD-1234")   # the code stays visible so a retry is easy
+
     def test_second_start_reuses_the_running_login(self):
         block = threading.Event()
         login, calls, setups = self.make([CODE_LINE, URL_LINE], block=block)
