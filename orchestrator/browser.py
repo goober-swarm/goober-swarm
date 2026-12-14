@@ -138,7 +138,8 @@ def normalize_steps(steps, limit: float = WAIT_LIMIT) -> Tuple[List[List[str]], 
             elif (idx := _tab_index(sub)) is not None and idx <= tabs:
                 clean.append(["tab", "switch", str(idx)])
             else:
-                notes.append("tab needs new URL, close [n] or switch n; ignored")
+                notes.append(f"tab {sub or '?'} needs a tab number 1..{tabs}" if sub.isdigit()
+                             else "tab needs new URL, close [n] or switch n; ignored")
         else:
             clean.append([verb] + args)
     return clean[:20], notes

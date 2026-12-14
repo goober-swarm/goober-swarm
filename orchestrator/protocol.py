@@ -29,7 +29,10 @@ from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 from scrub import SECRET_FILES, Guard, secrets_in_file
-from orchestrator.policy import check, approve, manifest, all_manifests
+try:
+    from orchestrator.policy import check, approve, manifest, all_manifests
+except ModuleNotFoundError:  # imported top-level (gen_docs/tests put orchestrator/ on sys.path)
+    from policy import check, approve, manifest, all_manifests
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
