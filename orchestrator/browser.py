@@ -81,6 +81,82 @@ def parse_shot(arg: str) -> Tuple[str, Tuple[int, int], List[List[str]], bool]:
     return target, size, steps[:20], full
 
 
+def _int_arg(value, default: int) -> int:
+    try: return int(str(value).strip())
+    except (TypeError, ValueError): return default
+
+
+def _clamped_ms(value, default: int, limit_ms: int) -> int:
+    return max(0, min(_int_arg(value, default), limit_ms))
+
+
+def _tab_index(value) -> Optional[int]:
+    n = _int_arg(value, -1)
+    return n if 1 <= n <= MAX_TABS else None
+
+
+def normalize_steps(steps, limit: float = WAIT_LIMIT) -> Tuple[List[List[str]], List[str]]:
+    """Validate and clip the steps of one @SHOT before they reach shot.js: unknown verbs are dropped, every wait is
+    capped at `limit` seconds, and at most MAX_TABS tabs are opened. Returns (steps, notes); notes say what changed."""
+    clean, notes, tabs = [], [], 1
+    limit_ms = int(limit * 1000)
+    for step in steps or []:
+        if not step: continue
+        verb, args = str(step[0]).lower(), [str(a) for a in step[1:]]
+        if verb not in STEP_VERBS:
+            notes.append(f"unknown step {verb!r} ignored"); continue
+        if verb == "wait":
+            raw = _int_arg(args[0], 500) if args else 500
+            ms = _clamped_ms(raw, 500, limit_ms)
+            if raw > ms: notes.append(f"wait {raw} ms capped at {ms} ms")
+            clean.append(["wait", str(ms)])
+        elif verb in ("waitfor", "waittext"):
+            what = "selector" if verb == "waitfor" else "text"
+            if not args or not args[0].strip():
+                notes.append(f"{verb} needs a {what}; ignored"); continue
+            has_ms = len(args) > 1 and re.fullmatch(r"\d+", args[-1]) is not None
+            timeout = args[-1] if has_ms else str(WAIT_MS)
+            target = " ".join(args[:-1] if has_ms else args)
+            ms = _clamped_ms(timeout, WAIT_MS, limit_ms)
+            if _int_arg(timeout, WAIT_MS) > ms: notes.append(f"{verb} timeout capped at {ms} ms")
+            clean.append([verb, target.strip(), str(ms)])
+        elif verb == "idle":
+            clean.append(["idle", str(_clamped_ms(args[0] if args else None, 500, limit_ms))])
+        elif verb == "tab":
+            sub = args[0].lower() if args else ""
+            if sub in ("new", "open"):
+                if tabs >= MAX_TABS:
+                    notes.append(f"at most {MAX_TABS} tabs; extra tab ignored"); continue
+                tabs += 1
+                clean.append(["tab", "new"] + args[1:2])
+            elif sub in ("close", "switch", "select"):
+                idx = _tab_index(args[1]) if len(args) > 1 else (_tab_index(sub) if sub == "close" else None)
+                if idx is None and sub == "close": idx = tabs
+                if idx is None or idx > tabs:
+                    notes.append(f"tab {sub} needs a tab number 1..{tabs}; ignored"); continue
+                clean.append(["tab", "switch" if sub == "select" else sub, str(idx)])
+            elif (idx := _tab_index(sub)) is not None and idx <= tabs:
+                clean.append(["tab", "switch", str(idx)])
+            else:
+                notes.append("tab needs new URL, close [n] or switch n; ignored")
+        else:
+            clean.append([verb] + args)
+    return clean[:20], notes
+
+
+def step_urls(steps) -> List[str]:
+    """Every URL a step navigates to (`tab new URL`), in order."""
+    return [str(s[2]) for s in steps or []
+            if len(s) > 2 and str(s[0]).lower() == "tab" and str(s[1]).lower() in ("new", "open")]
+
+
+def check_steps(steps, allow_remote: bool) -> Optional[str]:
+    """check_url for every navigation inside the steps: None if all of them may run, else the reason."""
+    for url in step_urls(steps):
+        if why := check_url(url, allow_remote): return f"{url}: {why}"
+    return None
+
+
 async def _node(spec: dict) -> dict:
     p = await asyncio.create_subprocess_exec("node", str(HERE / "shot.js"), json.dumps(spec), env=node_env(),
                                              stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -95,27 +171,79 @@ async def _node(spec: dict) -> dict:
 
 async def shoot(url: str, out_prefix: Path, size=(1280, 800), steps=(), full=False, settle: int = 700) -> dict:
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
+    steps, _ = normalize_steps(list(steps))
     return await _node({"url": url, "out": str(out_prefix), "width": size[0], "height": size[1],
-                        "steps": list(steps), "full": full, "settle": settle})
+                        "steps": steps, "full": full, "settle": settle,
+                        "wait_limit": WAIT_LIMIT, "tabs": MAX_TABS})
 
 
 async def fetch(url: str) -> dict:
     return await _node({"url": url, "mode": "fetch", "settle": 900})
 
 
-def digest_text(target: str, size, res: dict) -> str:
-    """The text every Goober gets back from @SHOT."""
+def digest_of(res: dict) -> dict:
+    """The @SHOT result fields, with the browser-v2 additions defaulted so old shot.js output still works."""
+    d = res.get("digest") or {}
+    def lst(key):
+        v = d.get(key) or []
+        return [str(x) for x in v] if isinstance(v, list) else []
+    return {"title": d.get("title", ""), "url": str(d.get("url") or ""), "page": d.get("page", "?"),
+            "viewport": d.get("viewport", ""), "text": d.get("text", ""), "outline": lst("outline"),
+            "issues": lst("issues"), "console": lst("console"), "failed_requests": lst("failed_requests"),
+            "waits": d.get("waits") if isinstance(d.get("waits"), list) else [],
+            "tabs": d.get("tabs") if isinstance(d.get("tabs"), list) else [],
+            "a11y": d.get("a11y") if isinstance(d.get("a11y"), list) else [],
+            "focused": d.get("focused") if isinstance(d.get("focused"), dict) else None}
+
+
+def _a11y_line(item: dict) -> str:
+    """One accessibility row: `role "name" #id value=… [checked]`."""
+    bits = [str(item.get("role") or "?")]
+    name = str(item.get("name") or "").strip()
+    if name: bits.append(f'"{name[:60]}"')
+    if item.get("id"): bits.append("#" + str(item["id"])[:40])
+    for key in ("value", "level"):
+        if item.get(key) not in (None, ""): bits.append(f"{key}={str(item[key])[:40]}")
+    flags = [k for k in ("checked", "selected", "expanded", "pressed", "disabled", "required") if item.get(k) is True]
+    if flags: bits.append("[" + ",".join(flags) + "]")
+    return " ".join(bits)
+
+
+def digest_text(target: str, size, res: dict, notes=None) -> str:
+    """The text every Goober gets back from @SHOT (browser v2 adds URL, focus, a11y, waits and tabs)."""
     if res.get("error"): return f"[SHOT ERROR] {target}: {res['error']}"
-    d = res.get("digest", {})
+    d = digest_of(res)
     lines = [f"SHOT {target} at {size[0]}x{size[1]} ({len(res.get('frames', []))} frame(s): "
              + ", ".join(f["label"] for f in res.get("frames", [])) + ")",
-             f"title: {d.get('title', '')!r} · page size {d.get('page', '?')}"]
-    if d.get("issues"): lines += ["ISSUES:"] + [f"  - {x}" for x in d["issues"]]
+             f"title: {d['title']!r} · page size {d['page']}"]
+    if d["url"] and d["url"] != target: lines.append(f"final url: {d['url']}")
+    if d["focused"]: lines.append("focused: " + _a11y_line(d["focused"]))
+    if notes: lines += ["NOTES:"] + [f"  - {x}" for x in notes]
+    if d["issues"]: lines += ["ISSUES:"] + [f"  - {x}" for x in d["issues"]]
     else: lines.append("issues: none found (overflow, contrast, tap targets, broken images, blank canvas)")
-    if d.get("console"): lines += ["CONSOLE:"] + [f"  - {x}" for x in d["console"]]
-    if d.get("failed_requests"): lines += ["FAILED REQUESTS:"] + [f"  - {x}" for x in d["failed_requests"]]
-    lines += ["LAYOUT (element @x,y WxH \"text\" font color):"] + [f"  {x}" for x in d.get("outline", [])]
-    if d.get("text"): lines += ["VISIBLE TEXT:", d["text"]]
+    if d["a11y"]:
+        lines.append("ACCESSIBILITY (role \"name\" #id [state]; target these with click/waitfor):")
+        lines += ["  " + _a11y_line(x) for x in d["a11y"][:A11Y_LIMIT]]
+        if len(d["a11y"]) > A11Y_LIMIT: lines.append(f"  … {len(d['a11y']) - A11Y_LIMIT} more")
+    if d["waits"]:
+        lines.append("WAITS:")
+        for w in d["waits"][:10]:
+            w = w if isinstance(w, dict) else {}
+            ok = "ok" if w.get("ok") else "FAILED"
+            detail = str(w.get("target") or "")[:80]
+            ms = w.get("ms")
+            lines.append(f"  - {str(w.get('kind') or 'wait')} {detail} {ok}".rstrip()
+                         + (f" in {ms} ms" if ms else ""))
+    if d["tabs"]:
+        lines.append("TABS (* = active):")
+        for i, t in enumerate(d["tabs"][:MAX_TABS], start=1):
+            t = t if isinstance(t, dict) else {}
+            lines.append(f" {'*' if t.get('active') else ' '}{i}. {str(t.get('title') or '')[:40]} "
+                         f"{str(t.get('url') or '')[:100]}")
+    if d["console"]: lines += ["CONSOLE:"] + [f"  - {x}" for x in d["console"]]
+    if d["failed_requests"]: lines += ["FAILED REQUESTS:"] + [f"  - {x}" for x in d["failed_requests"]]
+    lines += ["LAYOUT (element @x,y WxH \"text\" font color):"] + [f"  {x}" for x in d["outline"]]
+    if d["text"]: lines += ["VISIBLE TEXT:", d["text"]]
     return "\n".join(lines)
 
 

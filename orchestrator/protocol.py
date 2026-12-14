@@ -29,6 +29,7 @@ from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 from scrub import SECRET_FILES, Guard, secrets_in_file
+from orchestrator.policy import check, approve, manifest, all_manifests
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
@@ -547,6 +548,11 @@ class SwarmOrchestrator:
         """Apply the run mode (to @RUN, and to @SERVE with a port). Returns output now, or None when the user
         has to approve first."""
         mode = self.settings["run_mode"]
+        try:
+            policy_check = check("RUN", {"cmd": cmd})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"RUN check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
         if mode == "all" or self.run_allowed(cmd):
@@ -573,6 +579,11 @@ class SwarmOrchestrator:
     async def _request_pr(self, tid: str, agent: str, title: str, body: str, sub: str) -> Optional[str]:
         """@GIT:PR follows the run mode: it publishes the branch as a pull request on GitHub."""
         cmd = f"gh pr create: {title}"
+        try:
+            policy_check = check("GIT", {"action": "pr", "message": cmd})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT PR check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, pull requests too."
         if mode == "all" or self.run_allowed(cmd):
@@ -591,6 +602,11 @@ class SwarmOrchestrator:
         norm = normalize_repo(url)
         if not norm: return f"[GIT ERROR] Not a repo URL: {url!r} (use owner/repo or an https URL)"
         cmd = f"git clone {norm}" + (f" -b {branch}" if branch else "")
+        try:
+            policy_check = check("GIT", {"action": "clone", "url": url, "branch": branch})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT clone check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, cloning too: `{cmd}`."
         if mode == "all" or self.run_allowed(cmd):
@@ -1680,6 +1696,8 @@ class SwarmOrchestrator:
         if not browser.available(): return "[SHOT ERROR] no headless browser in this VM (node + puppeteer-core)", []
         target, size, steps, full = browser.parse_shot(arg)
         if not target: return "[SHOT ERROR] say what to show: @SHOT:path/to/page.html or @SHOT:http://localhost:PORT", []
+        steps, step_notes = browser.normalize_steps(steps)   # capped waits + validated tabs (browser v2)
+        if why := browser.check_steps(steps, allow_remote=False): return f"[SHOT ERROR] {why}", []
         if re.match(r"https?://", target):
             if why := browser.check_url(target, allow_remote=False): return f"[SHOT ERROR] {target}: {why}", []
             url = target
@@ -1696,7 +1714,7 @@ class SwarmOrchestrator:
             "target": target, "size": f"{size[0]}x{size[1]}", "steps": " ; ".join(" ".join(x) for x in steps),
             "frames": [{"src": self._shot_src(f["path"]), "label": f["label"]} for f in res.get("frames", [])],
             "issues": d.get("issues", []), "console": d.get("console", []), "error": res.get("error", "")}), tid)
-        return browser.digest_text(target, size, res), frames
+        return browser.digest_text(target, size, res, step_notes), frames
 
     async def _contact_sheet(self, video: Path) -> Optional[Path]:
         """4 frames of a video/GIF tiled 2x2: what Goobers with vision get instead of the video itself."""

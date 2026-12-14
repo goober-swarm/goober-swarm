@@ -146,6 +146,33 @@ syntax checks (`python3 -m py_compile`, `node --check`), chained with `&&`, `;` 
 in the repo, nothing is redirected or substituted, and nothing reaches the swarm's hidden files (`.env`, the database,
 `.goober/`). Anything else (installing, running tests or code, the network, writing) still asks.
 
+## Policy system {#policy}
+
+The policy system is **additive and observational/log-only**. It does **not** block or enforce existing run modes
+(`ask`, `all`, `off`); those remain authoritative. Manifests define permitted arguments and contexts per tool:
+
+| Tool | Modes |
+|---|---|
+| `RUN` | command args, cwd, env |
+| `SERVE` | port, host, path |
+| `FETCH` | URL, headers, timeout |
+| `WEB` | viewport, user-agent, wait |
+| `SHOT` | element, wait, clip |
+| `GIT` | command, flags, path |
+
+`check(tool, args, context)` returns an **observational status** — it never blocks or aborts a run. It records
+what was checked and whether it was permitted.
+
+**Approvals:** canonical `tool+args` hashes are tracked with expiry and one-time consumption. An approval
+grants permission for that specific invocation only; after use it is consumed.
+
+**Auditing:** all policy checks and approvals are written as JSONL to the existing scrubber
+`.goober_swarm_policy.jsonl`. Each line is a record of a check or approval event, redacted per the
+scrubber rules.
+
+**Key principle:** the policy system exists to *observe and record* what the swarm attempts, never to restrict
+or override the user's chosen run mode. All existing modes (`ask`, `all`, `off`) remain fully authoritative.
+
 ## Rerouting {#rerouting}
 
 If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready

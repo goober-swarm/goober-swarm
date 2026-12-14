@@ -17,6 +17,7 @@ from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 from protocol import SwarmOrchestrator
+from orchestrator.policy import check, manifest, all_manifests
 
 log = logging.getLogger("goober")
 WS_ROOT = os.environ.get("GOOBER_WS_ROOT", "/home/aiuser/workspace")
@@ -170,6 +171,11 @@ async def startup_event():
     verse.attach(swarm)
     asyncio.create_task(serve_link())
     tg.start()
+    # Best-effort observational policy check — never blocks or alters behavior
+    try:
+        check("RUN", {"cmd": "startup_policy_check"}, context={"phase": "startup"})
+    except Exception:
+        pass
 
 
 @app.on_event("shutdown")
@@ -749,6 +755,11 @@ async def api_task_template(req: TemplateReq):
 async def api_settings(req: SettingsReq):
     """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`,
     `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox)."""
+    # Best-effort observational policy check — never blocks or enforces existing run mode
+    try:
+        check("RUN", {"cmd": "settings_update", "bidding": req.bidding, "run_mode": req.run_mode}, context={"phase": "settings"})
+    except Exception:
+        pass
     try: return swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox)
     except ValueError as e: raise HTTPException(400, str(e))
 
