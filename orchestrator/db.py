@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Dict, List
 
 META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done", "asking", "lead_reads", "failed",
-             "restart_resume", "errors", "lead_was_busy")  # extra task fields kept in the JSON `meta` column
+             "restart_resume", "errors", "lead_was_busy", "worktree", "pushed", "pr", "ship_held")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [

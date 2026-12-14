@@ -32,10 +32,14 @@ def gh_user() -> str:
 
 
 class WorkspaceManager:
-    def __init__(self, root: str = "/home/aiuser/workspace"):
+    def __init__(self, root: str = "/home/aiuser/workspace", repo: str = ""):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.active_repo: Path = self.root
+        self.pinned = bool(repo)   # a task's own worktree: always that repo, and never the saved choice
+        if repo:
+            self.active_repo = Path(repo).resolve()
+            return
         self._state = self.root / ".goober" / "active_repo"   # survives restarts
         try:
             saved = self._state.read_text().strip()
@@ -44,8 +48,88 @@ class WorkspaceManager:
             pass
 
     def _remember(self):
+        if self.pinned: return
         self._state.parent.mkdir(parents=True, exist_ok=True)
         self._state.write_text("" if self.active_repo == self.root else self.active_repo.name)
+
+    # ---------- one worktree per task: tasks running at once never share a checkout ----------
+    TASKS_DIR = "goober-tasks"
+
+    def task_worktree(self, task_id: str) -> Tuple[str, str]:
+        """A git worktree of the active repo for one task, on its own branch goober/<task id>, from origin's default
+        branch when there is one (else the current commit). Returns (path, '') or ('', why not)."""
+        repo = self.active_repo
+        if repo == self.root or not (repo / ".git").exists(): return "", "no active git repo"
+        branch = selfdev.task_branch(task_id)
+        dest = self.root / self.TASKS_DIR / branch.split("/", 1)[1]
+        if (dest / ".git").exists(): return str(dest), ""
+        base = "HEAD"
+        if self._git(["remote", "get-url", "origin"], cwd=repo)[0] == 0:
+            _, head = self._git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=repo)
+            default = head.strip().split("/", 1)[1] if head.strip().startswith("origin/") else "main"
+            if self._git(["fetch", "origin", default], cwd=repo, timeout=120)[0] == 0: base = f"origin/{default}"
+        if self._git(["rev-parse", "--verify", "--quiet", base], cwd=repo)[0] != 0: return "", "the repo has no commits"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self._git(["worktree", "prune"], cwd=repo)
+        if self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo)[0] == 0:
+            rc, out = self._git(["worktree", "add", str(dest), branch], cwd=repo)   # a task reopened: its own branch
+        else:
+            rc, out = self._git(["worktree", "add", "-b", branch, str(dest), base], cwd=repo)
+        if rc != 0: return "", out[-300:]
+        self._identity(dest)   # (the refusing pre-push hook is shared: worktrees use the main checkout's hooks)
+        return str(dest), ""
+
+    def remove_task_worktree(self, path: str) -> bool:
+        """Remove a finished task's worktree, only when nothing in it is uncommitted (its branch stays)."""
+        d = Path(path)
+        if not (d / ".git").exists() or d.parent != self.root / self.TASKS_DIR: return False
+        if self._git(["status", "--porcelain"], cwd=d)[1].strip(): return False
+        return self._git(["worktree", "remove", str(d)], cwd=d)[0] == 0
+
+    def unshipped(self, pushed: str = "") -> str:
+        """What a task's work still lacks before it reaches a pull request: uncommitted changes, or (Goober Swarm
+        itself) commits beyond origin/main that the gate hasn't pushed. '' when nothing is left."""
+        rc, out = self._git(["status", "--porcelain"])
+        if rc != 0: return ""
+        if out.strip(): return f"uncommitted changes ({len(out.strip().splitlines())} file(s))"
+        if self._is_self():
+            _, ahead = self._git(["rev-list", "--count", "origin/main..HEAD"])
+            _, head = self._git(["rev-parse", "HEAD"])
+            if ahead.strip() not in ("", "0") and head.strip() != pushed: return f"{ahead.strip()} commit(s) not pushed"
+        return ""
+
+    def head(self) -> str:
+        rc, out = self._git(["rev-parse", "HEAD"])
+        return out.strip() if rc == 0 else ""
+
+    # ---------- GitHub issues: read one, comment on one ----------
+    def _slug(self) -> str:
+        _, url = self._git(["remote", "get-url", "origin"])
+        m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip())
+        return m.group(1) if m else ""
+
+    def issue_view(self, number: str) -> str:
+        """@GIT:ISSUE:n: an issue of the active repo, with its comments."""
+        n = number.strip().lstrip("#")
+        if not n.isdigit(): return "[GIT ERROR] @GIT:ISSUE:number (e.g. @GIT:ISSUE:47)"
+        if not (slug := self._slug()): return "[GIT ERROR] The active repo's origin isn't on GitHub."
+        rc, out = self._gh(["issue", "view", n, "--repo", slug, "--comments"], timeout=60)
+        if rc != 0: return f"[GIT ERROR] gh issue view {n}: {out[-400:]}"
+        return f"[GIT OK] Issue #{n} of {slug}:\n{out[:12000]}"
+
+    def issue_comment(self, number: str, text: str) -> str:
+        """@GIT:COMMENT:n|text: comment on an issue (or pull request) of Goober Swarm itself. Other repos belong to
+        other people: a comment there is the user's to post."""
+        n = number.strip().lstrip("#")
+        if not n.isdigit() or not text.strip(): return "[GIT ERROR] @GIT:COMMENT:number|text"
+        if not self._is_self():
+            return ("[GIT ERROR] Goobers comment only on Goober Swarm's own issues. For this repo, @ASK the user to "
+                    "post it, with the text.")
+        rc, out = self._gh(["issue", "comment", n, "--repo", selfdev.SELF_REPO, "--body",
+                            text.strip()[:6000] + "\n\n_Posted by Goober Swarm._"], timeout=60)
+        if rc != 0: return f"[GIT ERROR] gh issue comment {n}: {out[-400:]}"
+        url = re.search(r"https://github\.com/\S+", out)
+        return f"[GIT OK] Commented on #{n}: {url.group(0) if url else 'posted'}"
 
     def repos(self) -> List[dict]:
         """Git repos in the workspace (top level), newest first."""

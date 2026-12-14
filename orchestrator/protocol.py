@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, task_sandbox, websearch
+import browser, selfdev, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -35,8 +35,16 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access|"
                           # HONK, task-1797000074838, after a dozen working @READs: "I am not able to submit or receive
                           # @READ/@SEARCH/@EDIT/@RUN/@GIT messages from the orchestrator"
-                          r"\b(?:not able to|unable to|cannot|can't|can not)\b[^.\n]{0,60}(?:@[A-Z]{3,}|protocol|orchestrator)", re.I)
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+                          r"\b(?:not able to|unable to|cannot|can't|can not)\b[^.\n]{0,60}(?:@[A-Z]{3,}|protocol|orchestrator)|"
+                          # CHONK and HONK, issue #47: "The UCP `@READ` tools aren't available in this session",
+                          # "Repository read and shell tools are unavailable", "I have not received their contents yet"
+                          r"\b(?:tools?|@[A-Z]{3,}`?)\b[^.\n]{0,40}\b(?:aren[’']t|are not|isn[’']t|is not|unavailable)\b|"
+                          r"\b(?:have not|haven[’']t|did not|didn[’']t) (?:yet )?(?:received|got|get|seen)\b[^.\n]{0,40}"
+                          r"\b(?:contents?|results?|output|files?)\b", re.I)
+# The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
+# used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED)"
+                    r"(?::[ \t]*|[ \t]*$)(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
@@ -157,7 +165,9 @@ TAG_LINES = [
             "    @GIT:SYNC  (rebase this branch onto upstream (a fork's original repo) and push; on a conflict, fix the\n"
             "    markers with @EDIT, or @GIT:RESOLVE:path|both (or |mine, |upstream), and @GIT:SYNC again; or\n"
             "    @GIT:SYNC:ABORT)  or\n"
-            "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)"),
+            "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)  or\n"
+            "    @GIT:ISSUE:47  (a GitHub issue of this repo, with its comments)  or\n"
+            "    @GIT:COMMENT:47|text  (comment on an issue or pull request of Goober Swarm itself)"),
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
 ]
@@ -806,7 +816,10 @@ class SwarmOrchestrator:
         if not RUN_READ_RE.search(cmd): return []
         root = Path(self.ws.active_repo)
         files = []
-        for tok in re.findall(r"[\w./*-]+", cmd):
+        # only the files the reading programs are given: `unittest … -p test_x.py | tail -5` reads nothing (the lead of
+        # issue #55 was refused its own test run)
+        parts = [x for x in re.split(r"&&|\|\||[;|\n]", cmd) if RUN_READ_RE.match(x.strip())]
+        for tok in re.findall(r"[\w./*-]+", " ".join(parts)):
             if tok.startswith("/") or ".." in tok.split("/"): continue   # outside the repo: not its files
             if "/" in tok or "." in tok:
                 try:
@@ -1192,11 +1205,30 @@ class SwarmOrchestrator:
         if ld and not self.agents.get(ld): raise ValueError(f"Unknown Goober: {ld}")
         t = self._new_task(goal, ld, kind, **extra)
         self.log_msg("USER", ld or "ORCHESTRATOR", "TASK", goal, t["id"])
+        await self._give_worktree(t)
         if ld:
             await self._post(Msg(t["id"], "USER", ld, goal, goal))
         else:
             asyncio.create_task(self._elect_lead(t["id"], goal))
         return t["id"]
+
+    async def _give_worktree(self, t: dict, again: bool = False):
+        """A work task on a git repo gets its own worktree and branch (goober/<task id>): tasks running at once used to
+        share one checkout, so each one's @GIT:COMMIT took the others' half-done files and a @RUN saw them come and go
+        (issues #47, #51 and #55 at once, 2026-12-13)."""
+        if t.get("kind") != "work" or t.get("root") or (again and not t.get("worktree")): return   # (again: reopened;
+        # a task from before worktrees keeps working where its files are)
+        if t.get("worktree") and Path(t["worktree"]).is_dir(): return
+        try: path, why = await asyncio.to_thread(self.ws_main.task_worktree, t["id"])
+        except Exception as e: path, why = "", str(e)
+        if path:
+            t["worktree"] = path
+            self._save(t)
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on its own branch {selfdev.task_branch(t['id'])} "
+                                                          "(a separate checkout, so other tasks don't get in the way).", t["id"])
+        elif why != "no active git repo":
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⚠ No separate checkout for this task ({why[:200]}); it works "
+                                                          "in the shared one.", t["id"])
 
     async def _elect_lead(self, tid: str, body: str, exclude=()):
         """Choose the lead automatically, then hand it the goal."""
@@ -1222,6 +1254,7 @@ class SwarmOrchestrator:
         if not t or t.get("kind") == "chat": raise ValueError(f"Unknown work task: {tid}")
         old, why = t["lead"], t.get("result") or t["status"]
         self._reopen(t)
+        await self._give_worktree(t, again=True)
         self.log_msg("USER", "ORCHESTRATOR", "FOLLOWUP", f"Retry with a different lead (was {old or 'none'}).", tid)
         asyncio.create_task(self._elect_lead(
             tid, f"Take over this goal. The previous lead ({old}) stopped with: {why}\nCheck the current state "
@@ -1267,6 +1300,7 @@ class SwarmOrchestrator:
         t = self.tasks.get(tid)
         if not t: raise ValueError(f"Unknown task: {tid}")
         self._reopen(t)
+        await self._give_worktree(t, again=True)
         if images:
             self.log_msg("USER", t.get("lead") or "ALL", "SHOT", json.dumps(
                 {"target": "attached by you", "frames": [{"src": self._shot_src(i), "label": Path(i).name} for i in images],
@@ -1430,6 +1464,10 @@ class SwarmOrchestrator:
                     if s["status"] in OPEN: s["status"], s["finished_at"] = "cancelled", time.time()
                 self._save(t)
                 self._stop_servers(tid)
+                if wt := t.get("worktree"):   # a clean checkout goes (its branch stays); one with unpushed work stays
+                    try:
+                        if self.ws_main.remove_task_worktree(wt): self._task_ws.pop(wt, None)
+                    except Exception: traceback.print_exc()
                 for cb in self.on_finish:
                     try: cb(t)
                     except Exception: traceback.print_exc()
@@ -1524,7 +1562,7 @@ class SwarmOrchestrator:
         if not alt: return False
         self.log_msg("ORCHESTRATOR", alt, "REROUTE", f"{m.target} {why}; handing to {alt}", m.tid)
         body = m.body
-        if task and task["lead"] == m.target:
+        if task and task["lead"] == m.target and not (m.sub and self._sub(task, m.sub)):   # a part: not the lead role
             task["lead"] = alt
             if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
                 running = ", ".join(f"{s['id']} ({s.get('to') or '?'})" for s in self._open_subs(task))
@@ -1765,6 +1803,9 @@ class SwarmOrchestrator:
         return TASK_WS.get() or self.ws_main
 
     def task_ws(self, t: Optional[dict]) -> Optional[WorkspaceManager]:
+        if (wt := (t or {}).get("worktree")) and Path(wt).is_dir():   # a work task's own checkout
+            if wt not in self._task_ws: self._task_ws[wt] = WorkspaceManager(str(self.ws_main.root), repo=wt)
+            return self._task_ws[wt]
         root = (t or {}).get("root")
         if not root: return None
         if root not in self._task_ws: self._task_ws[root] = WorkspaceManager(root)
@@ -1840,7 +1881,9 @@ class SwarmOrchestrator:
             if task and m.sub: return await self._report(task, target, m.sub, "BLOCKED", f"{target} returned {verdict}")
             return None
 
-        is_lead = bool(task) and task["lead"] == target
+        # a lead that also took a part (a reroute can do that) does the part as a helper: no lead budgets, and its
+        # @DONE reports the part instead of ending the task
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
         is_helper = bool(task) and not is_lead
         fb: List[str] = [salvaged] if salvaged else []
         shots: List[str] = []
@@ -1972,11 +2015,15 @@ class SwarmOrchestrator:
                         fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); waiting = True
                         continue
                 elif sub_cmd.strip().upper() == "COMMIT":
-                    res = await asyncio.to_thread(self.ws.git_commit_and_push,
-                                                  rest.strip() or f"Goober Swarm: {goal[:60]}", "", tid or "")
+                    res = await self._ship(task, tid, rest.strip() or f"Goober Swarm: {goal[:60]}")
+                elif sub_cmd.strip().upper() == "ISSUE":
+                    res = await asyncio.to_thread(self.ws.issue_view, rest)
+                elif sub_cmd.strip().upper() == "COMMENT":
+                    num, _, text = rest.partition("|")
+                    res = await asyncio.to_thread(self.ws.issue_comment, num, text)
                 else:
                     fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
-                              "CLONE:owner/repo or REPOS."); continue
+                              "ISSUE:number, COMMENT:number|text, CLONE:owner/repo or REPOS."); continue
                 self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
                 fb.append(res)
             elif cmd == "CANCEL":
@@ -2013,6 +2060,8 @@ class SwarmOrchestrator:
                 # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
                 fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
                           "(@RUN:cmd), read what comes back, then @DONE with what you found.")
+            elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
+                continue
             elif cmd == "DONE":
                 wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
                 if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \
@@ -2031,6 +2080,9 @@ class SwarmOrchestrator:
                     await self._report(task, target, m.sub, "DONE", arg)
                 elif is_lead:
                     if routed: continue
+                    if not self._open_subs(task) and (held := await self._ship_before_done(task, tid, arg)):
+                        if held[0]: fb.append(held[0]); done = False; continue
+                        arg = held[1]
                     if open_ := self._open_subs(task):
                         self.log_msg("ORCHESTRATOR", target, "SYSTEM",
                                      f"{target} said DONE, waiting for {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}", tid)
@@ -2056,15 +2108,7 @@ class SwarmOrchestrator:
                               "before their results. They are above: check them (they may have worked). If you're "
                               "still blocked, say @BLOCKED again with why.")
                     continue
-                hinted = self.__dict__.setdefault("_tool_hints", set())
-                if task and OWN_TOOLS_RE.search(arg) and (tid, target) not in hinted:
-                    # its CLI's own shell/edit tools are off on purpose (HONK gave up a whole task over this)
-                    hinted.add((tid, target))
-                    fb.append("[BLOCKED HELD] Your CLI's own tools (shell, file edits) are switched off on purpose. "
-                              "That's not a block: the orchestrator does it for you. Run commands with @RUN:cmd, "
-                              "read with @READ:path, change files with @EDIT/@WRITE, then carry on. Your @ tags "
-                              "do reach the orchestrator: put each on its own line and their results come back next turn.")
-                    continue
+                if task and self._tool_hint(tid, target, arg, fb): continue
                 if is_helper and m.sub:
                     self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
                     await self._report(task, target, m.sub, "BLOCKED", arg)
@@ -2077,8 +2121,9 @@ class SwarmOrchestrator:
             asyncio.create_task(self._assign(tid, new_subs, forced=forced))
 
         # The same commands turn after turn (re-reading, re-checking) is a loop: say so, and stop it the third time.
-        if task and seen_cmds:
-            sig = frozenset(seen_cmds)
+        looks = frozenset(x for x in seen_cmds if x[0] in LOOK_CMDS)   # waiting turn after turn is not a loop
+        if task and looks:
+            sig = looks
             last, n = self._repeats.get((tid, target), (frozenset(), 0))
             n = n + 1 if sig == last else 1
             self._repeats[(tid, target)] = (sig, n)
@@ -2107,6 +2152,11 @@ class SwarmOrchestrator:
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "REPLY", reply[:1500], tid)
                 await self._report(task, target, m.sub, "DONE", reply[:3000])
+            elif task and is_lead and (open_ := self._open_subs(task)):
+                # a lead with running parts that answers in prose is waiting for them: their reports wake it.
+                # Nudging it (and replacing it as lead after two) handed tasks around every few minutes.
+                self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
+                self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(s['id'] for s in open_)}", tid)
             elif task:
                 n = self._nudges[tid] = self._nudges.get(tid, 0) + 1
                 self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
@@ -2129,6 +2179,45 @@ class SwarmOrchestrator:
                                          "of lines (@READ/@EDIT/@WRITE/@RUN/@SHOT/@SPLIT/@ASK/@DONE/@BLOCKED)."))
             else:
                 self.log_msg(target, sender, "REPLY", reply[:1500])
+
+    def _tool_hint(self, tid: str, target: str, text: str, fb: List[str]) -> bool:
+        """A Goober that says its tools aren't there (its CLI's own tools are off on purpose) is told once per task
+        that the @ tags are its tools; True when its report is held for that."""
+        hinted = self.__dict__.setdefault("_tool_hints", set())
+        if not OWN_TOOLS_RE.search(text or "") or (tid, target) in hinted: return False
+        hinted.add((tid, target))
+        fb.append("[HELD] Your CLI's own tools (shell, file reads, edits) are switched off on purpose. That's not a "
+                  "block: the orchestrator does it for you. Write each tag as plain text on its own line, e.g. "
+                  "@READ:path, @RUN:cmd, @EDIT:path; their results come back to you next turn. Do your part now.")
+        return True
+
+    # ---------- every finished work task reaches a branch and a pull request ----------
+    async def _ship(self, task: Optional[dict], tid: str, msg: str) -> str:
+        """@GIT:COMMIT (or the orchestrator for a lead that forgot): commit, gate, push, open the pull request."""
+        res = await asyncio.to_thread(self.ws.git_commit_and_push, msg, "", tid or "")
+        if task is not None and res.startswith("[GIT OK]"):
+            task["pushed"] = self.ws.head()
+            if url := re.search(r"https://github\.com/\S+/pull/\d+", res): task["pr"] = url.group(0)
+        return res
+
+    async def _ship_before_done(self, task: dict, tid: str, report: str) -> Optional[Tuple[str, str]]:
+        """A lead's @DONE on a task with its own worktree, whose work isn't pushed yet: held once with a hint to
+        @GIT:COMMIT; the next time the orchestrator commits it itself (many tasks ended DONE with no pull request).
+        Returns None (nothing to do), (hint, '') to hold the @DONE, or ('', report + what shipping did)."""
+        if task.get("kind") != "work" or not task.get("worktree"): return None
+        left = await asyncio.to_thread(self.ws.unshipped, task.get("pushed", ""))
+        if not left: return None
+        n = task["ship_held"] = task.get("ship_held", 0) + 1
+        if n == 1:
+            return (f"[DONE HELD] Your work isn't on GitHub yet: {left}. @GIT:COMMIT:message first (it runs the tests, "
+                    "pushes the task's branch and opens the pull request), then @DONE with the pull request link.", "")
+        if n > 3: return "", f"{report}\n\n⚠ Not pushed: {left}. The work is in {task['worktree']}."
+        self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"📦 Committing the task's work for the lead ({left}).", tid)
+        res = await self._ship(task, tid, f"Goober Swarm: {' '.join(task['goal'].split())[:60]}")
+        self.log_msg("ORCHESTRATOR", "ORCHESTRATOR", "GIT", f"COMMIT -> {res}", tid)
+        if res.startswith("[GIT OK]") or not res.startswith("[GIT"): return "", f"{report}\n\n{res}"
+        return (f"[DONE HELD] Committing your work failed, so nothing reached GitHub:\n{res}\nFix it, then "
+                "@GIT:COMMIT:message and @DONE.", "")
 
     # ---------- review before done ----------
     def _needs_review(self, task: dict) -> bool:
