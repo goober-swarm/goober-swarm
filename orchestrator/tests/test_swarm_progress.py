@@ -1,0 +1,191 @@
+"""What kept the swarm from finishing work on its own (tasks for issues #44, #47, #51, #55, 2026-12-13/14):
+
+- a lead answering "@WAIT" (as the help text writes it) was told it used no tags and replaced after two nudges;
+- a Goober that led and also did a part got the lead's budgets on the part, and a reroute of the part took the lead;
+- a lead's test run piped to `tail` counted as reading files;
+- helpers said "the @READ tools aren't available" and their parts closed with nothing done;
+- tasks running at once shared one checkout, and finished tasks often had no pull request.
+
+Standard library only:  python3 -m unittest discover -s orchestrator/tests -v
+"""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from harness import Harness, P, git_fs
+
+
+class BareTagTests(unittest.TestCase):
+    def test_bare_tags_parse(self):
+        found = [(c.group(1), c.group(2)) for c in P.CMD_RE.finditer("@WAIT\n@DIFF\n@DONE:ok\n@READ: a.py")]
+        self.assertEqual(found, [("WAIT", ""), ("DIFF", ""), ("DONE", "ok"), ("READ", "a.py")])
+
+    def test_prose_after_a_tag_word_is_not_a_tag(self):
+        self.assertEqual(list(P.CMD_RE.finditer("@WAITING for s1\n@DONEish")), [])
+
+
+class LeadWaitsTests(unittest.IsolatedAsyncioTestCase):
+    async def _split(self, h):
+        tid = h.task()
+        await h.handle(tid, "BLOOP", "do it")
+        h.queued("SPLAT")
+        return tid
+
+    async def test_bare_wait_keeps_the_lead(self):
+        async with Harness(scripts={"BLOOP": ["@SPLIT:build y|y.py", "@WAIT", "@WAIT", "@WAIT"]}) as h:
+            tid = await self._split(h)
+            for _ in range(3):
+                await h.handle(tid, "BLOOP", "Subtask s9 DONE by X: ok")
+            self.assertEqual(h.swarm.tasks[tid]["lead"], "BLOOP")
+            self.assertEqual(h.queued("BLOOP"), [])
+            self.assertFalse([m for m in h.messages(kind="REROUTE")])
+
+    async def test_prose_while_parts_run_is_waiting(self):
+        async with Harness(scripts={"BLOOP": ["@SPLIT:build y|y.py"] + ["I'll wait for the parts."] * 4}) as h:
+            tid = await self._split(h)
+            for _ in range(4):
+                await h.handle(tid, "BLOOP", "Subtask s9 DONE by X: ok")
+            self.assertEqual(h.swarm.tasks[tid]["lead"], "BLOOP")
+            self.assertEqual(h.queued("BLOOP"), [])
+
+
+class LeadDoingAPartTests(unittest.IsolatedAsyncioTestCase):
+    async def test_part_turn_has_no_lead_budget_and_reports_the_part(self):
+        reads = "\n".join(f"@READ:f{i}.py" for i in range(P.LEAD_READ_BUDGET + 2))
+        async with Harness(scripts={"BLOOP": [reads, "@DONE:part done"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            sid = h.swarm._new_sub(t, "BLOOP", "BLOOP", "a part")
+            await h.handle(tid, "BLOOP", "do the part", "BLOOP", sid)
+            (fb,) = h.queued("BLOOP")
+            self.assertNotIn("[READ LIMIT]", fb.body)
+            await h.handle(fb)
+            self.assertEqual(h.swarm._sub(t, sid)["status"], "done")
+            self.assertEqual(t["status"], "RUNNING")   # the part's @DONE didn't end the task
+
+    async def test_rerouting_a_part_leaves_the_lead(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP"), scripts={"BLOOP": [("ERROR", "boom")]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            sid = h.swarm._new_sub(t, "BLOOP", "BLOOP", "a part")
+            await h.handle(tid, "BLOOP", "do the part", "BLOOP", sid)
+            self.assertEqual(t["lead"], "BLOOP")
+
+
+class LeadRunReadsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_piping_a_test_run_into_tail_reads_nothing(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            t["lead_reads"] = [f"x{i}" for i in range(P.LEAD_READ_BUDGET)]
+            (h.ws.active_repo / "test_policy.py").write_text("")
+            cmd = "python3 -m unittest discover -s . -p test_policy.py -v 2>&1 | tail -5"
+            self.assertEqual(h.swarm._lead_run_reads(t, "BLOOP", cmd), [])
+            self.assertEqual(h.swarm._lead_run_reads(t, "BLOOP", "cat a.py | tail -5"), ["a.py"])
+
+
+class ToolClaimTests(unittest.IsolatedAsyncioTestCase):
+    def test_claims_from_the_logs_are_recognised(self):
+        for text in ("The UCP `@READ` tools aren’t available in this session, so I can’t read the files.",
+                     "Repository read and shell tools are unavailable in this session.",
+                     "Requested the Settings UI sections. I have not received their contents yet."):
+            self.assertTrue(P.OWN_TOOLS_RE.search(text), text)
+        self.assertFalse(P.OWN_TOOLS_RE.search("Added the SearXNG backend; 12 tests pass."))
+
+    async def test_helper_done_with_a_tool_claim_is_held_once(self):
+        claim = "@DONE:I have not received their contents yet, so I can't report findings."
+        async with Harness(scripts={"SPLAT": [claim, claim]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            sid = h.swarm._new_sub(t, "BLOOP", "SPLAT", "inspect")
+            await h.handle(tid, "SPLAT", "inspect", "BLOOP", sid)
+            (fb,) = h.queued("SPLAT")
+            self.assertIn("@READ:path", fb.body)
+            self.assertEqual(h.swarm._sub(t, sid)["status"], "running")
+            await h.handle(fb)
+            self.assertEqual(h.swarm._sub(t, sid)["status"], "done")
+
+
+def _git(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+class WorktreeTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.repo = self.root / "proj"
+        self.repo.mkdir()
+        _git("init", "-q", "-b", "main", cwd=self.repo)
+        _git("config", "user.email", "t@t", cwd=self.repo)
+        _git("config", "user.name", "t", cwd=self.repo)
+        (self.repo / "a.py").write_text("A = 1\n")
+        _git("add", "-A", cwd=self.repo)
+        _git("commit", "-qm", "init", cwd=self.repo)
+        self.ws = git_fs.WorkspaceManager(str(self.root))
+        self.ws.active_repo = self.repo
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_each_task_gets_its_own_checkout_and_branch(self):
+        a, why = self.ws.task_worktree("task-1")
+        b, _ = self.ws.task_worktree("task-2")
+        self.assertTrue(a and b and a != b, why)
+        self.assertEqual(_git("branch", "--show-current", cwd=a).strip(), "goober/task-1")
+        wa = git_fs.WorkspaceManager(str(self.root), repo=a)
+        wa.write_file("new.py", "X = 1\n")
+        self.assertFalse((Path(b) / "new.py").exists())
+        self.assertFalse((self.repo / "new.py").exists())
+        self.assertIn("uncommitted", wa.unshipped())
+        self.assertFalse(self.ws.remove_task_worktree(a))   # unpushed work stays
+        self.assertTrue(self.ws.remove_task_worktree(b))
+        self.assertFalse(Path(b).exists())
+        self.assertEqual(self.ws.active_repo, self.repo)   # the main checkout is untouched
+
+    def test_a_pinned_workspace_never_saves_the_choice(self):
+        a, _ = self.ws.task_worktree("task-3")
+        git_fs.WorkspaceManager(str(self.root), repo=a).use_repo("")
+        self.assertFalse((self.root / ".goober" / "active_repo").exists())
+
+    def test_comments_only_on_goober_swarm_itself(self):
+        self.assertIn("only on Goober Swarm", self.ws.issue_comment("5", "hi"))
+        self.assertIn("@GIT:ISSUE:number", self.ws.issue_view("abc"))
+
+
+class ShipBeforeDoneTests(unittest.IsolatedAsyncioTestCase):
+    async def test_done_with_unpushed_work_is_held_then_committed(self):
+        async with Harness(scripts={"BLOOP": ["@DONE:all done", "@DONE:all done"]}) as h:
+            h.swarm.settings["review"] = False
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            t["worktree"] = str(h.ws.active_repo)
+            ship = mock.AsyncMock(return_value="[GIT OK] pushed. Pull request: https://github.com/o/r/pull/9")
+            with mock.patch.object(git_fs.WorkspaceManager, "unshipped", return_value="uncommitted changes (1 file(s))"), \
+                    mock.patch.object(h.swarm, "_ship", ship), \
+                    mock.patch.object(h.swarm, "task_ws", return_value=None):
+                await h.handle(tid, "BLOOP", "do it")
+                (fb,) = h.queued("BLOOP")
+                self.assertIn("@GIT:COMMIT", fb.body)
+                self.assertEqual(t["status"], "RUNNING")
+                await h.handle(fb)
+            ship.assert_awaited_once()
+            self.assertEqual(t["status"], "DONE")
+            self.assertIn("pull/9", t["result"])
+
+    async def test_done_with_everything_pushed_finishes(self):
+        async with Harness(scripts={"BLOOP": ["@DONE:all done"]}) as h:
+            h.swarm.settings["review"] = False
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            t["worktree"] = str(h.ws.active_repo)
+            with mock.patch.object(git_fs.WorkspaceManager, "unshipped", return_value=""), \
+                    mock.patch.object(h.swarm, "task_ws", return_value=None):
+                await h.handle(tid, "BLOOP", "do it")
+            self.assertEqual(t["status"], "DONE")
+
+
+if __name__ == "__main__":
+    unittest.main()

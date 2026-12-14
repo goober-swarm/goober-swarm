@@ -244,6 +244,18 @@ Goobers can also bring their branch up to date and propose it:
   into the repo's default branch. It follows your run mode like cloning, so in *ask me* you approve each one. The
   swarm only opens pull requests; merging is yours.
 
+- `@GIT:ISSUE:47` reads a GitHub issue of the active repo with its comments; `@GIT:COMMENT:47|text` comments on
+  an issue or pull request of Goober Swarm itself (on anyone else's repo the Goober asks you to post it).
+
+**Each work task gets its own checkout.** When a task starts on a git repo, the swarm makes a git worktree for it
+(`workspace/goober-tasks/<task id>`) on its own branch `goober/<task id>`, from the latest default branch. Tasks
+running at once no longer see each other's half-done files or commit them. A finished task's worktree is removed
+when nothing in it is left uncommitted; its branch stays.
+
+**Finished work reaches a pull request.** When the lead says `@DONE` and the task's work isn't pushed yet, the
+`@DONE` is held once with a reminder to `@GIT:COMMIT`; the next `@DONE` makes the swarm commit it itself (through
+the same gate), and the pull request link goes into the task's result.
+
 New repos get a commit author: the connected GitHub account, with its private noreply address.
 
 **Goober Swarm's own repo is different: gated branches.** Cloned, it starts on `main` (no `ai-goober-swarm` branch).
