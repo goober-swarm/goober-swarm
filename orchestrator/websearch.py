@@ -127,7 +127,7 @@ class WebSearch:
             err_msg = str(e)[:200]
             if not (isinstance(e, ValueError) and err_msg.startswith("HTTP")):
                 err_msg = f"{type(e).__name__}: {err_msg}"
-            return f"[WEB ERROR] DuckDuckGo {ddg_error}; SearXNG search failed: {err_msg} (SearXNG)"
+            return f"[WEB ERROR] DuckDuckGo {ddg_error}; SearXNG search failed: {err_msg}"
 
     def search(self, query: str) -> str:
         """Blocking (run it in a thread). Returns the text the Goober gets back."""
