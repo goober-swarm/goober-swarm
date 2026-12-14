@@ -1,0 +1,3 @@
+{"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797249454.2310703, "key": "RUN:05c323cce4a3435d"}
+{"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797249550.5786874, "key": "RUN:05c323cce4a3435d"}
+{"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797249561.2294402, "key": "RUN:05c323cce4a3435d"}

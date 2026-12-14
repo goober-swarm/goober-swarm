@@ -285,6 +285,40 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 - This is not yet a general-purpose, orchestrator-managed browser session API: there is no consistent tab/session lifecycle, rich accessibility-tree interface, durable task-scoped context, or unified policy/approval layer for consequential actions.
 - **Raw CDP exposure closed in provisioning:** Goober browser tools and CLI integrations connect directly to Chrome at guest loopback `127.0.0.1:9222`. The unnecessary `chrome-cdp-proxy.service` listener on `0.0.0.0:9223` and the QEMU host forward for it have been removed. Provisioning also disables and deletes the legacy proxy unit on existing images. Host-side debugging, when explicitly needed, should use the documented SSH tunnel rather than a guest-wide listener. Raw CDP remains a highly privileged interface and must not be exposed to the tailnet or public network.
 
+#### Browser v2 contract (Python ↔ shot.js) {#browser-v2-contract}
+
+Browser v2 (issue #51) grows the scripted vocabulary and the digest without changing the existing invocation:
+`browser.shoot()` still calls `shot.js` with `{url, out, width, height, steps, full, settle}` and now adds
+`wait_limit` (seconds, `WAIT_LIMIT = 30`) and `tabs` (`MAX_TABS = 8`). `shot.js` stays read-only: no downloads,
+no uploads, no profile reuse, no writes to the page.
+
+New steps, normalised by `browser.normalize_steps()` before they leave Python (unknown verbs are dropped with a
+note; every wait is capped at `wait_limit`):
+
+| Step | Meaning |
+|---|---|
+| `waitfor SELECTOR [MS]` | wait until the selector exists/visible (default 5000 ms, capped) |
+| `waittext TEXT [MS]` | wait until the visible text appears (default 5000 ms, capped) |
+| `idle [MS]` | wait for network idle (default 500 ms, capped) |
+| `tab new URL` | open a tab (at most `MAX_TABS`; every URL goes through `check_url`, remote needs approval) |
+| `tab switch N` / `tab N` | switch to tab N (1-based) |
+| `tab close [N]` | close tab N (default: the current one) |
+
+The result `digest` grows these optional fields; old `shot.js` output renders unchanged:
+
+```
+url: string            final URL after redirects
+focused: {role,name,id?,value?,level?,flags…}   the focused element, a11y-shaped
+a11y: [{role,name,id?,value?,level?,checked?,selected?,expanded?,pressed?,disabled?,required?}]
+waits: [{kind,target,ok,ms}]    one row per wait step
+tabs:  [{title,url,active}]     tabs still open at the end (they are closed after the call)
+```
+
+The text digest gains `final url:`, `focused:`, `NOTES:` (normalisation), `ACCESSIBILITY (…)` capped at
+`A11Y_LIMIT = 60` rows, `WAITS:` and `TABS (* = active):`, and keeps title, issues, console errors, failed
+requests, layout and visible text in their previous order. Tab URLs are checked with the same `check_url` used for
+the main target, so browser v2 adds no new remote reach.
+
 ### Egress boundary (#34) {#browser-egress}
 
 Every connection the VM's shared Chrome makes goes through one proxy, `orchestrator/egress.py`
