@@ -204,5 +204,153 @@ class Available(unittest.TestCase):
             self.assertTrue(B.available())
 
 
+class NormalizeSteps(unittest.TestCase):
+    def test_unknown_verbs_are_dropped_with_a_note(self):
+        steps, notes = B.normalize_steps([["nope", "x"], ["click", "#a"]])
+        self.assertEqual(steps, [["click", "#a"]])
+        self.assertIn("unknown step 'nope' ignored", notes)
+
+    def test_wait_is_capped_at_the_limit(self):
+        steps, notes = B.normalize_steps([["wait", "999999"]])
+        self.assertEqual(steps, [["wait", "30000"]])
+        self.assertTrue(any("capped at 30000 ms" in n for n in notes))
+
+    def test_custom_limit_is_enforced(self):
+        self.assertEqual(B.normalize_steps([["wait", "5000"]], limit=1)[0], [["wait", "1000"]])
+
+    def test_waitfor_keeps_selector_and_defaults_the_timeout(self):
+        steps, notes = B.normalize_steps([["waitfor", "#ready"]])
+        self.assertEqual(steps, [["waitfor", "#ready", "5000"]])
+        self.assertEqual(notes, [])
+
+    def test_waitfor_caps_its_explicit_timeout(self):
+        steps, notes = B.normalize_steps([["waitfor", ".busy", "90000"]])
+        self.assertEqual(steps, [["waitfor", ".busy", "30000"]])
+        self.assertTrue(any("capped" in n for n in notes))
+
+    def test_waittext_keeps_spaces_in_the_text(self):
+        self.assertEqual(B.normalize_steps([["waittext", "Saved", "1000"]])[0],
+                         [["waittext", "Saved", "1000"]])
+
+    def test_waitfor_without_a_target_is_dropped(self):
+        steps, notes = B.normalize_steps([["waitfor"]])
+        self.assertEqual(steps, [])
+        self.assertTrue(any("needs a selector" in n for n in notes))
+
+    def test_idle_gets_a_default(self):
+        self.assertEqual(B.normalize_steps([["idle"]])[0], [["idle", "500"]])
+
+    def test_tab_new_switch_and_close(self):
+        steps, notes = B.normalize_steps([["tab", "new", "http://localhost:8000/b"],
+                                          ["tab", "2"], ["tab", "close"], ["tab", "switch", "1"]])
+        self.assertEqual(steps, [["tab", "new", "http://localhost:8000/b"], ["tab", "switch", "2"],
+                                 ["tab", "close", "2"], ["tab", "switch", "1"]])
+        self.assertEqual(notes, [])
+
+    def test_tab_out_of_range_is_dropped(self):
+        steps, notes = B.normalize_steps([["tab", "new"], ["tab", "5"]])
+        self.assertEqual(steps, [["tab", "new"]])
+        self.assertTrue(any("tab number" in n for n in notes))
+
+    def test_at_most_eight_tabs(self):
+        steps, notes = B.normalize_steps([["tab", "new"]] * 12)
+        self.assertEqual(len(steps), 7)   # the page itself is tab 1
+        self.assertTrue(any("at most 8 tabs" in n for n in notes))
+
+    def test_empty_and_oversized_step_lists(self):
+        self.assertEqual(B.normalize_steps(None)[0], [])
+        self.assertEqual(len(B.normalize_steps([["wait", "1"]] * 25)[0]), 20)
+
+
+class Steps(unittest.TestCase):
+    def test_tab_urls_are_collected(self):
+        steps = [["tab", "new", "http://localhost:8000/a"], ["click", "#x"],
+                 ["tab", "new", "http://localhost:9000/b"]]
+        self.assertEqual(B.step_urls(steps), ["http://localhost:8000/a", "http://localhost:9000/b"])
+
+    def test_nothing_to_check_is_fine(self):
+        self.assertIsNone(B.check_steps([["click", "#go"]], allow_remote=False))
+
+    def test_local_tab_urls_pass(self):
+        self.assertIsNone(B.check_steps([["tab", "new", "http://localhost:8000/x"]], allow_remote=False))
+
+    def test_remote_tab_url_needs_allow_remote(self):
+        self.assertIn("use @FETCH", B.check_steps([["tab", "new", "https://example.com/"]], allow_remote=False))
+
+    def test_file_and_javascript_urls_are_refused(self):
+        for url in ("file:///etc/passwd", "javascript:alert(1)"):
+            self.assertIn("only http(s)", B.check_steps([["tab", "new", url]], allow_remote=False))
+
+    def test_blocked_orchestrator_port_is_refused(self):
+        self.assertIn("5700 is off limits",
+                      B.check_steps([["tab", "new", "http://localhost:5700/"]], allow_remote=False))
+
+
+class DigestV2(unittest.TestCase):
+    def res(self, **digest):
+        return {"frames": [{"label": "loaded"}], "digest": dict(digest)}
+
+    def test_final_url_focus_accessibility_waits_and_tabs(self):
+        out = B.digest_text("page.html", (800, 600), self.res(
+            title="T", page="800x600", url="http://localhost:8000/next",
+            focused={"role": "textbox", "name": "Email", "id": "email"},
+            a11y=[{"role": "button", "name": "Sign in", "id": "go", "disabled": True},
+                  {"role": "checkbox", "name": "Remember", "checked": True}],
+            waits=[{"kind": "selector", "target": "#ready", "ok": True, "ms": 320},
+                   {"kind": "text", "target": "Saved", "ok": False}],
+            tabs=[{"url": "http://localhost:8000/", "title": "One", "active": False},
+                  {"url": "http://localhost:8000/b", "title": "Two", "active": True}]))
+        self.assertIn("final url: http://localhost:8000/next", out)
+        self.assertIn('focused: textbox "Email" #email', out)
+        self.assertIn("ACCESSIBILITY", out)
+        self.assertIn('  button "Sign in" #go [disabled]', out)
+        self.assertIn('  checkbox "Remember" [checked]', out)
+        self.assertIn("WAITS:", out)
+        self.assertIn("- selector #ready ok in 320 ms", out)
+        self.assertIn("- text Saved FAILED", out)
+        self.assertIn("TABS (* = active):", out)
+        self.assertIn(" *2. Two http://localhost:8000/b", out)
+
+    def test_url_equal_to_target_is_not_repeated(self):
+        self.assertNotIn("final url", B.digest_text("page.html", (1, 2), self.res(url="page.html")))
+
+    def test_accessibility_list_is_capped(self):
+        out = B.digest_text("p", (1, 2), self.res(a11y=[{"role": "button", "name": str(i)} for i in range(70)]))
+        self.assertIn("… 10 more", out)
+
+    def test_old_results_still_render(self):
+        out = B.digest_text("p", (1, 2), {"digest": {"title": "T", "page": "1x1"}})
+        for section in ("ACCESSIBILITY", "WAITS:", "TABS"):
+            self.assertNotIn(section, out)
+
+    def test_notes_are_shown(self):
+        out = B.digest_text("p", (1, 2), self.res(), ["wait 90000 ms capped at 30000 ms"])
+        self.assertIn("NOTES:", out)
+        self.assertIn("capped at 30000 ms", out)
+
+    def test_digest_of_defaults_missing_fields(self):
+        d = B.digest_of({})
+        self.assertEqual((d["title"], d["page"], d["a11y"], d["tabs"], d["waits"], d["focused"]),
+                         ("", "?", [], [], [], None))
+
+
+class ShootSpec(unittest.TestCase):
+    def test_spec_carries_limits_and_normalized_steps(self):
+        import asyncio
+        seen = {}
+
+        async def fake(spec):
+            seen.update(spec)
+            return {"frames": [], "digest": {}}
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(B, "_node", fake):
+            asyncio.run(B.shoot("file:///p.html", Path(d) / "s",
+                                steps=[["wait", "999999"], ["tab", "new"]]))
+        self.assertEqual(seen["wait_limit"], B.WAIT_LIMIT)
+        self.assertEqual(seen["tabs"], B.MAX_TABS)
+        self.assertEqual(seen["steps"], [["wait", "30000"], ["tab", "new"]])
+        self.assertEqual(seen["width"], 1280)
+
+
 if __name__ == "__main__":
     unittest.main()

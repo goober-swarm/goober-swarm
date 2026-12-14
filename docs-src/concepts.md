@@ -146,6 +146,23 @@ syntax checks (`python3 -m py_compile`, `node --check`), chained with `&&`, `;` 
 in the repo, nothing is redirected or substituted, and nothing reaches the swarm's hidden files (`.env`, the database,
 `.goober/`). Anything else (installing, running tests or code, the network, writing) still asks.
 
+## Policy system {#policy}
+
+The policy system is **additive and observational/log-only**. It does **not** block, abort or replace any action:
+your chosen *Running commands* mode (`ask`, `all`, `off`) still decides what runs, and a policy status never overrides
+it. Every built-in tool (`@RUN`, `@SERVE`, `@FETCH`, `@WEB`, `@SHOT`, `@GIT:*`) has a **manifest**: its name, a
+description, the argument types it accepts, and a note that the check is observational only.
+
+`check(tool, args, context)` looks the tool up and returns an observational status. It **denies by default**: an
+unknown tool is `unknown`, and a known tool with no matching approval is `pending`; nothing is auto-allowed.
+
+An **approval** is bound to a canonical hash of the exact tool and arguments, so changing the arguments invalidates
+it. It has an expiry and is single-use: once a check consumes it, replaying the same action is refused.
+
+Every check is appended as JSONL to `.goober_swarm_policy.jsonl` (including a check that consumes an approval),
+each line redacted with the same [secret scrubber](#running) as command output. Granting an approval itself only
+registers it in memory; the log records what the swarm attempted; it is not a security control.
+
 ## Rerouting {#rerouting}
 
 If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready

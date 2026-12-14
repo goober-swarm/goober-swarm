@@ -393,7 +393,12 @@
             <button class="sec mini" onclick="newTemplate('docs')" title="Text in the box says what to document">📚 Write docs for…</button>
             <button class="sec mini" onclick="newTemplate('review')" title="Find and fix bugs across the repo">🔎 Review the repo</button>
             <button class="sec mini" onclick="newTemplate('feature')" title="Text in the box describes the feature">✨ Add a feature…</button>
-            <button class="sec mini" onclick="newTemplate('design')" title="Text in the box describes the UI; the swarm screenshots and iterates on it">🎨 Design loop…</button></div>
+            <button class="sec mini" onclick="newTemplate('design')" title="Text in the box describes the UI; the swarm screenshots and iterates on it">🎨 Design loop…</button>
+            <button class="sec mini" onclick="newTemplate('marketing-copy')" title="Text in the box above fills in the request; output is draft-only files in marketing/">✍️ Landing-page copy</button>
+            <button class="sec mini" onclick="newTemplate('marketing-seo')" title="Text in the box above fills in the request; output is draft-only files in marketing/">🔍 SEO audit</button>
+            <button class="sec mini" onclick="newTemplate('marketing-competitors')" title="Text in the box above fills in the request; output is draft-only files in marketing/">🧭 Competitor research</button>
+            <button class="sec mini" onclick="newTemplate('marketing-social')" title="Text in the box above fills in the request; output is draft-only files in marketing/">💬 Social drafts</button>
+            <button class="sec mini" onclick="newTemplate('marketing-newsletter')" title="Text in the box above fills in the request; output is draft-only files in marketing/">📰 Newsletter draft</button></div>
         </div></details>
       <span class="grow"></span><a class="q" data-doc="webapp.html#new-task"></a>
     </div>
@@ -2080,6 +2085,8 @@ function renderSettings(d) {
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>⚠ Allow everything (inside the VM)</option></select>
       ${q('webapp.html#run-approvals')}</div>
+    <div class="srow"><label>SearXNG instance URL (optional @WEB fallback)</label>
+      <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="leave empty to use DuckDuckGo only; use your own instance or one whose ter..."></div>
     <div class="srow"><label>Where commands run</label>
       <select aria-label="Where commands run" onchange="setSetting('sandbox', this.value === 'on')">
         <option value="off" ${!s.sandbox ? 'selected' : ''}>In the VM, as the orchestrator's user</option>

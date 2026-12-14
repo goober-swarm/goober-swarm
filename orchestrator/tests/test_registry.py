@@ -95,6 +95,21 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertIn("https://mistral.ai/pricing", p.notes)
         self.assertEqual((p.classification, p.verified), (R.FREE_LIMITED, True))
 
+    def test_nvidia_nim_is_not_a_free_tier(self):
+        """#44: NIM hosted endpoints are a trial (not production/free tier); Qwen/DeepSeek V4 free endpoints deprecated."""
+        p = self.reg.providers["nvidia-nim"]
+        self.assertEqual((p.verified, p.classification), (False, R.UNKNOWN))
+        self.assertIn("NOT a free tier", p.notes)
+        self.assertIn("NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", p.notes)
+        self.assertIn("not production", p.notes)
+        self.assertIn("40 RPM", p.notes)
+        self.assertIn("Deprecated", p.notes)
+
+    def test_no_roster_goober_uses_nvidia_nim_as_free(self):
+        """#44: no roster Goober may claim the nvidia-nim trial as its free tier."""
+        self.assertFalse([c for c in A.ROSTER if c.provider_id == "nvidia-nim"
+                          and c.tier in ("free", "free tier")])
+
     def test_evaluated_runtimes_have_verdicts_and_stay_candidates(self):
         """#28-#30: each evaluated runtime carries its verdict; none is verified or in the roster."""
         for rid, issue in (("goose", "#28"), ("crush", "#29"), ("aider", "#30")):

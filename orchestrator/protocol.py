@@ -24,10 +24,15 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 import browser, selfdev, task_sandbox, websearch
+import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 from scrub import SECRET_FILES, Guard, secrets_in_file
+try:
+    from orchestrator.policy import check, approve, manifest, all_manifests
+except ModuleNotFoundError:  # imported top-level (gen_docs/tests put orchestrator/ on sys.path)
+    from policy import check, approve, manifest, all_manifests
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
@@ -333,6 +338,18 @@ CHAT_TOPICS = [
     "Which fictional spaceship is the best place to work, and what is the on-call rotation like",
 ]
 
+_MARKETING_DRAFT_ONLY = ("Draft-only: never post, send, email, publish or buy ads/spend anything, and never log in to a "
+                         "marketing/social account — everything you produce is a file for a person to review. Write outputs "
+                         "under marketing/ in the repo and keep marketing/README.md as a short index (one line per draft: "
+                         "title linking to the file, plus a one-line description; update the existing line for a file you "
+                         "overwrite instead of duplicating it). Every claim about a competitor or a statistic (prices, "
+                         "percentages, counts, dates, features) must cite the exact URL it came from, inline; if you cannot "
+                         "source a claim, mark it [VERIFY] instead of inventing it. Find facts with @WEB, read pages with "
+                         "@FETCH, and quote the URLs. ")
+# Built from marketing.PLATFORM_LIMITS so the social template cannot drift from the helper's limits.
+_MARKETING_PLATFORM_LIMITS = ", ".join(f"{name} ≤ {limit} characters"
+                                        for name, limit in marketing.PLATFORM_LIMITS.items())
+
 TEMPLATES = {
     "fix-tests": "Run the test suite (@RUN), find why tests fail, fix the code (not the tests, unless they are wrong) "
                  "and re-run until green.",
@@ -343,6 +360,44 @@ TEMPLATES = {
     "design": "Build or improve this UI, iterating on how it LOOKS: after each change @SHOT it at mobile and desktop "
               "sizes (with steps to show interactions), fix every issue the layout report or the images show, and "
               "repeat until it looks polished (at most 4 rounds). Finish with a final @SHOT. The UI: ",
+    "marketing-copy": _MARKETING_DRAFT_ONLY
+    + "Write landing-page copy for the product/page described below: a headline, a sub-headline, a primary CTA "
+      "(call to action), body sections, and 2 alternate headlines. Base every claim only on what the user provided "
+      "or on sources you fetched; use placeholders like [VERIFY: price] for unknowns, with no invented "
+      "testimonials/stats. If the user names an existing page, suggest @SHOT of it before rewriting. Save the draft "
+      "to marketing/copy/<slug>.md (choose a short slug) and add/update its marketing/README.md index line. "
+      "Landing page / product brief: ",
+    "marketing-seo": _MARKETING_DRAFT_ONLY
+    + "Audit the site named below for SEO (the URL is in the text the user appends; if no URL is given, say so in "
+      "the output and ask for one — do not invent a site). Use @FETCH on the named site and report: page title, "
+      "meta description, heading structure (h1/h2/h3...), internal links, external links, image alt text where "
+      "visible, and canonical/robots hints if visible. Use @SHOT at desktop and mobile sizes for layout/visual "
+      "issues, and label any speed observations as hints only — @SHOT/@FETCH do not measure real load speed, so "
+      "never invent Lighthouse scores or timing numbers. Write a prioritised fix checklist (highest impact first) "
+      "to marketing/seo/<slug>.md and add/update its marketing/README.md index line. Site to audit: ",
+    "marketing-competitors": _MARKETING_DRAFT_ONLY
+    + "Research the competitors named below. For each competitor use @WEB to find sources and @FETCH to read them, "
+      "and capture positioning plus pricing/features ONLY with a cited URL per claim — present pricing/features in a "
+      "table with a Source URL column (one exact URL per claim). Include a 'not found / unverified' list for "
+      "anything you could not source instead of guessing. Save to marketing/competitors/<slug>.md and add/update "
+      "its marketing/README.md index line. Competitors / market to research: ",
+    "marketing-social": _MARKETING_DRAFT_ONLY
+    + (f"Draft social posts for only the platforms the user names below; if no platform is named, draft for x, "
+       f"linkedin and threads and label them. Platform character limits (from marketing.PLATFORM_LIMITS, so they "
+       f"cannot drift): {_MARKETING_PLATFORM_LIMITS}. Keep every draft within its platform limit, with hashtags "
+       f"and URLs counted in the length, and show each draft with its platform and character count. Provide "
+       f"variants per platform (different hooks/wording), and if unsure check lengths with "
+       f"marketing.validate_social_draft via @RUN python3. Nothing is posted — drafts only. Save to "
+       f"marketing/social/<slug>.md and add/update its marketing/README.md index line. Platforms / topic / "
+       f"announcement to draft for: "),
+    "marketing-newsletter": _MARKETING_DRAFT_ONLY
+    + "Draft a newsletter for the topic/audience described below, in BOTH formats with the same content: Markdown "
+      "at marketing/newsletter/<slug>.md and a standalone HTML file at marketing/newsletter/<slug>.html (inline "
+      "CSS only, no external scripts/trackers or external assets). Include subject-line options, preheader "
+      "options, and body copy with [VERIFY] placeholders for links, dates, prices or claims you cannot source — "
+      "never invent them. End with a pre-send checklist section for the human (links checked, "
+      "unsubscribe/footer placeholder present, proofread done). Nothing is sent/emailed — draft only. Add/update "
+      "the marketing/README.md index line for the draft. Newsletter brief: ",
 }
 
 WORD_RE = re.compile(r"[a-z]{3,}")
@@ -385,7 +440,6 @@ class SwarmOrchestrator:
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
-        self.web = websearch.WebSearch()           # @WEB, shared so the whole swarm keeps one polite pace
         tools = [t for t in VM_TOOLS if shutil.which(t)]
         self.tools_line = (f"Tools in the VM for @RUN: {', '.join(tools)}"
                            + (" (ImageMagick = convert)" if "convert" in tools else "") + ".\n") if tools else ""
@@ -415,6 +469,7 @@ class SwarmOrchestrator:
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
+        self.web = websearch.WebSearch()  # @WEB, shared so the whole swarm keeps one polite pace
         self.sandbox = task_sandbox.Client()        # Settings → Sandbox: @RUN/@SERVE through the task runner (#33)
         try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
             for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
@@ -435,7 +490,8 @@ class SwarmOrchestrator:
 
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
-                        paid: Optional[str] = None, sandbox: Optional[bool] = None) -> dict:
+                        paid: Optional[str] = None, sandbox: Optional[bool] = None,
+                        searxng_url: Optional[str] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -449,6 +505,11 @@ class SwarmOrchestrator:
             if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
             self.settings["paid"] = paid
         if sandbox is not None: self.settings["sandbox"] = bool(sandbox)
+        if searxng_url is not None:
+            url = searxng_url.rstrip("/")
+            if url and not url.startswith(("http://", "https://")):
+                raise ValueError("searxng_url must be empty or a valid http/https URL")
+            self.settings["searxng_url"] = url
         self._save_settings()
         return self.settings
 
@@ -496,6 +557,11 @@ class SwarmOrchestrator:
         """Apply the run mode (to @RUN, and to @SERVE with a port). Returns output now, or None when the user
         has to approve first."""
         mode = self.settings["run_mode"]
+        try:
+            policy_check = check("RUN", {"cmd": cmd})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"RUN check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
         if mode == "all" or self.run_allowed(cmd):
@@ -522,6 +588,11 @@ class SwarmOrchestrator:
     async def _request_pr(self, tid: str, agent: str, title: str, body: str, sub: str) -> Optional[str]:
         """@GIT:PR follows the run mode: it publishes the branch as a pull request on GitHub."""
         cmd = f"gh pr create: {title}"
+        try:
+            policy_check = check("GIT", {"action": "pr", "message": cmd})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT PR check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, pull requests too."
         if mode == "all" or self.run_allowed(cmd):
@@ -540,6 +611,11 @@ class SwarmOrchestrator:
         norm = normalize_repo(url)
         if not norm: return f"[GIT ERROR] Not a repo URL: {url!r} (use owner/repo or an https URL)"
         cmd = f"git clone {norm}" + (f" -b {branch}" if branch else "")
+        try:
+            policy_check = check("GIT", {"action": "clone", "url": url, "branch": branch})
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT clone check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+        except Exception:
+            pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, cloning too: `{cmd}`."
         if mode == "all" or self.run_allowed(cmd):
@@ -1629,6 +1705,9 @@ class SwarmOrchestrator:
         if not browser.available(): return "[SHOT ERROR] no headless browser in this VM (node + puppeteer-core)", []
         target, size, steps, full = browser.parse_shot(arg)
         if not target: return "[SHOT ERROR] say what to show: @SHOT:path/to/page.html or @SHOT:http://localhost:PORT", []
+        self._policy_observe(agent, tid, "SHOT", {"target": target[:200], "size": f"{size[0]}x{size[1]}"})
+        steps, step_notes = browser.normalize_steps(steps)   # capped waits + validated tabs (browser v2)
+        if why := browser.check_steps(steps, allow_remote=False): return f"[SHOT ERROR] {why}", []
         if re.match(r"https?://", target):
             if why := browser.check_url(target, allow_remote=False): return f"[SHOT ERROR] {target}: {why}", []
             url = target
@@ -1645,7 +1724,7 @@ class SwarmOrchestrator:
             "target": target, "size": f"{size[0]}x{size[1]}", "steps": " ; ".join(" ".join(x) for x in steps),
             "frames": [{"src": self._shot_src(f["path"]), "label": f["label"]} for f in res.get("frames", [])],
             "issues": d.get("issues", []), "console": d.get("console", []), "error": res.get("error", "")}), tid)
-        return browser.digest_text(target, size, res), frames
+        return browser.digest_text(target, size, res, step_notes), frames
 
     async def _contact_sheet(self, video: Path) -> Optional[Path]:
         """4 frames of a video/GIF tiled 2x2: what Goobers with vision get instead of the video itself."""
@@ -1700,17 +1779,27 @@ class SwarmOrchestrator:
         return (f"SHOWN {rel.strip()} to the user ({src.stat().st_size // 1024} KB)"
                 + (" — a 4-frame contact sheet is attached" if seen and ext in MEDIA_VID | {".gif"} else "")), seen
 
+    def _policy_observe(self, agent: str, tid: str, tool: str, args: dict) -> None:
+        """Log-only policy observation (#55): never blocks, alters, or decides anything."""
+        try:
+            c = check(tool, args)
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"{tool} check: {c.get('status', '?')} - {c.get('reason', '')}", tid)
+        except Exception:
+            pass
+
     async def _fetch(self, tid: str, agent: str, url: str) -> str:
         if not browser.available(): return "[FETCH ERROR] no headless browser in this VM"
         url = url.split()[0] if url.split() else ""
         if not re.match(r"https?://", url): url = "https://" + url
         if why := browser.check_url(url, allow_remote=True): return f"[FETCH ERROR] {url}: {why}"
+        self._policy_observe(agent, tid, "FETCH", {"url": url})
         res = await browser.fetch(url)
         self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"{url} — {res.get('title') or res.get('error', '')} "
                                                      f"({len(res.get('markdown', ''))} chars)", tid)
         return browser.fetch_text(url, res)
 
     async def _web(self, tid: str, agent: str, query: str) -> str:
+        self._policy_observe(agent, tid, "WEB", {"query": query[:200]})
         out = await asyncio.to_thread(self.web.search, query)
         self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"web search: {' '.join(query.split())[:120]} — "
                                                      f"{out.splitlines()[0][:160] if out else ''}", tid)
@@ -1752,6 +1841,7 @@ class SwarmOrchestrator:
 
     async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
+        self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
         if self.settings.get("sandbox"):
             res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
