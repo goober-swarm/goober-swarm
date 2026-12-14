@@ -1,5 +1,5 @@
 """@WEB: DuckDuckGo HTML results parsing, pacing, caching and the bot-check back-off (no network)."""
-import sys, unittest
+import json, sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import websearch as W
@@ -94,6 +94,57 @@ class Search(unittest.TestCase):
         self.answer = (200, "<html></html>")
         self.assertIn("no results", self.ws.search("x"))
         self.assertEqual(len(self.calls), 3)
+
+    def test_searxng_fallback_and_url_normalization(self):
+        self.ws.set_searxng_url("  https://search.example/  ")
+        self.answer = OSError("down")
+        searx = (200, json.dumps({"results": [
+            {"url": "https://example.org/a", "title": "  A   result ", "content": "some\\n text"},
+            {"url": "https://example.org/a", "title": "duplicate"},
+            {"url": "javascript:alert(1)", "title": "bad"},
+            {"url": "https:///missing-host", "title": "bad"},
+        ]}))
+        def get(url):
+            self.calls.append(url)
+            if url.startswith(W.DDG_URL):
+                raise self.answer
+            return searx
+        self.ws.get = get
+        out = self.ws.search("hello world")
+        self.assertIn('(SearXNG), top 1', out)
+        self.assertIn('1. A result\\n   https://example.org/a\\n   some text', out)
+        self.assertEqual(self.calls, [
+            W.DDG_URL + "?q=hello+world",
+            "https://search.example/search?q=hello+world&format=json",
+        ])
+
+    def test_searxng_fallback_for_empty_results_and_cooldown(self):
+        self.ws.set_searxng_url("https://search.example")
+        answers = [(200, "<html></html>"),
+                   (200, json.dumps({"results": [{"url": "http://example.org", "title": "ok"}]}))]
+        def get(url):
+            self.calls.append(url)
+            return answers.pop(0)
+        self.ws.get = get
+        self.assertIn("(SearXNG)", self.ws.search("empty"))
+        self.ws.blocked_until = self.now + 60
+        self.assertIn("(SearXNG)", self.ws.search("paused"))
+        self.assertEqual(len(self.calls), 3)
+
+    def test_searxng_failure_names_both_backends_and_invalid_url_disables(self):
+        self.ws.set_searxng_url("ftp://search.example")
+        self.assertEqual(self.ws.searxng_url, "")
+        self.ws.set_searxng_url("https://search.example")
+        self.answer = OSError("down")
+        def get(url):
+            self.calls.append(url)
+            if url.startswith(W.DDG_URL):
+                raise self.answer
+            return 503, ""
+        self.ws.get = get
+        out = self.ws.search("failure")
+        self.assertIn("DuckDuckGo", out)
+        self.assertIn("SearXNG search failed: HTTP 503", out)
 
 
 if __name__ == "__main__":

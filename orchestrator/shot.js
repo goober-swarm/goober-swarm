@@ -86,6 +86,49 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const lastVerb = steps.length ? steps[steps.length - 1][0] : 'shot';
     if (!['shot', 'record'].includes(lastVerb)) await shot('after steps');
 
+    let a11y = [], focused = null;
+    try {
+      const session = await page.target().createCDPSession();
+      try {
+        const {nodes} = await session.send('Accessibility.getFullAXTree');
+        const read = (node, key) => {
+          const item = (node.properties || []).find(p => p.name === key);
+          return item && item.value ? item.value.value : undefined;
+        };
+        const candidates = nodes.filter(node => {
+          const role = node.role && node.role.value;
+          return !node.ignored && role && !['none', 'presentation', 'generic', 'RootWebArea'].includes(role);
+        }).slice(0, 60);
+        for (const node of candidates) {
+          const item = {role: node.role.value};
+          const name = node.name && node.name.value;
+          if (name) item.name = name;
+          const value = node.value && node.value.value;
+          if (value !== undefined && value !== '') item.value = value;
+          const level = read(node, 'level');
+          if (level !== undefined) item.level = level;
+          for (const key of ['checked', 'selected', 'expanded', 'pressed', 'disabled', 'required']) {
+            const state = read(node, key);
+            if (state === true) item[key] = true;
+          }
+          if (read(node, 'focused') === true) focused = item;
+          if (node.backendDOMNodeId) {
+            try {
+              const {node: domNode} = await session.send('DOM.describeNode', {backendNodeId: node.backendDOMNodeId});
+              const idIndex = (domNode.attributes || []).indexOf('id');
+              if (idIndex >= 0) item.id = domNode.attributes[idIndex + 1];
+            } catch {}
+          }
+          a11y.push(item);
+        }
+      } finally { await session.detach(); }
+    } catch (e) { consoleErrors.push(`accessibility: ${e.message.split('\\n')[0]}`); }
+    const tabs = await Promise.all(pages.map(async (p, i) => ({
+      title: await p.title().catch(() => ''),
+      url: p.url(),
+      active: i === activeTab
+    })));
+
     const digest = await page.evaluate(() => {
       const W = innerWidth, H = innerHeight, issues = [];
       const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -129,7 +172,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   } catch (e) {
     console.log(JSON.stringify({error: e.message.split('\n')[0], frames}));
   } finally {
-    if (page) await page.close().catch(() => {});
+    for (const p of pages) if (!p.isClosed()) await p.close().catch(() => {});
     if (browser) browser.disconnect();
   }
 })();

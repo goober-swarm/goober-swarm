@@ -659,6 +659,7 @@ class SettingsReq(BaseModel):
     paid: Optional[str] = None
     run_allow: Optional[List[str]] = None
     sandbox: Optional[bool] = None
+    searxng_url: Optional[str] = None
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
@@ -754,14 +755,30 @@ async def api_task_template(req: TemplateReq):
 @app.post("/api/settings")
 async def api_settings(req: SettingsReq):
     """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`,
-    `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox)."""
+    `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox),
+    `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
         check("RUN", {"cmd": "settings_update", "bidding": req.bidding, "run_mode": req.run_mode}, context={"phase": "settings"})
     except Exception:
         pass
-    try: return swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox)
+    # Validate and apply searxng_url
+    searxng_val = None
+    if req.searxng_url is not None:
+        url = req.searxng_url.rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "searxng_url must be empty or a valid http/https URL")
+        searxng_val = url
+    try:
+        out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val)
     except ValueError as e: raise HTTPException(400, str(e))
+    # Apply live to the shared search object if accessible
+    try:
+        if searxng_val is not None and hasattr(swarm.web, "set_searxng_url"):
+            swarm.web.set_searxng_url(searxng_val)
+    except Exception:
+        pass
+    return out
 
 
 @app.post("/api/runs/{rid}")

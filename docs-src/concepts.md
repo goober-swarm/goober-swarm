@@ -148,30 +148,19 @@ in the repo, nothing is redirected or substituted, and nothing reaches the swarm
 
 ## Policy system {#policy}
 
-The policy system is **additive and observational/log-only**. It does **not** block or enforce existing run modes
-(`ask`, `all`, `off`); those remain authoritative. Manifests define permitted arguments and contexts per tool:
+The policy system is **additive and observational/log-only**. It does **not** block, abort or replace any action:
+your chosen *Running commands* mode (`ask`, `all`, `off`) still decides what runs, and a policy status never overrides
+it. Every built-in tool (`@RUN`, `@SERVE`, `@FETCH`, `@WEB`, `@SHOT`, `@GIT:*`) has a **manifest**: its name, the
+arguments it accepts, and its side effects and limits (none, local files, network read, publishes, sends or spends).
 
-| Tool | Modes |
-|---|---|
-| `RUN` | command args, cwd, env |
-| `SERVE` | port, host, path |
-| `FETCH` | URL, headers, timeout |
-| `WEB` | viewport, user-agent, wait |
-| `SHOT` | element, wait, clip |
-| `GIT` | command, flags, path |
+`check(tool, args, context)` looks the tool up and returns an observational status. It **denies by default**: an
+unknown tool is `unknown`, and a known tool with no matching approval is `pending`; nothing is auto-allowed.
 
-`check(tool, args, context)` returns an **observational status** — it never blocks or aborts a run. It records
-what was checked and whether it was permitted.
+An **approval** is bound to a canonical hash of the exact tool and arguments, so changing the arguments invalidates
+it. It has an expiry and is single-use: once a check consumes it, replaying the same action is refused.
 
-**Approvals:** canonical `tool+args` hashes are tracked with expiry and one-time consumption. An approval
-grants permission for that specific invocation only; after use it is consumed.
-
-**Auditing:** all policy checks and approvals are written as JSONL to the existing scrubber
-`.goober_swarm_policy.jsonl`. Each line is a record of a check or approval event, redacted per the
-scrubber rules.
-
-**Key principle:** the policy system exists to *observe and record* what the swarm attempts, never to restrict
-or override the user's chosen run mode. All existing modes (`ask`, `all`, `off`) remain fully authoritative.
+Every check and approval is appended as JSONL to `.goober_swarm_policy.jsonl`, each line redacted with the same
+[secret scrubber](#running) as command output. The log records what the swarm attempted; it is not a security control.
 
 ## Rerouting {#rerouting}
 

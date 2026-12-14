@@ -440,7 +440,6 @@ class SwarmOrchestrator:
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
-        self.web = websearch.WebSearch()           # @WEB, shared so the whole swarm keeps one polite pace
         tools = [t for t in VM_TOOLS if shutil.which(t)]
         self.tools_line = (f"Tools in the VM for @RUN: {', '.join(tools)}"
                            + (" (ImageMagick = convert)" if "convert" in tools else "") + ".\n") if tools else ""
@@ -470,6 +469,7 @@ class SwarmOrchestrator:
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
+        self.web = websearch.WebSearch()  # @WEB, shared so the whole swarm keeps one polite pace
         self.sandbox = task_sandbox.Client()        # Settings → Sandbox: @RUN/@SERVE through the task runner (#33)
         try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
             for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
@@ -490,7 +490,8 @@ class SwarmOrchestrator:
 
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
-                        paid: Optional[str] = None, sandbox: Optional[bool] = None) -> dict:
+                        paid: Optional[str] = None, sandbox: Optional[bool] = None,
+                        searxng_url: Optional[str] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -504,6 +505,11 @@ class SwarmOrchestrator:
             if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
             self.settings["paid"] = paid
         if sandbox is not None: self.settings["sandbox"] = bool(sandbox)
+        if searxng_url is not None:
+            url = searxng_url.rstrip("/")
+            if url and not url.startswith(("http://", "https://")):
+                raise ValueError("searxng_url must be empty or a valid http/https URL")
+            self.settings["searxng_url"] = url
         self._save_settings()
         return self.settings
 
@@ -1699,6 +1705,7 @@ class SwarmOrchestrator:
         if not browser.available(): return "[SHOT ERROR] no headless browser in this VM (node + puppeteer-core)", []
         target, size, steps, full = browser.parse_shot(arg)
         if not target: return "[SHOT ERROR] say what to show: @SHOT:path/to/page.html or @SHOT:http://localhost:PORT", []
+        self._policy_observe(agent, tid, "SHOT", {"target": target[:200], "size": f"{size[0]}x{size[1]}"})
         steps, step_notes = browser.normalize_steps(steps)   # capped waits + validated tabs (browser v2)
         if why := browser.check_steps(steps, allow_remote=False): return f"[SHOT ERROR] {why}", []
         if re.match(r"https?://", target):
@@ -1772,17 +1779,27 @@ class SwarmOrchestrator:
         return (f"SHOWN {rel.strip()} to the user ({src.stat().st_size // 1024} KB)"
                 + (" — a 4-frame contact sheet is attached" if seen and ext in MEDIA_VID | {".gif"} else "")), seen
 
+    def _policy_observe(self, agent: str, tid: str, tool: str, args: dict) -> None:
+        """Log-only policy observation (#55): never blocks, alters, or decides anything."""
+        try:
+            c = check(tool, args)
+            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"{tool} check: {c.get('status', '?')} - {c.get('reason', '')}", tid)
+        except Exception:
+            pass
+
     async def _fetch(self, tid: str, agent: str, url: str) -> str:
         if not browser.available(): return "[FETCH ERROR] no headless browser in this VM"
         url = url.split()[0] if url.split() else ""
         if not re.match(r"https?://", url): url = "https://" + url
         if why := browser.check_url(url, allow_remote=True): return f"[FETCH ERROR] {url}: {why}"
+        self._policy_observe(agent, tid, "FETCH", {"url": url})
         res = await browser.fetch(url)
         self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"{url} — {res.get('title') or res.get('error', '')} "
                                                      f"({len(res.get('markdown', ''))} chars)", tid)
         return browser.fetch_text(url, res)
 
     async def _web(self, tid: str, agent: str, query: str) -> str:
+        self._policy_observe(agent, tid, "WEB", {"query": query[:200]})
         out = await asyncio.to_thread(self.web.search, query)
         self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"web search: {' '.join(query.split())[:120]} — "
                                                      f"{out.splitlines()[0][:160] if out else ''}", tid)
@@ -1824,6 +1841,7 @@ class SwarmOrchestrator:
 
     async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
+        self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
         if self.settings.get("sandbox"):
             res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
