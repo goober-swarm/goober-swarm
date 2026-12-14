@@ -150,8 +150,8 @@ in the repo, nothing is redirected or substituted, and nothing reaches the swarm
 
 The policy system is **additive and observational/log-only**. It does **not** block, abort or replace any action:
 your chosen *Running commands* mode (`ask`, `all`, `off`) still decides what runs, and a policy status never overrides
-it. Every built-in tool (`@RUN`, `@SERVE`, `@FETCH`, `@WEB`, `@SHOT`, `@GIT:*`) has a **manifest**: its name, the
-arguments it accepts, and its side effects and limits (none, local files, network read, publishes, sends or spends).
+it. Every built-in tool (`@RUN`, `@SERVE`, `@FETCH`, `@WEB`, `@SHOT`, `@GIT:*`) has a **manifest**: its name, a
+description, the argument types it accepts, and a note that the check is observational only.
 
 `check(tool, args, context)` looks the tool up and returns an observational status. It **denies by default**: an
 unknown tool is `unknown`, and a known tool with no matching approval is `pending`; nothing is auto-allowed.
@@ -159,8 +159,9 @@ unknown tool is `unknown`, and a known tool with no matching approval is `pendin
 An **approval** is bound to a canonical hash of the exact tool and arguments, so changing the arguments invalidates
 it. It has an expiry and is single-use: once a check consumes it, replaying the same action is refused.
 
-Every check and approval is appended as JSONL to `.goober_swarm_policy.jsonl`, each line redacted with the same
-[secret scrubber](#running) as command output. The log records what the swarm attempted; it is not a security control.
+Every check is appended as JSONL to `.goober_swarm_policy.jsonl` (including a check that consumes an approval),
+each line redacted with the same [secret scrubber](#running) as command output. Granting an approval itself only
+registers it in memory; the log records what the swarm attempted; it is not a security control.
 
 ## Rerouting {#rerouting}
 
