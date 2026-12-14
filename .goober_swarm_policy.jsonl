@@ -29,3 +29,5 @@
 {"tool": "WEB", "args": {"query": "groq free tier limits"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797253551.985095, "key": "WEB:73bf28acf6de2d4a"}
 {"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797253894.5619698, "key": "RUN:05c323cce4a3435d"}
 {"tool": "WEB", "args": {"query": "groq free tier limits"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797253899.7509222, "key": "WEB:73bf28acf6de2d4a"}
+{"tool": "RUN", "args": {"cmd": "true"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797254119.5174868, "key": "RUN:05c323cce4a3435d"}
+{"tool": "WEB", "args": {"query": "groq free tier limits"}, "status": "pending", "reason": "observational deny (run mode authoritative)", "timestamp": 1797254124.1369407, "key": "WEB:73bf28acf6de2d4a"}
