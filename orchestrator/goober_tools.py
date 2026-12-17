@@ -35,7 +35,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "fetch": ("Read a web page as markdown.", {"url": ("https URL", True)}),
     "web": ("Search the web: titles, links and snippets come back.", {"query": ("search query", True)}),
     "split": ("LEAD ONLY: give one sizeable independent part to a teammate (runs in parallel).",
-              {"brief": ("complete, self-contained brief", True), "files": ("files the part owns, comma separated", False)}),
+              {"brief": ("complete, self-contained brief", True), "files": ("files the part owns, comma separated", False),
+               "after": ("parts it needs done first, e.g. s1,s2 (optional): it starts by itself after them", False)}),
     "to": ("LEAD ONLY: give a part to one named teammate.",
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
     "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
@@ -72,7 +73,8 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
     if tool == "search":
         return "cmd", "SEARCH", a["pattern"] + (f"|{a['glob'].strip()}" if a.get("glob", "").strip() else "")
     if tool == "split":
-        return "cmd", "SPLIT", a["brief"].strip() + (f"|{a['files'].strip()}" if a.get("files", "").strip() else "")
+        return "cmd", "SPLIT", (a["brief"].strip() + (f"|{a['files'].strip()}" if a.get("files", "").strip() else "")
+                                + (f"|after:{a['after'].strip()}" if a.get("after", "").strip() else ""))
     if tool == "note":
         return "cmd", "NOTE", f"{a['kind'].strip()}|{a['text'].strip()}"
     if tool == "to":

@@ -151,7 +151,8 @@ VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "
                 "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend"}
 TASK_WS: contextvars.ContextVar = contextvars.ContextVar("task_ws", default=None)
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
-OPEN = ("queued", "running")
+OPEN = ("queued", "running", "waiting")   # waiting: a part that starts once the parts it is `after` are done
+AFTER_RE = re.compile(r"(?:^|\|)\s*after\s*:\s*(s\d+(?:[\s,]+s\d+)*)\s*(?=\||$)", re.I)
 DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
@@ -224,7 +225,9 @@ TAG_LINES = [
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
     ("all", "  @WEB:query            search the web (DuckDuckGo): titles, links and snippets come back; @FETCH what you need"),
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
-    ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
+    ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel).\n"
+             "                        A part that needs others' results first: @SPLIT:brief|files|after:s1,s2 (it\n"
+             "                        starts by itself once they are done, with their reports)"),
     ("lead", "  @CANCEL:s4,s5         stop parts you no longer need (e.g. before splitting the same work again)"),
     ("lead", "  @WAIT                 nothing to do until your running parts report: end your turn (their reports wake you)"),
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
@@ -539,7 +542,7 @@ class SwarmOrchestrator:
                 if t["status"] == "RUNNING": t["lead_was_busy"] = t["lead"] in (t.get("active") or [])
                 t["status"], t["active"], t["restart_resume"] = "PAUSED", [], True
                 for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
-                    if s["status"] in OPEN: s["status"], s["result"], s["resend"] = "queued", "", True
+                    if s["status"] in ("queued", "running"): s["status"], s["result"], s["resend"] = "queued", "", True
                 self.db.save_task(t)
         self.stats: Dict[str, dict] = db.load_stats()
         self.queues: Dict[str, asyncio.Queue] = {}
@@ -2355,6 +2358,7 @@ class SwarmOrchestrator:
                     self._set_sub(task, sid, "cancelled", f"cancelled by {target}"); gone.append(sid)
             self.log_msg(target, "ORCHESTRATOR", "CANCEL", ", ".join(gone) or "nothing to cancel", tid)
             fb.append(f"[CANCEL] Stopped: {', '.join(gone)}." if gone else "[CANCEL] None of those parts is open.")
+            if gone: await self._release_waiting(task)
         elif cmd in ("SPLIT", "TO"):
             if not task or is_helper:
                 fb.append(f"[ROUTER] Only the lead{' (' + task['lead'] + ')' if task else ''} splits work. "
@@ -2371,9 +2375,20 @@ class SwarmOrchestrator:
                 if not new_subs and (still := self._open_subs(task)):   # once per reply: what's already running
                     fb.append("[SPLIT] Still running (if you are replacing any, @CANCEL them): " + "; ".join(
                         f"{s['id']} ({s.get('to') or 'unassigned'}): {' '.join(s['msg'].split())[:80]}" for s in still[:8]))
+                after = []
+                if am := AFTER_RE.search(arg):   # part dependencies (#plan 14, swarms' GraphWorkflow): fan out, fan in
+                    after = [x for x in re.findall(r"s\d+", am.group(1)) if self._sub(task, x)]
+                    arg = (arg[:am.start()] + arg[am.end():]).strip()
                 brief, files = split_brief(arg)
                 owns = [f.lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
                 sid = self._new_sub(task, target, "", brief + (f"\nFiles you own: {files}" if files else ""), owns=owns)
+                pending = [x for x in after if (self._sub(task, x) or {}).get("status") != "done"]
+                if after: self._sub(task, sid)["after"] = after
+                if pending:
+                    self._sub(task, sid)["status"] = "waiting"
+                    fb.append(f"[SPLIT] {sid} waits for {', '.join(pending)} and starts by itself once they are done.")
+                    ctx.routed = True
+                    return
             new_subs.append(sid)
             ctx.routed = True
         elif cmd == "DONE" and re.match(r"\s*`*@[A-Z]+", arg):
@@ -2724,6 +2739,33 @@ class SwarmOrchestrator:
                      task["id"])
         await self._assign(task["id"], [sid], exclude=tuple(task.get("review_exclude", ())))
 
+    async def _release_waiting(self, task: dict):
+        """Start each waiting part whose `after` parts are all done, with their reports in its brief; a part whose
+        prerequisite blocked or was cancelled is blocked too (the lead hears why)."""
+        go, failed = [], []
+        for s in task["subtasks"]:
+            if s["status"] != "waiting": continue
+            deps = [self._sub(task, x) or {} for x in s.get("after", [])]
+            if any(d.get("status") in ("blocked", "cancelled") for d in deps): failed.append(s)
+            elif all(d.get("status") == "done" for d in deps): go.append(s)
+        for s in go:
+            s["status"] = "queued"
+            s["msg"] = (s["msg"] + "\nWhat the parts this one builds on reported:\n" + "\n".join(
+                f"- {d['id']} ({d.get('to') or '?'}): {' '.join((d.get('result') or '').split())[:400]}"
+                for d in (self._sub(task, x) for x in s["after"]) if d))[:3000]
+        for s in failed:
+            s["status"], s["finished_at"] = "blocked", time.time()
+            s["result"] = f"not started: {', '.join(s.get('after', []))} did not finish"
+        if go or failed: self._save(task)
+        if go:
+            self.log_msg("ORCHESTRATOR", task["lead"] or "ALL", "SYSTEM",
+                         f"▶ {', '.join(s['id'] for s in go)} can start now: what it waited for is done.", task["id"])
+            await self._assign(task["id"], [s["id"] for s in go])
+        for s in failed:
+            await self._post(Msg(task["id"], "ORCHESTRATOR", task["lead"], task["goal"],
+                                 f"Subtask {s['id']} BLOCKED: it was waiting for {', '.join(s['after'])}, which did "
+                                 "not finish. Split it again once you've dealt with that, or drop it."))
+
     async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str):
         """A helper finished (or gave up on) its part: mark the subtask and tell the lead."""
         if (self._sub(task, sid) or {}).get("status") == "cancelled": return   # the lead stopped it: ignore late reports
@@ -2731,6 +2773,7 @@ class SwarmOrchestrator:
         sub = self._sub(task, sid) or {}
         if helper != "ORCHESTRATOR" and not sub.get("review"):   # every part sees what the others found and built
             self.note(task, helper, "result" if kind == "DONE" else "blocker", f"{sid}: {text}")
+        await self._release_waiting(task)
         if sub.get("review"):
             ran = "; ".join(sub.get("ran", [])) or "none"
             read = sub.get("read", [])
