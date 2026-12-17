@@ -2101,6 +2101,8 @@ class SwarmOrchestrator:
                     title, _, body = rest.partition("|")
                     if not title.strip(): fb.append("[GIT ERROR] @GIT:PR:title|description"); continue
                     res = await self._request_pr(tid, target, title.strip(), body.strip(), m.sub)
+                    if task is not None and res and (u := re.search(r"https://github\.com/\S+/pull/\d+", res)):
+                        task["pr"] = u.group(0)
                     if res is None:
                         fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); waiting = True
                         continue
@@ -2296,7 +2298,10 @@ class SwarmOrchestrator:
         Returns None (nothing to do), (hint, '') to hold the @DONE, or ('', report + what shipping did)."""
         if task.get("kind") != "work" or not task.get("worktree"): return None
         left = await asyncio.to_thread(self.ws.unshipped, task.get("pushed", ""))
-        if not left: return None
+        if not left:   # say plainly whether a pull request exists: leads reported PRs that were never opened
+            if task.get("pr"): return "", f"{report}\n\nPull request: {task['pr']}"
+            if task.get("pushed"): return "", f"{report}\n\n⚠ The branch was pushed but no pull request was opened."
+            return None
         n = task["ship_held"] = task.get("ship_held", 0) + 1
         if n == 1:
             return (f"[DONE HELD] Your work isn't on GitHub yet: {left}. @GIT:COMMIT:message first (it runs the tests, "

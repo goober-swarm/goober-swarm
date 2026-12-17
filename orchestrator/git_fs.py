@@ -351,6 +351,10 @@ class WorkspaceManager:
             except ValueError as e: return f"[GIT ERROR] {e}"
             if not branch.startswith("goober/"):
                 return "[GIT ERROR] @GIT:COMMIT:message first: it tests your work and pushes it to a goober/ branch."
+            rc, remote = self._git(["ls-remote", "--heads", "origin", branch], timeout=60)
+            if rc == 0 and not remote.strip():   # gh's "Head sha can't be blank": there is nothing on GitHub to propose
+                return (f"[GIT ERROR] {branch} isn't on GitHub: nothing has been pushed, so there is no pull request. "
+                        "@GIT:COMMIT:message tests your work, pushes the branch and opens the pull request.")
             ok, url = self._self_pr(branch, title, body)
             return f"[GIT OK] Pull request: {url}" if ok else f"[GIT ERROR] gh pr create: {url}"
         try: gh, branch = self._github(), self._branch()
