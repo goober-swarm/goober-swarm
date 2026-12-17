@@ -238,3 +238,19 @@ class SlowGooberTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(sw._slow_now("SPLAT", now=sw.stats["SPLAT"]["timeout_at"] + P.SLOW_COOLDOWN + 1))
             sw._on_turn("SPLAT", "OK")
             self.assertFalse(sw._slow_now("SPLAT"))
+
+
+class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):
+    async def test_diff_shows_the_branch_once_everything_is_committed(self):
+        async with Harness() as h:
+            r = h.ws.active_repo
+            for a in (["add", "-A"], ["commit", "-qm", "base"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+                _git(*a, cwd=r)
+            (r / "a.py").write_text("print('changed')\n")
+            _git("commit", "-qam", "work", cwd=r)
+            tid = h.task()
+            out = h.swarm._diff(tid, "BLOOP", "")
+            self.assertIn("committed on this branch since origin/main", out)
+            self.assertIn("+print('changed')", out)
+            (r / "a.py").write_text("print('again')\n")
+            self.assertIn("uncommitted changes", h.swarm._diff(tid, "BLOOP", ""))
