@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import goober_tools, spans
+import evalset, goober_tools, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
@@ -33,6 +33,7 @@ scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discove
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
+swarm.on_finish.append(lambda t: _eval_finished(t))   # (defined below; called only once tasks run)
 swarm.tracer = spans.Tracer()   # spans per turn, tool call and handoff; OTLP export when configured (plan 18)
 swarm.turn_tools = goober_tools.TurnTools(swarm)   # the swarm's tools as tool calls for opted-in Goobers (#116)
 if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
@@ -305,6 +306,51 @@ async def shutdown_event():
 # ---------------- HTTP API ----------------
 class DiscoveryProbeReq(BaseModel): model_id: str
 class TaskReq(BaseModel): goal: str; lead_agent: Optional[str] = None
+class EvalReq(BaseModel): n: int = 2
+
+
+# ---------------- Evals (plan step 19): past fixes with tests, replayed on this orchestrator version ----------------
+SELF_SRC = Path(__file__).resolve().parent.parent   # the orchestrator's own checkout (git history = the eval set)
+EVAL_DIR = Path.home() / ".config" / "goober" / "evals"
+
+
+def _version() -> str:
+    try: return evalset._git(SELF_SRC, "rev-parse", "--short=10", "HEAD").strip()
+    except Exception: return "unknown"
+
+
+def _eval_finished(t: dict):
+    """on_finish: score an eval task's checkout and record the result for this version (in a worker thread)."""
+    case = t.get("eval_case")
+    if not case or not t.get("worktree"): return
+
+    def work():
+        res = evalset.score(t["worktree"], case)
+        evalset.record(EVAL_DIR / "results.jsonl", t.get("eval_version", "unknown"), case, res, t)
+    try: asyncio.get_running_loop().run_in_executor(None, work)
+    except RuntimeError: work()
+
+
+@app.get("/api/evals")
+async def api_evals():
+    """The eval cases this repository's history gives, and results per orchestrator version (the A/B view)."""
+    cases = await asyncio.to_thread(evalset.build_cases, SELF_SRC, 20)
+    return {"version": _version(), "cases": [{k: c[k] for k in ("id", "issue", "goal", "tests")} for c in cases],
+            "results": evalset.summarize(EVAL_DIR / "results.jsonl")}
+
+
+@app.post("/api/evals/run")
+async def api_evals_run(req: EvalReq):
+    """Run the newest `n` cases (1-5) as swarm tasks on free Goobers; each is scored when it finishes."""
+    n = max(1, min(req.n, 5))
+    cases = (await asyncio.to_thread(evalset.build_cases, SELF_SRC, n))[:n]
+    run_dir, version, started = EVAL_DIR / "runs" / str(int(time.time())), _version(), []
+    for c in cases:
+        co = await asyncio.to_thread(evalset.prepare, SELF_SRC, c, run_dir / c["id"])
+        tid = await swarm.submit_task(evalset.goal_for(c), worktree=str(co), eval_case=c, eval_version=version,
+                                      free_only=True, limits={"turns": 80, "minutes": 60})
+        started.append({"case": c["id"], "task": tid})
+    return {"version": version, "started": started}
 class DirectMsgReq(BaseModel): agent_name: str; message: str
 class TextReq(BaseModel): text: str
 class EnvKeyReq(BaseModel): key: str; value: str

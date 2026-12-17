@@ -2748,7 +2748,8 @@ class SwarmOrchestrator:
         """A lead's @DONE on a task with its own worktree, whose work isn't pushed yet: held once with a hint to
         @GIT:COMMIT; the next time the orchestrator commits it itself (many tasks ended DONE with no pull request).
         Returns None (nothing to do), (hint, '') to hold the @DONE, or ('', report + what shipping did)."""
-        if task.get("kind") != "work" or not task.get("worktree"): return None
+        if task.get("kind") != "work" or not task.get("worktree") or task.get("eval_case"): return None   # (an eval
+        # checkout has no remote: its result is scored where it is)
         left = await asyncio.to_thread(self.ws.unshipped, task.get("pushed", ""))
         if not left:   # say plainly whether a pull request exists: leads reported PRs that were never opened
             if task.get("pr"): return "", f"{report}\n\nPull request: {task['pr']}"
