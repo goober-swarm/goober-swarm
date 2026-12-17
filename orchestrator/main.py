@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, evidence_store, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
+import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -32,6 +32,7 @@ scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discove
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
+if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
 bridge.checks = lambda: (issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
                          + selfdev.git_push_checks())
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched

@@ -99,6 +99,12 @@ review:
    one, is this repo, on `main`, clean and guarded; and git has a credential helper for github.com. Bridge events (picked up, finished, red CI) also go to
    Telegram when it is set up.
 
+5. **Self-filed issues** (`orchestrator/failure_issues.py`, on unless `GOOBER_SELF_ISSUES=0`). When a Goober's turns
+   keep going quiet or failing (5 times in 24 hours), or tasks keep pausing because nobody could take over (3 times),
+   the swarm opens an issue on this repo labelled `goober:triage`: which Goober, which model, how often and the
+   orchestrator's reason, never a task's goal or files. At most 2 a day, one per pattern a week, none while one with
+   the same title is open. A person relabels an issue `goober:ready` to let the swarm work on it.
+
 The bridge panel (⚙ Settings → Self-development) also lists the last 20 bridge events, with links to their issues.
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in ⚙ Settings, and the
 API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/preflight`,
