@@ -1880,6 +1880,7 @@ function taskCard(t, d, full) {
     subs.length ? `<span title="subtasks done / total">▣ <b>${cnt('done')}/${subs.length}</b></span>` : '',
     cnt('running') ? `<span style="color:#d29922">◐ ${cnt('running')} running</span>` : '',
     cnt('queued') ? `○ ${cnt('queued')} queued` : '',
+    cnt('waiting') ? `<span title="parts that start once the parts they build on are done">⧗ ${cnt('waiting')} waiting</span>` : '',
     cnt('blocked') ? `<span style="color:#f85149">✗ ${cnt('blocked')} blocked</span>` : '',
     (t.files || []).length ? `📄 ${t.files.length} file${t.files.length > 1 ? 's' : ''}` : '',
     t.usage && t.usage.tokens ? `<span title="tokens the Goobers' CLIs reported for this task">🪙 ${t.usage.tokens.toLocaleString()} tokens</span>` : '',

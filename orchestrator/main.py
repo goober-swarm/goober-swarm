@@ -178,8 +178,8 @@ async def gt_web(query: str, ctx: Context) -> str:
 
 
 @gtools.tool(name="split", description=goober_tools.TOOLS["split"][0])
-async def gt_split(brief: str, ctx: Context, files: str = "") -> str:
-    return await _gcall(ctx, "split", brief=brief, files=files)
+async def gt_split(brief: str, ctx: Context, files: str = "", after: str = "") -> str:
+    return await _gcall(ctx, "split", brief=brief, files=files, after=after)
 
 
 @gtools.tool(name="to", description=goober_tools.TOOLS["to"][0])
