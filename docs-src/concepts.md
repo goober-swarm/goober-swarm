@@ -167,7 +167,8 @@ registers it in memory; the log records what the swarm attempted; it is not a se
 
 If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready
 Goober, never to one that already failed the same task in the last half hour (up to 6 hand-offs per message). If
-nobody can take the lead's message, the task **pauses** instead of failing; press ▶ to carry on. A Goober that keeps
+nobody can take the lead's message, the task **pauses** instead of failing. It tries again by itself after 15 minutes, up to 3 times, with every
+Goober given another chance; press ▶ to carry on sooner. A task you paused yourself stays paused. A Goober that keeps
 answering without tags is replaced and starts a fresh conversation next time.
 
 A rate-limited Goober cools down for 15 minutes, or until the provider says its quota resets ("Resets in 124h").

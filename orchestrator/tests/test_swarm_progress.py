@@ -10,6 +10,7 @@ Standard library only:  python3 -m unittest discover -s orchestrator/tests -v
 """
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -260,6 +261,35 @@ class AnswerRateTests(unittest.IsolatedAsyncioTestCase):
             at = sw.stats["SPLAT"]["timeout_at"]
             self.assertTrue(sw._slow_now("SPLAT", now=at + P.SLOW_COOLDOWN + 1))    # twice: three times as long
             self.assertFalse(sw._slow_now("SPLAT", now=at + 3 * P.SLOW_COOLDOWN + 1))
+
+
+class StalledTaskRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_stalled_task_tries_again_by_itself_a_few_times(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            for n in range(1, P.STALL_RETRIES + 1):
+                sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), "BLOOP returned TIMEOUT")
+                self.assertEqual(t["status"], "PAUSED")
+                await sw._retry_stalled(now=t["stalled_at"] + 60)          # too soon
+                self.assertEqual(t["status"], "PAUSED")
+                await sw._retry_stalled(now=t["stalled_at"] + P.STALL_RETRY + 1)
+                self.assertEqual(t["status"], "RUNNING")
+                self.assertEqual(t["stall_resumes"], n)
+            sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), "BLOOP returned TIMEOUT")
+            self.assertNotIn("tries again by itself", h.messages(kind="PAUSED")[-1].body)
+            await sw._retry_stalled(now=t["stalled_at"] + P.STALL_RETRY + 1)
+            self.assertEqual(t["status"], "PAUSED")                         # out of retries: a person decides
+
+    async def test_a_task_a_person_paused_stays_paused(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            await sw.toggle_task(tid)
+            self.assertEqual(sw.tasks[tid]["status"], "PAUSED")
+            await sw._retry_stalled(now=time.time() + 10 * P.STALL_RETRY)
+            self.assertEqual(sw.tasks[tid]["status"], "PAUSED")
 
 
 class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):
