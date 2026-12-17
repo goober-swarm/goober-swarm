@@ -17,7 +17,7 @@ from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 from protocol import SwarmOrchestrator
-from orchestrator.policy import check, manifest, all_manifests
+from policy import check
 
 log = logging.getLogger("goober")
 WS_ROOT = os.environ.get("GOOBER_WS_ROOT", "/home/aiuser/workspace")
