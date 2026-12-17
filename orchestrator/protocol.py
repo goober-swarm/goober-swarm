@@ -913,13 +913,29 @@ class SwarmOrchestrator:
         if self.sees(name) and self._words(text) & VISUAL_WORDS: base += 0.5  # visual work: prefer Goobers that can see
         return min(1.0, base)
 
-    def _prescore(self, name: str, text: str) -> float:
+    def _speed(self, name: str) -> float:
+        """1 for a Goober whose turns take seconds, toward 0 for slow ones; 0.5 before it has a track record."""
+        s = self.stats.get(name, {})
+        return 1 / (1 + s["secs"] / s["turns"] / 60) if s.get("turns") else 0.5
+
+    def _edit_rate(self, name: str) -> float:
+        """Share of its edits that applied first time, smoothed (a new Goober starts at about 0.7)."""
+        s = self.stats.get(name, {})
+        return (s.get("edits", 0) - s.get("edit_fails", 0) + 2) / (s.get("edits", 0) + 3)
+
+    def _prescore(self, name: str, text: str, role: str = "part") -> float:
+        """Measured fit first (Antigravity's tiering: the most reliable model leads and plans, quick ones with clean
+        edits build): talents, reliability (how tasks ended + answer rate), speed, edit success, load; minus limits."""
         paid = self.settings["paid"] == "last" and self._paid(name)   # spend subscriptions only when needed
         # A provider-wide cooldown is a strong preference, not a hard ban: if every provider is limited,
         # the swarm can still try one rather than leaving work stranded.
         rate_limited = self._provider_rate_limited(name)
-        return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
-                + 0.2 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0)
+        if role == "lead":
+            fit = 0.25 * self._talent_match(name, text) + 0.55 * self._reliability(name) + 0.1 * self._speed(name)
+        else:
+            fit = (0.4 * self._talent_match(name, text) + 0.3 * self._reliability(name) + 0.1 * self._speed(name)
+                   + 0.1 * self._edit_rate(name))
+        return (fit + 0.15 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0)
                 - (0.6 if rate_limited else 0) - (0.5 if self._slow_now(name) else 0) - (1.0 if paid else 0))
 
     def _slow_now(self, name: str, now: Optional[float] = None) -> bool:
@@ -1038,7 +1054,7 @@ class SwarmOrchestrator:
                 except (OSError, ValueError, NotImplementedError): pass
         return [f for f in dict.fromkeys(files) if not self._lead_may_read(task, lead, f)]
 
-    def _candidates(self, text: str, exclude=(), n: int = 6) -> List[str]:
+    def _candidates(self, text: str, exclude=(), n: int = 6, role: str = "part") -> List[str]:
         never = self.settings["paid"] == "never"
         pool = [x for x, a in self.agents.agents.items()
                 if x not in exclude and self._usable(a) and a.auth_status == "READY" and not self.stats_for(x)["benched"]
@@ -1046,7 +1062,7 @@ class SwarmOrchestrator:
         if not pool:  # nobody verified READY: fall back to anything usable
             pool = [x for x, a in self.agents.agents.items() if x not in exclude and self._usable(a)
                     and not (never and self._paid(x))]
-        pool.sort(key=lambda x: self._prescore(x, text), reverse=True)
+        pool.sort(key=lambda x: self._prescore(x, text, role), reverse=True)
         picked, per_group = [], {}
         for x in pool:  # at most 2 per provider group, so one rate limit can't sink a whole bid round
             g = self._group(x)
@@ -1097,7 +1113,8 @@ class SwarmOrchestrator:
         """Pick a Goober per part: shortlist by talents/track record/load, then (full mode) one parallel bid round."""
         text = " ".join(t for _, t in parts)
         exclude = tuple(exclude) + self._not_for(self.tasks.get(tid))
-        cands = self._candidates(text, exclude, n=min(16, max(4, 2 * len(parts))))
+        cands = self._candidates(text, exclude, n=min(16, max(4, 2 * len(parts))),
+                                 role="lead" if [p for p, _ in parts] == ["lead"] else "part")
         if not cands:
             alt = self.pick_lead(exclude=tuple(exclude))
             return {pid: alt for pid, _ in parts} if alt else {}
@@ -1113,9 +1130,12 @@ class SwarmOrchestrator:
         totals = {}
         for c in cands:
             for pid, ptxt in parts:
-                pre = self._prescore(c, ptxt)
+                role = "lead" if pid == "lead" else "part"
+                pre = self._prescore(c, ptxt, role)
                 b = bids.get(c, {}).get(pid)
-                totals[(c, pid)] = (0.6 * b / 10 + 0.4 * pre) if b is not None else (0.6 * pre if full else pre)
+                # a bid is a model's opinion of itself: measured fit counts more, most of all for the lead
+                w = 0.25 if role == "lead" else 0.4
+                totals[(c, pid)] = (w * b / 10 + (1 - w) * pre) if b is not None else ((1 - w) * pre if full else pre)
         assign, used = {}, set()
         for (c, pid), sc in sorted(totals.items(), key=lambda kv: kv[1], reverse=True):  # greedy, one part each first
             if pid in assign or (c in used and len(used) < len(cands)): continue
