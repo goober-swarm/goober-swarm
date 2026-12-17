@@ -45,7 +45,7 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           r"\b(?:contents?|results?|output|files?)\b", re.I)
 # The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
 # used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|DONE|BLOCKED)"
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
                     r"(?::[ \t]*|[ \t]*$)(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
@@ -384,9 +384,31 @@ def split_range(arg: str):
     return (m.group(1).strip(), int(m.group(2)), int(m.group(3))) if m else (arg.strip(), 0, 0)
 
 
-def tags_help(role: str = "lead") -> str:
-    return "Reply ONLY with tags, each at the START of a line:\n" + "\n".join(
-        line for who, line in TAG_LINES if who == "all" or who == role) + "\n"
+# Tool tiering (MCP-Zero / ToolRAG: show the tools a task needs, the rest on request): these tags are explained only
+# when the goal calls for them; the prompt names the rest in one line and @TOOLS explains them all.
+EXTRA_TAGS = {"SHOT": "visual", "SHOW": "visual", "SERVE": "visual", "FETCH": "web", "WEB": "web"}
+WEB_WORDS = {"web", "docs", "documentation", "api", "pricing", "price", "research", "search", "url", "http", "https",
+             "website", "provider", "providers", "limits", "quota", "latest", "news", "compare"}
+
+
+def _tag_of(line: str) -> str:
+    m = re.match(r"\s*@(\w+)", line)
+    return m.group(1) if m else ""
+
+
+def tags_help(role: str = "lead", goal: Optional[str] = None) -> str:
+    """The tags for this role. With a goal: the core ones always, the extras only when the goal needs them."""
+    words = set(re.findall(r"[a-z]+", (goal or "").lower()))
+    need = {"visual"} if words & VISUAL_WORDS else set()
+    if words & WEB_WORDS or "http" in (goal or ""): need.add("web")
+    lines, hidden = [], []
+    for who, line in TAG_LINES:
+        if who != "all" and who != role: continue
+        kind = EXTRA_TAGS.get(_tag_of(line))
+        if goal is not None and kind and kind not in need: hidden.append("@" + _tag_of(line)); continue
+        lines.append(line)
+    more = (f"\n  More tags you can use: {' '.join(hidden)} (send @TOOLS to see how).") if hidden else ""
+    return "Reply ONLY with tags, each at the START of a line:\n" + "\n".join(lines) + more + "\n"
 
 
 REVIEW_BRIEF = """Review the work on this goal before it is marked done.
@@ -1296,7 +1318,7 @@ class SwarmOrchestrator:
                     "  integrate, fix, or @SPLIT a follow-up part with exactly what is missing.\n"
                     "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
                     "  and every part has reported back.\n"
-                    + tags_help("lead") + self.ledger_text(task)
+                    + tags_help("lead", m.goal) + self.ledger_text(task)
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
@@ -1308,7 +1330,7 @@ class SwarmOrchestrator:
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 f"Every turn has a time limit (about {TURN_MINUTES} minutes): a step or two per turn, not everything at once.\n"
-                + tags_help("helper") + self.ledger_text(task)
+                + tags_help("helper", m.goal + " " + brief) + self.ledger_text(task)
                 + f"OVERALL GOAL (do only your part, but its rules and limits apply to you too): {m.goal}\n"
                   f"YOUR PART:\n{brief}{latest}")
 
@@ -2317,6 +2339,8 @@ class SwarmOrchestrator:
             res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
             if res is None: ctx.waiting = True
             else: fb.append(res)
+        elif cmd == "TOOLS":
+            fb.append("[TOOLS] Every tag you can use:\n" + tags_help("lead" if is_lead else "helper"))
         elif cmd == "NOTE":
             if not task: fb.append("[ROUTER] @NOTE works inside a task."); return
             kind, sep, text = arg.partition("|")
