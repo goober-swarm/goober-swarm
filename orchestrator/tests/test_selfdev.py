@@ -152,6 +152,28 @@ class GatedPush(unittest.TestCase):
                          (head, "task-1", [head], "goober/task-1"))
         self.assertIn("CI has not run yet", res)
 
+    def test_a_task_never_pushes_another_tasks_branch(self):
+        """The shared checkout sat on an old task's branch; #54 and #55 pushed there and no new PR appeared."""
+        (self.work / "a.txt").write_text("a")
+        self.push("a", task="task-old")
+        (self.work / "b.txt").write_text("b")
+        res = self.push("b", task="task-new")
+        self.assertIn("[GIT OK]", res)
+        self.assertTrue(self.origin_has("goober/task-new"))
+        self.assertEqual(self.prs[-1][0], "goober/task-new")
+
+    def test_a_branch_moved_on_github_is_not_a_stale_push(self):
+        (self.work / "a.txt").write_text("a")
+        self.push("a")
+        other = self.root / "other"
+        must(self.root, "clone", "-q", "-b", "goober/task-1", "origin.git", "other")
+        for args in (["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+            must(other, *args)
+        (other / "c.txt").write_text("c")
+        must(other, "add", "-A"); must(other, "commit", "-qm", "c"); must(other, "push", "-q", "origin", "goober/task-1")
+        (self.work / "b.txt").write_text("b")
+        self.assertIn("[GIT OK]", self.push("b"))
+
     def test_second_commit_updates_the_same_branch(self):
         (self.work / "a.txt").write_text("a")
         self.push("a")
@@ -335,6 +357,16 @@ class WorkspaceRouting(unittest.TestCase):
             must(ws.active_repo, "checkout", "-q", "-b", "goober/task-9")
             with mock.patch.object(ws, "_gh", return_value=(0, "https://github.com/goober-swarm/goober-swarm/pull/7")):
                 self.assertIn("pull/7", ws.open_pr("t", "b"))
+
+    def test_self_repo_pull_request_needs_the_branch_on_github(self):
+        ws = self.ws()
+        with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):
+            must(ws.active_repo, "checkout", "-q", "-b", "goober/task-8")
+            with mock.patch.object(ws, "_git", wraps=ws._git) as g, mock.patch.object(ws, "_gh") as gh:
+                g.side_effect = lambda a, **k: (0, "") if a[:1] == ["ls-remote"] else git_fs.WorkspaceManager._git(ws, a, **k)
+                res = ws.open_pr("t", "b")
+            self.assertIn("isn't on GitHub", res)
+            gh.assert_not_called()
 
     def test_self_repo_sync_does_not_push(self):
         with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):

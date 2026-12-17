@@ -32,11 +32,22 @@ class PolicyTests(unittest.TestCase):
         self._temp_dir = tempfile.TemporaryDirectory()
         self._original_cwd = os.getcwd()
         os.chdir(self._temp_dir.name)
+        self._log = Path(self._temp_dir.name) / "audit" / "policy.jsonl"
+        self._env = os.environ.get("GOOBER_POLICY_LOG")
+        os.environ["GOOBER_POLICY_LOG"] = str(self._log)
         self.policy.pending_approvals.clear()
 
     def tearDown(self):
+        if self._env is None: os.environ.pop("GOOBER_POLICY_LOG", None)
+        else: os.environ["GOOBER_POLICY_LOG"] = self._env
         os.chdir(self._original_cwd)
         self._temp_dir.cleanup()
+
+    def test_import_and_checks_write_nothing_in_the_current_folder(self):
+        """The VM's code folder is read-only: a log file there stopped the orchestrator from starting."""
+        self.assertEqual(os.listdir(self._import_dir.name), [])
+        self.policy.check("RUN", {"cmd": "true"})
+        self.assertEqual(os.listdir(self._temp_dir.name), ["audit"])
 
     def test_manifests_exist_for_supported_tools(self):
         expected_schemas = {
@@ -102,7 +113,7 @@ class PolicyTests(unittest.TestCase):
         secret = "audit-secret-value123"
         self.policy.check("RUN", {"cmd": f"API_KEY={secret}"})
 
-        log = Path(".goober_swarm_policy.jsonl").read_text(encoding="utf-8")
+        log = self._log.read_text(encoding="utf-8")
         self.assertNotIn(secret, log)
         self.assertIn("RUN", log)
         self.assertIn("pending", log)

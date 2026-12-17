@@ -11,7 +11,7 @@ Manifests define permitted arguments / contexts per tool.  The `check()` functio
 returns a dict with status/reason/approval info — it never raises or blocks.
 """
 
-import hashlib, json, time
+import hashlib, json, os, time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -142,8 +142,9 @@ def check(tool: str, args: dict, context: Optional[dict] = None) -> dict:
         # Scrub any secrets before logging
         scrubbed = scrubber.scrub(json.dumps(audit_entry))
         # Append to the single-line JSONL log
-        log_path = Path(".goober_swarm_policy.jsonl")
-        with open(log_path, "a", encoding="utf-8") as _f:
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as _f:
             _f.write(scrubbed + "\n")
     except Exception:  # pragma: no cover — best-effort auditing
         pass
@@ -211,8 +212,8 @@ def all_manifests() -> Dict[str, dict]:
     return dict(MANIFESTS)
 
 
-# ---------------------------------------------------------------------------
-# Module init: persist an empty JSONL log file so first-write is deterministic
-# ---------------------------------------------------------------------------
-
-_ = Path(".goober_swarm_policy.jsonl").open("a", encoding="utf-8").close()
+def log_path() -> Path:
+    """Where the audit log goes: the swarm's own config folder (GOOBER_POLICY_LOG overrides it). Never the current
+    folder, and nothing is written at import: in the VM the code folder is read-only, and opening
+    .goober_swarm_policy.jsonl there at import stopped the orchestrator from starting at all (2026-12-17)."""
+    return Path(os.environ.get("GOOBER_POLICY_LOG") or Path.home() / ".config" / "goober" / "policy.jsonl")

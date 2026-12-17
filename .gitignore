@@ -7,3 +7,4 @@ __pycache__/
 .env
 .tools/
 dist/
+.goober_swarm_policy.jsonl

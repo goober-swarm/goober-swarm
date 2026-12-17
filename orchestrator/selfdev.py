@@ -185,7 +185,9 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
     current = current.strip() if rc == 0 else ""
     if not current:
         return "[GIT ERROR] Not on a branch (detached HEAD): `git checkout main`, then @GIT:COMMIT again."
-    branch = current if current.startswith("goober/") else task_branch(task_id)
+    # a task always pushes its own branch: the shared checkout sat on an old task's branch, whose pull request was
+    # merged long ago, and tasks for #54 and #55 pushed there ("Head sha can't be blank", stale pushes, no new PR)
+    branch = task_branch(task_id) if task_id else (current if current.startswith("goober/") else task_branch(""))
     if branch in PROTECTED: return "[GIT ERROR] Refusing to push main: Goobers push only their own goober/ branch."
     if current != branch:   # on main (or a stray branch): move the work, committed or not, onto the task's branch
         rc, _ = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"])
@@ -215,6 +217,8 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
         return (f"[GIT ERROR] Pre-push gate failed at '{g.step}' for {sha[:10]} (fresh clone: compileall + the full "
                 f"unit suite). NOTHING was pushed; your commit(s) are still local. Fix it and @GIT:COMMIT again.\n"
                 f"{g.detail}")
+    # know where the branch is on GitHub now, so the lease isn't stale (a reopened task, or an earlier push)
+    git(["fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"])
     rc, out = git(NO_HOOKS + ["push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"])
     if rc != 0:
         return (f"[GIT ERROR] The gate passed but pushing {branch} was rejected. @GIT:COMMIT again to rebase, "

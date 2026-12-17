@@ -159,7 +159,7 @@ unknown tool is `unknown`, and a known tool with no matching approval is `pendin
 An **approval** is bound to a canonical hash of the exact tool and arguments, so changing the arguments invalidates
 it. It has an expiry and is single-use: once a check consumes it, replaying the same action is refused.
 
-Every check is appended as JSONL to `.goober_swarm_policy.jsonl` (including a check that consumes an approval),
+Every check is appended as JSONL to `~/.config/goober/policy.jsonl` in the VM (`GOOBER_POLICY_LOG` overrides it) (including a check that consumes an approval),
 each line redacted with the same [secret scrubber](#running) as command output. Granting an approval itself only
 registers it in memory; the log records what the swarm attempted; it is not a security control.
 

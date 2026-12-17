@@ -186,6 +186,20 @@ class ShipBeforeDoneTests(unittest.IsolatedAsyncioTestCase):
                 await h.handle(tid, "BLOOP", "do it")
             self.assertEqual(t["status"], "DONE")
 
+    async def test_pushed_without_a_pull_request_says_so(self):
+        """Leads said "I created a PR" when none existed: the result now states what is really on GitHub."""
+        for pr, expect in (("", "no pull request was opened"), ("https://github.com/o/r/pull/3", "Pull request: https")):
+            async with Harness(scripts={"BLOOP": ["@DONE:PR created"]}) as h:
+                h.swarm.settings["review"] = False
+                tid = h.task()
+                t = h.swarm.tasks[tid]
+                t.update(worktree=str(h.ws.active_repo), pushed="abc", pr=pr)
+                with mock.patch.object(git_fs.WorkspaceManager, "unshipped", return_value=""), \
+                        mock.patch.object(h.swarm, "task_ws", return_value=None):
+                    await h.handle(tid, "BLOOP", "do it")
+                self.assertEqual(t["status"], "DONE")
+                self.assertIn(expect, t["result"])
+
 
 if __name__ == "__main__":
     unittest.main()
