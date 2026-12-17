@@ -129,9 +129,8 @@ class TurnTools:
             return ("Recorded: it is applied when your turn ends. End your turn now." if tool in ("done", "blocked", "wait", "ask")
                     else "Recorded: it is applied when your turn ends.")
         before = len(ctx.fb)
-        if kind == "edit": await self.swarm._do_edit(ctx, cmd, body)
-        elif kind == "write": await self.swarm._do_write(ctx, cmd, body)
-        else: await self.swarm._do_cmd(ctx, cmd, body or "")
+        if kind == "cmd": await self.swarm.run_tool(ctx, "cmd", cmd, body or "")
+        else: await self.swarm.run_tool(ctx, kind, cmd, body)
         ctx.log.append(as_tag(kind, cmd, body if kind == "cmd" else None))
         out: List[str] = ctx.fb[before:]
         del ctx.fb[before:]   # the Goober got these as the tool's result: they don't go back as next turn's feedback
