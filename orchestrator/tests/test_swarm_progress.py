@@ -224,3 +224,17 @@ class PolicyQuietTests(unittest.IsolatedAsyncioTestCase):
                 await h.handle(tid, "BLOOP", "do it")
             self.assertEqual(h.messages(kind="POLICY"), [])
             self.assertTrue(h.messages(kind="RUN"))
+
+
+class SlowGooberTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_goober_that_just_went_quiet_is_picked_last(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            before = {n: sw._prescore(n, "x") for n in ("SPLAT", "ZORP")}
+            sw._on_turn("SPLAT", "TIMEOUT")
+            self.assertTrue(sw._slow_now("SPLAT"))
+            self.assertLess(sw._prescore("SPLAT", "x"), before["SPLAT"] - 0.4)
+            self.assertEqual(sw._candidates("x", exclude=("BLOOP",), n=1), ["ZORP"])
+            self.assertFalse(sw._slow_now("SPLAT", now=sw.stats["SPLAT"]["timeout_at"] + P.SLOW_COOLDOWN + 1))
+            sw._on_turn("SPLAT", "OK")
+            self.assertFalse(sw._slow_now("SPLAT"))
