@@ -144,6 +144,7 @@ TOOLS_NOTE = ("\nTOOLS: you also have the swarm's tools as real tool calls (goob
               "goober_run, goober_edit, goober_write, goober_fetch, goober_web, goober_split, goober_to, goober_cancel, "
               "goober_wait, goober_ask, goober_done, goober_blocked). Prefer them to the @ tags: they do the same, and "
               "read/run/edit results come back straight away. done, blocked, split and wait apply when your turn ends.\n")
+REVIEW_ROUNDS = 2         # reviews that don't approve before a task may finish marked "not approved" (#103)
 HANDOFF_WINDOW = 8        # the last this-many leads (each a handoff)…
 HANDOFF_MIN_UNIQUE = 3    # …among fewer than this many Goobers is ping-pong: the lead bounces between two
 CLAIM_RE = re.compile(r"\b(?:all\s+)?(?:unit\s+)?tests?\s+(?:now\s+|all\s+)?(?:pass(?:es|ed|ing)?|green|succeed)|"
@@ -2136,6 +2137,9 @@ class SwarmOrchestrator:
                 return
             path, lo, hi = split_range(arg)
             fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
+            if task and m.sub and (sub := self._sub(task, m.sub)) is not None:   # #103: a review shows what it read
+                sub.setdefault("read", []).append(arg[:120])
+                del sub["read"][:-20]
             self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
         elif cmd == "RUN":
             if is_lead and (over := self._lead_run_reads(task, target, arg)):
@@ -2297,6 +2301,7 @@ class SwarmOrchestrator:
                     await self._start_review(task, arg)
                 else:
                     self.log_msg(target, "USER", "DONE", arg, tid)
+                    if warn := task.pop("review_warning", None): arg += f"\n\n{warn}"
                     self._finish(tid, "DONE", arg)
             else:
                 self.log_msg(target, sender, "DONE", arg, tid)
@@ -2595,7 +2600,7 @@ class SwarmOrchestrator:
         sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:]), gate=task.get("verify_summary") or "not run", report=" ".join(summary.split())[:1200]), review=True)
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🔍 {task['lead']} says done; a second Goober reviews first ({sid}).",
                      task["id"])
-        await self._assign(task["id"], [sid])
+        await self._assign(task["id"], [sid], exclude=tuple(task.get("review_exclude", ())))
 
     async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str):
         """A helper finished (or gave up on) its part: mark the subtask and tell the lead."""
@@ -2604,7 +2609,9 @@ class SwarmOrchestrator:
         sub = self._sub(task, sid) or {}
         if sub.get("review"):
             ran = "; ".join(sub.get("ran", [])) or "none"
-            text = f"{text}\n(Commands the reviewer actually ran: {ran}.)"
+            read = sub.get("read", [])
+            text = f"{text}\n(Commands the reviewer actually ran: {ran}. Files it read: {len(read)}" + \
+                   (f": {', '.join(read[:8])}{', …' if len(read) > 8 else ''}.)" if read else ".)")
             if kind == "DONE" and text.strip().upper().startswith("APPROVED"):
                 report = task.get("pending_done", "")
                 if task.get("kind") == "work" and task.get("worktree"):   # approved: now commit, gate, push, PR
@@ -2616,8 +2623,19 @@ class SwarmOrchestrator:
                     if held: report = held[1]
                 self.log_msg(helper, "USER", "DONE", f"{report}\n\n✓ Reviewed by {helper}: {text}", task["id"])
                 return self._finish(task["id"], "DONE", f"{report} (✓ reviewed by {helper})")
+            # #103: a review that blocked or asked for changes can't be skipped. The lead's next @DONE gets a fresh
+            # review by another Goober; after REVIEW_ROUNDS that don't approve, the task can finish, marked.
+            n = task["review_fails"] = task.get("review_fails", 0) + 1
+            task.setdefault("review_exclude", []).append(helper)
+            if n < REVIEW_ROUNDS:
+                task.pop("reviewed", None)
+                nxt = "A different Goober reviews again after your next @DONE."
+            else:
+                task["review_warning"] = f"⚠ Not approved in review ({n} rounds; last by {helper}): " + \
+                                         " ".join(text.split())[:300]
+                nxt = "No more review rounds: your next @DONE finishes the task, marked as not approved."
             return await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
-                                        f"Review by {helper}: {text}\nFix what is needed, then @DONE."))
+                                        f"Review by {helper}: {text}\nFix what is needed, then @DONE. {nxt}"))
         open_ = self._open_subs(task)
         left = (f"Still running: {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}." if open_
                 else "All parts have reported back.")
