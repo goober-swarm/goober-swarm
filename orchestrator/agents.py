@@ -324,6 +324,19 @@ ROSTER = [
        tier_note="Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD — the 8K tokens/minute cap is why it runs slim (console.groq.com/docs/rate-limits)",
        auth_hint="Paste a Groq API key (free: console.groq.com, API keys). This Goober only ever uses its free-plan model above; over the daily cap its requests fail rather than bill.",
        avatar="Original mascot: purple quokka with a soldering iron"),
+    # --- Google AI Studio (Gemini API) free tier (#42): limits are per-project in AI Studio, not fixed in docs ---
+    oc("LUMI", "OpenCode · Google AI Studio Gemma 4 31B", "Free Gemma 4 coding & reasoning on Google AI Studio",
+       "google/gemma-4-31b-it", provider_id="google-ai-studio", role="forge",
+       requires_env="GEMINI_API_KEY", key_only=True, tier="free tier", logs_prompts=True,
+       tier_note="Gemini API free tier (confirmed: https://ai.google.dev/gemini-api/docs/pricing). Per-project RPM/TPM/RPD limits are shown in AI Studio, not published as fixed numbers in docs (https://ai.google.dev/gemini-api/docs/rate-limits). Free-tier content may be used to improve Google products (https://ai.google.dev/gemini-api/terms).",
+       auth_hint="Paste a Gemini API key (free: aistudio.google.com/apikey). Free tier; Google may use free-tier data to improve products (https://ai.google.dev/gemini-api/terms).",
+       avatar="Original mascot: moonlit lynx sorting glowing gem tiles"),
+    oc("GLINT", "OpenCode · Google AI Studio Gemini 2.5 Flash-Lite", "Fast high-volume drafts on Google AI Studio Flash-Lite",
+       "google/gemini-2.5-flash-lite", provider_id="google-ai-studio", role="spark",
+       requires_env="GEMINI_API_KEY", key_only=True, tier="free tier", logs_prompts=True,
+       tier_note="Gemini API free tier (confirmed: https://ai.google.dev/gemini-api/docs/pricing). Per-project RPM/TPM/RPD limits are shown in AI Studio, not published as fixed numbers in docs (https://ai.google.dev/gemini-api/docs/rate-limits). Free-tier content may be used to improve Google products (https://ai.google.dev/gemini-api/terms).",
+       auth_hint="Paste a Gemini API key (free: aistudio.google.com/apikey). Free tier; Google may use free-tier data to improve products (https://ai.google.dev/gemini-api/terms).",
+       avatar="Original mascot: quicksilver firefly leaving a light trail"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:

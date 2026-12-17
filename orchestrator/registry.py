@@ -163,7 +163,13 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
              "the free plan in Groq's docs."),
     # --- first-wave candidates from the issue (2.1): candidates only, verify against provider docs ---
     _p("google-ai-studio", "Google AI Studio (Gemini API)", endpoint="https://generativelanguage.googleapis.com",
-       docs_url="https://ai.google.dev/docs", notes="CANDIDATE: free quota details must be verified. Never route as free."),
+       auth="env:GEMINI_API_KEY", classification=FREE_LIMITED, verified=True,
+       docs_url="https://ai.google.dev/gemini-api/docs/pricing",
+       retention="Free-tier content may be used to improve Google products (pricing/terms).",
+       notes="Free tier on Gemini API (https://ai.google.dev/gemini-api/docs/pricing): free input/output for eligible models; "
+             "per-model RPM/TPM/RPD are project-specific and shown in AI Studio, not published as fixed numbers in docs "
+             "(https://ai.google.dev/gemini-api/docs/rate-limits). Free-tier content may be used to improve Google products "
+             "(https://ai.google.dev/gemini-api/terms). Active project/free tier per https://ai.google.dev/gemini-api/docs/billing."),
     _p("cloudflare-workers-ai", "Cloudflare Workers AI", endpoint="https://api.cloudflare.com",
        auth="env:CLOUDFLARE_API_KEY", classification=FREE_LIMITED, verified=True,
        docs_url="https://developers.cloudflare.com/workers-ai/platform/pricing/",
@@ -321,6 +327,20 @@ CURATED_MODELS: List[ModelRecord] = [
        note="CANDIDATE (issue links: janus-sh/Janus ranks it #1 free): AI Studio free tier, no card; EEA/UK/CH restrictions; free tier may train on prompts. Verify at ai.google.dev."),
     _m("gemini-3.8-flash", "google-ai-studio", vision=True,
        note="CANDIDATE (issue links): AI Studio free tier; per-model quotas unpublished; verify at ai.google.dev/pricing."),
+    _m("google/gemini-2.5-flash-lite", "google-ai-studio", classification=FREE_LIMITED, verified=True,
+       context=1_048_576, tools=True, vision=True, logs_prompts=True,
+       note="Gemini 2.5 Flash-Lite (model code gemini-2.5-flash-lite) is listed as Free of charge on the Gemini API pricing page "
+             "(https://ai.google.dev/gemini-api/docs/pricing). Per-project RPM/TPM/RPD limits are shown in AI Studio and are not "
+             "published as fixed numbers in docs (https://ai.google.dev/gemini-api/docs/rate-limits). Free-tier content may be used "
+             "to improve Google products (https://ai.google.dev/gemini-api/terms)."),
+    _m("google/gemma-4-31b-it", "google-ai-studio", classification=FREE_LIMITED, verified=True,
+       tools=True, vision=True, logs_prompts=True,
+       note="Gemma 4 31B IT (Gemini API model code gemma-4-31b-it) is listed as Free of charge on the Gemini API pricing page "
+             "(https://ai.google.dev/gemini-api/docs/pricing); no paid Gemma 4 tier is listed there. Per-project RPM/TPM/RPD limits "
+             "are shown in AI Studio and are not published as fixed numbers in docs (https://ai.google.dev/gemini-api/docs/rate-limits). "
+             "Image input and function calling are documented for Gemma on the Gemini API (https://gemma.ai/deployment/gemini-api/); "
+             "context length is not published on those pages, so it stays unknown (0). "
+             "Free-tier content may be used to improve Google products (https://ai.google.dev/gemini-api/terms)."),
     _m("codestral-latest", "mistral",
        note="CANDIDATE (issue links): Mistral free Experiment plan ~1 RPS / 500K TPM; codestral is the dedicated code model; verify at docs.mistral.ai."),
     _m("command-a", "cohere",

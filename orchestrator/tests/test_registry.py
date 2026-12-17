@@ -41,8 +41,13 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual(self.reg.providers["sourcegraph-amp"].classification, R.PAID)
         self.assertEqual(self.reg.providers["opencode-pool"].classification, R.FREE_RECURRING)
         self.assertEqual(self.reg.providers["openrouter"].classification, R.FREE_LIMITED)
-        self.assertFalse(self.reg.providers["google-ai-studio"].verified)   # candidate, not a promise
-        self.assertEqual(self.reg.providers["google-ai-studio"].classification, R.UNKNOWN)
+        gs = self.reg.providers["google-ai-studio"]          # #42: verified free tier, honest limits/data-use
+        self.assertEqual((gs.classification, gs.verified, gs.auth),
+                         (R.FREE_LIMITED, True, "env:GEMINI_API_KEY"))
+        self.assertIn("https://ai.google.dev/gemini-api/docs/pricing", gs.notes)
+        self.assertIn("https://ai.google.dev/gemini-api/docs/rate-limits", gs.notes)
+        self.assertIn("improve", gs.notes.lower())           # free-tier data may be used to improve products
+        self.assertNotRegex(gs.notes, r"\b\d+\s+RPM\b")      # per-project limits not fixed in docs; no invented quotas
         self.assertIn("CANDIDATE", self.reg.providers["sambanova"].notes)
         cf = self.reg.providers["cloudflare-workers-ai"]     # #40: verified from Cloudflare's own pricing page
         self.assertEqual((cf.classification, cf.verified), (R.FREE_LIMITED, True))
@@ -190,6 +195,31 @@ class TestCuratedCatalog(unittest.TestCase):
         llama = self.reg.models["groq/llama-3.1-8b-instant"]
         self.assertEqual(llama.classification, R.PAID)
         self.assertIn("NOT FREE", llama.note)
+
+    def test_google_ai_studio_free_goobers(self):
+        """#42: LUMI/GLINT run only Google models the pricing page lists as free, with a Gemini key.
+
+        Google publishes no fixed RPM/RPD for them (AI Studio shows per-project limits), so neither
+        the roster notes nor the registry may invent quotas. Free-tier prompts may improve Google products."""
+        names = {c.name: c for c in A.ROSTER}
+        for name, model, role in (("LUMI", "google/gemma-4-31b-it", "forge"),
+                                  ("GLINT", "google/gemini-2.5-flash-lite", "spark")):
+            c = names[name]
+            self.assertEqual((c.model, c.provider_id, c.requires_env, c.key_only, c.tier, c.logs_prompts,
+                              c.role, c.runtime_id, c.fallbacks),
+                             (model, "google-ai-studio", "GEMINI_API_KEY", True, "free tier", True, role,
+                              "opencode", []), name)
+            for url in ("https://ai.google.dev/gemini-api/docs/pricing",
+                        "https://ai.google.dev/gemini-api/docs/rate-limits"):
+                self.assertIn(url, c.tier_note, name)
+            self.assertIn("improve Google products", c.tier_note, name)
+            self.assertNotRegex(c.tier_note, r"\b\d[\d,]*\s*(RPM|RPD)\b", name)   # no invented quotas
+            m = self.reg.models[model]
+            self.assertEqual((m.provider_id, m.classification, m.verified, m.logs_prompts, m.tools, m.vision),
+                             ("google-ai-studio", R.FREE_LIMITED, True, True, True, True), name)
+            self.assertIn(m.classification, self.reg.routable_classifications())
+        self.assertEqual(self.reg.models["google/gemma-4-31b-it"].context, 0)  # unpublished: not guessed
+        self.assertEqual(len([c for c in A.ROSTER if c.provider_id == "google-ai-studio"]), 2)
 
     def test_account_and_key_are_both_required_and_saved(self):
         """#40: FLURB's key panel takes ACCOUNT_ID:TOKEN; it is routable only with both values."""
