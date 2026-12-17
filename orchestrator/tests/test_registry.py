@@ -141,6 +141,35 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual((names["GLORP"].provider_id, names["GLORP"].requires_env, names["GLORP"].key_only),
                          ("openrouter", "OPENROUTER_API_KEY", True))
 
+    def test_groq_goobers_free_plan(self):
+        """#43: FROB/GROMP/QUORB run only Groq's free-plan models, slim, with their own key."""
+        names = {c.name: c for c in A.ROSTER}
+        for name, model, role in (
+                ("FROB", "groq/openai/gpt-oss-20b", "spark"),
+                ("GROMP", "groq/openai/gpt-oss-120b", "atlas"),
+                ("QUORB", "groq/qwen/qwen3.8-27b", "forge")):
+            c = names[name]
+            self.assertEqual((c.model, c.provider_id, c.requires_env, c.key_only, c.tier, c.logs_prompts,
+                              c.role, c.runtime_id, c.fallbacks),
+                             (model, "groq", "GROQ_API_KEY", True, "free tier", True, role, "opencode", []), name)
+            self.assertTrue(any(c.model.startswith(p) for p in A.SLIM_PREFIXES), name)  # never slim_args (writes config)
+            for limit in ("10 RPM", "100 RPD", "8K TPM", "200K TPD", "8K tokens/minute", "slim"):
+                self.assertIn(limit, c.tier_note, name)
+            m = self.reg.models[model]
+            self.assertEqual((m.classification, m.verified, m.context, m.tools, m.logs_prompts),
+                             (R.FREE_LIMITED, True, 131072, True, True), name)
+            self.assertIn(m.classification, self.reg.routable_classifications())
+        g = self.reg.providers["groq"]
+        self.assertEqual((g.classification, g.verified, g.auth), (R.FREE_LIMITED, True, "env:GROQ_API_KEY"))
+        self.assertIn("console.groq.com/docs/rate-limits", g.docs_url)
+        self.assertIn("your-data", g.retention)
+        self.assertEqual(len([c for c in A.ROSTER if c.provider_id == "groq"]), 3)
+        self.assertFalse([c for c in A.ROSTER if c.tier in ("free", "free tier")
+                          and (c.model == "groq/llama-3.1-8b-instant" or "minimax" in (c.model or "").lower())])
+        llama = self.reg.models["groq/llama-3.1-8b-instant"]
+        self.assertEqual(llama.classification, R.PAID)
+        self.assertIn("NOT FREE", llama.note)
+
     def test_account_and_key_are_both_required_and_saved(self):
         """#40: FLURB's key panel takes ACCOUNT_ID:TOKEN; it is routable only with both values."""
         mgr = A.AgentManager.__new__(A.AgentManager)

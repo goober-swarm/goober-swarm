@@ -153,8 +153,14 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
     _p("venice", "Venice AI", protocol="cli", auth="env:VENICE_API_KEY", classification=PAID, verified=True,
        notes="Pay per token (DIEM or USDC); private models, no data retention on Venice's GPUs.",
        retention="no retention on private models"),
-    _p("groq", "Groq", protocol="openai", auth="env:GROQ_API_KEY", classification=FREE_LIMITED, verified=True,
-       notes="Free developer tier; strict per-minute token cap (why the slim agent exists)."),
+    _p("groq", "Groq", protocol="openai", endpoint="https://api.groq.com/openai/v1", auth="env:GROQ_API_KEY",
+       classification=FREE_LIMITED, verified=True, docs_url="https://console.groq.com/docs/rate-limits",
+       retention="Inference data not retained by default; may be temporarily logged up to 30 days for reliability/abuse monitoring; Zero Data Retention opt-out available (https://console.groq.com/docs/your-data)",
+       notes="Free plan chat models gpt-oss-120b/20b + qwen3.8-27b = 10 RPM / 100 RPD / 8K TPM / 200K TPD each "
+             "(https://console.groq.com/docs/rate-limits, checked 2026-12-17, #43 — superseding #41's 30 RPM/1,000 RPD claim); "
+             "the 8K TPM cap is why Groq Goobers run the slim agent; llama-3.1-8b-instant and minimaxai/minimax-m2.7 are "
+             "Enterprise/Contact Sales on https://console.groq.com/docs/models, NOT free; no payment card is mentioned for "
+             "the free plan in Groq's docs."),
     # --- first-wave candidates from the issue (2.1): candidates only, verify against provider docs ---
     _p("google-ai-studio", "Google AI Studio (Gemini API)", endpoint="https://generativelanguage.googleapis.com",
        docs_url="https://ai.google.dev/docs", notes="CANDIDATE: free quota details must be verified. Never route as free."),
@@ -280,12 +286,14 @@ CURATED_MODELS: List[ModelRecord] = [
             "https://api.z.ai/api/paas/v4; ~1 concurrent request, ~1000 req/day. Verify at docs.z.ai before routing."),
     _m("glm-4.6v-flash", "zai", vision=True,
        note="CANDIDATE (issue links): free vision GLM Flash at api.z.ai/api/paas/v4; verify at docs.z.ai."),
-    _m("openai/gpt-oss-120b", "groq", tools=True,
-       note="CANDIDATE (issue links): Groq free tier 30 RPM / 1000 req/day / 8K TPM / 200K TPD per Groq's own limits page; verify."),
-    _m("openai/gpt-oss-20b", "groq",
-       note="CANDIDATE (issue links): Groq free tier; small, fast; verify limits at console.groq.com/docs/rate-limits."),
-    _m("qwen/qwen3.8-27b", "groq",
-       note="CANDIDATE (issue links): Groq free tier; verify limits at console.groq.com/docs/rate-limits."),
+    _m("groq/openai/gpt-oss-120b", "groq", classification=FREE_LIMITED, verified=True, context=131_072, tools=True,
+       logs_prompts=True, note="GROMP: Groq free plan 10 RPM / 100 RPD / 8K TPM / 200K TPD (2026-12-17, https://console.groq.com/docs/rate-limits)"),
+    _m("groq/openai/gpt-oss-20b", "groq", classification=FREE_LIMITED, verified=True, context=131_072, tools=True,
+       logs_prompts=True, note="FROB: fast lane; same Groq free-plan limits (2026-12-17, https://console.groq.com/docs/rate-limits)"),
+    _m("groq/qwen/qwen3.8-27b", "groq", classification=FREE_LIMITED, verified=True, context=131_072, tools=True,
+       logs_prompts=True, note="QUORB: same Groq free-plan limits (2026-12-17, https://console.groq.com/docs/rate-limits)"),
+    _m("groq/llama-3.1-8b-instant", "groq", classification=PAID, verified=True, context=131_072, tools=True,
+       note="NOT FREE (#43): absent from Groq's Free Plan limits table; https://console.groq.com/docs/models lists it Enterprise/Contact Sales (checked 2026-12-17). #41's 14,400 RPD claim is not in Groq's docs."),
     _m("@cf/openai/gpt-oss-120b", "cloudflare-workers-ai",
        note="CANDIDATE (issue links): Cloudflare Workers AI free allocation 10k neurons/day; large @cf/zai-org/glm-5.x models are EXCLUDED from free."),
     _m("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "cloudflare-workers-ai",
@@ -310,7 +318,7 @@ CURATED_MODELS: List[ModelRecord] = [
        note="CANDIDATE (issue links): Cohere TRIAL key (1000 calls/month, NON-COMMERCIAL) - a trial is NOT a free tier (2.3); verify at docs.cohere.com."),
     _m("kilo/kilo-auto/free", "kilo", classification=FREE_RECURRING, verified=True, note="Kilo's free auto model"),
     _m("deepseek-v4-1-flash-1017", "venice", classification=PAID, verified=True, logs_prompts=False, note="Venice private model (no retention)"),
-    _m("groq/*", "groq", classification=FREE_LIMITED, verified=False, note="Model ids come from discovery; slim agent required (token cap)"),
+    _m("groq/*", "groq", classification=FREE_LIMITED, verified=False, note="Wildcard for discovery only: a groq/* id is NOT automatically free — check it against https://console.groq.com/docs/rate-limits; slim agent required (8K TPM free cap)"),
 ]
 
 # ---------------------------------------------------------------- curated runtimes (issue 3)

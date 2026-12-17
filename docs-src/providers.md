@@ -187,6 +187,11 @@ model list, keyless, no prompts sent) found two rotations and four new free mode
 |---|---|---|---|
 | **GLUG** (forge) | Z.AI, `zai/glm-4.7-flash`: 200K context, 128K output, tools | Free on [Z.AI's pricing page](https://docs.z.ai/guides/overview/pricing). Limits aren't published; community lists say about one request at a time. | a Z.AI API key (`ZHIPU_API_KEY`) |
 | **FLURB** (oracle) | Cloudflare Workers AI, `@cf/zai-org/glm-4.7-flash`: 131K context, tools | [10,000 Neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/), about 1.8M input or 0.27M output tokens. Over the cap, requests fail and nothing is billed. | `ACCOUNT_ID:TOKEN` in its Auth panel (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_KEY`) |
+| **FROB** (spark) | Groq, `groq/openai/gpt-oss-20b`: 131K context, tools | Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD ([rate limits](https://console.groq.com/docs/rate-limits)); the 8K tokens/minute cap is why it runs slim. Inference isn't retained by default ([your data](https://console.groq.com/docs/your-data)), though Groq may temporarily log for reliability/abuse — don't send secrets. | a Groq API key (`GROQ_API_KEY`) |
+| **GROMP** (atlas) | Groq, `groq/openai/gpt-oss-120b`: 131K context, tools | Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD ([rate limits](https://console.groq.com/docs/rate-limits)); the 8K tokens/minute cap is why it runs slim. Inference isn't retained by default ([your data](https://console.groq.com/docs/your-data)), though Groq may temporarily log for reliability/abuse — don't send secrets. | a Groq API key (`GROQ_API_KEY`) |
+| **QUORB** (forge) | Groq, `groq/qwen/qwen3.8-27b`: 131K context, tools | Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD ([rate limits](https://console.groq.com/docs/rate-limits)); the 8K tokens/minute cap is why it runs slim. Inference isn't retained by default ([your data](https://console.groq.com/docs/your-data)), though Groq may temporarily log for reliability/abuse — don't send secrets. | a Groq API key (`GROQ_API_KEY`) |
+
+`groq/llama-3.1-8b-instant` and MiniMax M2.7 are Enterprise per Groq's [models page](https://console.groq.com/docs/models), not free — despite older community lists (#43).
 
 GLM-5.3-Flash is paid on Z.AI and needs Workers Paid on Cloudflare. NVIDIA lists it only as a trial. Community
 "free GLM-5.3-Flash" gateways (AxForge, Gonka, Runcrate, LLM7, Perch) couldn't be confirmed from their own sites,
@@ -202,8 +207,11 @@ leads, not promises; each registry note records its source and what to verify):
 - **Z.AI (GLM)** — `glm-4.7-flash` (200K ctx) and `glm-4.6v-flash` (vision) at
   `https://api.z.ai/api/paas/v4`; three of the linked directories agree the Flash tier is
   permanently free with roughly one concurrent request and ~1000 requests/day.
-- **Groq** — `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`; the linked lists cite
-  Groq's own limits page (30 RPM, 1000 req/day, 8K TPM, 200K TPD).
+- **Groq** — `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`; Groq's
+  [rate limits](https://console.groq.com/docs/rate-limits) Free Plan gives each 10 RPM, 100 RPD, 8K TPM,
+  200K TPD. The older community claim of 30 RPM / 1000 RPD (and 14,400 RPD for `llama-3.1-8b-instant`) is
+  not in Groq's docs, and `llama-3.1-8b-instant` is Enterprise, not free, per Groq's
+  [models page](https://console.groq.com/docs/models).
 - **Cloudflare Workers AI** — `@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
   `@cf/zai-org/glm-4.7-flash` under the 10k-neurons/day free allocation (the largest `@cf/zai-org/glm-5.x`
   models are excluded from it).
@@ -219,8 +227,9 @@ leads, not promises; each registry note records its source and what to verify):
 
 Conflicting claims found across the links, recorded so nobody trusts the stale ones: Cerebras is now
 trial-only ($5/30 days, card required) per two of the lists; NVIDIA NIM quota figures differ between
-"40 req/min" and "1000 req/month"; one list's "Groq 14,400 req/day" contradicts Groq's own documented
-1000 req/day and was discarded. Free tiers also come with strings attached (prompt-logging on free
+"40 req/min" and "1000 req/month"; one list's "Groq 14,400 req/day" for `llama-3.1-8b-instant`
+contradicts Groq's documented limits above (100 RPD for the three free models; that model is Enterprise)
+and was discarded. Free tiers also come with strings attached (prompt-logging on free
 lanes, non-commercial clauses) — the registry's `logs_prompts` flag and candidate notes carry those.
 
 ## Goober Scout: scheduled discovery and candidate Goobers {#scout}

@@ -385,8 +385,12 @@ class CuratedExpansion(unittest.TestCase):
 
     def test_issue_link_candidates_stay_unverified(self):
         """2.3: community-list leads ship as UNKNOWN candidates, never as routable free models."""
+        # #43: bare "openai/gpt-oss-120b" (and its siblings "openai/gpt-oss-20b",
+        # "qwen/qwen3.8-27b") are no longer candidates: the groq/-prefixed models
+        # "groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b", "groq/qwen/qwen3.8-27b"
+        # are now verified FREE_LIMITED — covered by test_registry.test_groq_goobers_free_plan.
         reg = REG.Registry(Path(tempfile.mkdtemp()) / "registry.json")
-        for mid in ("glm-4.7-flash", "openai/gpt-oss-120b", "@cf/openai/gpt-oss-120b",
+        for mid in ("glm-4.7-flash", "@cf/openai/gpt-oss-120b",
                     "moonshotai/kimi-k2-thinking", "gemini-flash-latest", "command-a"):
             m = reg.models.get(mid)
             self.assertIsNotNone(m, mid)
