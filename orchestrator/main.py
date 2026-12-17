@@ -769,6 +769,7 @@ class SettingsReq(BaseModel):
     run_allow: Optional[List[str]] = None
     sandbox: Optional[bool] = None
     searxng_url: Optional[str] = None
+    tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
@@ -879,7 +880,8 @@ async def api_settings(req: SettingsReq):
             raise HTTPException(400, "searxng_url must be empty or a valid http/https URL")
         searxng_val = url
     try:
-        out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val)
+        out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
+                                    req.tool_goobers)
     except ValueError as e: raise HTTPException(400, str(e))
     # Apply live to the shared search object if accessible
     try:
