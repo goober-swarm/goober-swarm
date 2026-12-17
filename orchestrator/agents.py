@@ -73,6 +73,10 @@ RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many 
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
+# Free OpenCode models stall on long sessions (a 200 KB history hung for minutes; a fresh one answers in seconds).
+OC_MAX_TURNS = 12
+
+
 @dataclass
 class AgentConfig:
     name: str
@@ -217,7 +221,7 @@ def oc(name, provider, talents, model, **kw):
                     tier_note="OpenRouter :free models (free key; daily request cap)" if on_or
                     else "OpenCode's free model pool: no account or key")
     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
-                       oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
+                       oc_session=True, auth_group="opencode", max_turns=OC_MAX_TURNS, image_args=["-f", "{image}"],
                        **{**defaults, **kw})
 
 
@@ -732,6 +736,8 @@ class AgentManager:
             await self._while_active(a, asyncio.gather(_stdout(), _stderr(), p.wait()), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
             self._kill(p)
+            if a.conversation_id:   # a grown session is the usual reason free models stall: start fresh next turn
+                self._save_conversation(a, "")
             return "TIMEOUT", "".join(texts).strip()   # what it wrote before the cut: complete tags are salvaged
         finally:
             a.proc = None
