@@ -744,9 +744,16 @@ class SwarmOrchestrator:
         return self.stats.get(name, {}).get("vision") is True
 
     def _reliability(self, name: str) -> float:
+        """Half how its tasks ended, half how often its last turns answered at all: a free model that keeps going
+        quiet (GOOBER, ZORP, JAM on 2026-12-17: every other turn a timeout) sinks below ones that answer."""
         s = self.stats.get(name, {})
         good, bad = s.get("done", 0), s.get("blocked", 0) + s.get("fails", 0)
-        return (good + 1) / (good + bad + 2)
+        return 0.5 * (good + 1) / (good + bad + 2) + 0.5 * self._answer_rate(name)
+
+    def _answer_rate(self, name: str) -> float:
+        """Share of its last 10 turns that answered (OK), smoothed so a new Goober starts at one half."""
+        r = self.stats.get(name, {}).get("recent", "")
+        return (r.count("o") + 1) / (len(r) + 2)
 
     # ---------- candidates & scoring ----------
     def _usable(self, a) -> bool:
@@ -808,8 +815,10 @@ class SwarmOrchestrator:
     def _slow_now(self, name: str, now: Optional[float] = None) -> bool:
         """Its last turn went quiet (a free pool queued or overloaded) in the past SLOW_COOLDOWN seconds. In the #44
         test run five reroutes in a row each waited out a 3-minute silence; a Goober that just did that is tried last."""
-        at = self.stats.get(name, {}).get("timeout_at")
-        return bool(at) and (now or time.time()) - at < SLOW_COOLDOWN
+        s = self.stats.get(name, {})
+        at = s.get("timeout_at")
+        wait = SLOW_COOLDOWN * (3 if s.get("recent", "").endswith("tt") else 1)   # silent twice in a row: benched longer
+        return bool(at) and (now or time.time()) - at < wait
 
     def _load(self, name: str) -> int:
         """How much this Goober has on its plate: its open parts in live tasks, plus a turn running now."""

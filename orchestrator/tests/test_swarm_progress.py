@@ -240,6 +240,28 @@ class SlowGooberTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(sw._slow_now("SPLAT"))
 
 
+class AnswerRateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_goobers_that_answer_rank_above_ones_that_go_quiet(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            for v in ("OK", "TIMEOUT", "OK", "TIMEOUT", "OK", "TIMEOUT"): sw._on_turn("ZORP", v)
+            for _ in range(6): sw._on_turn("SPLAT", "OK")
+            sw.stats["ZORP"].pop("timeout_at")      # not benched right now: only the answer rate differs
+            self.assertGreater(sw._reliability("SPLAT"), sw._reliability("ZORP") + 0.15)
+            self.assertEqual(sw._candidates("x", exclude=("BLOOP",), n=1), ["SPLAT"])
+
+    async def test_two_silent_turns_in_a_row_bench_longer(self):
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            sw = h.swarm
+            sw._on_turn("SPLAT", "TIMEOUT")
+            at = sw.stats["SPLAT"]["timeout_at"]
+            self.assertFalse(sw._slow_now("SPLAT", now=at + P.SLOW_COOLDOWN + 1))   # once: the usual wait
+            sw._on_turn("SPLAT", "TIMEOUT")
+            at = sw.stats["SPLAT"]["timeout_at"]
+            self.assertTrue(sw._slow_now("SPLAT", now=at + P.SLOW_COOLDOWN + 1))    # twice: three times as long
+            self.assertFalse(sw._slow_now("SPLAT", now=at + 3 * P.SLOW_COOLDOWN + 1))
+
+
 class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):
     async def test_diff_shows_the_branch_once_everything_is_committed(self):
         async with Harness() as h:
