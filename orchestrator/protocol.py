@@ -845,6 +845,14 @@ class SwarmOrchestrator:
                for x in fb]
         return "\n\n".join(out)[:FEEDBACK_MAX]
 
+    def _results(self, fb: List[str]) -> str:
+        """The next turn's message: the tags' results, framed as what they are. A long prompt that just ended in file
+        contents read to Codex (CHONK, reviewing #44) as if nothing had come back: it asked for the same two files
+        three times and blocked with "the contents haven't been returned"."""
+        return ("RESULTS of the tags in your last turn (the orchestrator ran them for you; this is their output):\n\n"
+                + self._fit(fb) + "\n\n[END OF RESULTS. These are the results you asked for, in full: use them now. "
+                "Don't ask for the same files or commands again; carry on with your next step.]")
+
     def _edit(self, path: str, body: str) -> str:
         """@EDIT: SEARCH/REPLACE hunks, each SEARCH matching exactly once; all or nothing."""
         hunks = parse_hunks(body)
@@ -2183,7 +2191,9 @@ class SwarmOrchestrator:
                     await self._report(task, target, m.sub, "DONE", arg)
                 elif is_lead:
                     if routed: continue
-                    if not self._open_subs(task) and (held := await self._ship_before_done(task, tid, arg)):
+                    # the review comes first; shipping follows its approval (an unreviewed commit was the PR)
+                    if not self._open_subs(task) and not self._needs_review(task) and \
+                            (held := await self._ship_before_done(task, tid, arg)):
                         if held[0]: fb.append(held[0]); done = False; continue
                         arg = held[1]
                     if open_ := self._open_subs(task):
@@ -2250,7 +2260,7 @@ class SwarmOrchestrator:
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith("[FS OK]") for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):
-            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._fit(fb), m.sub, images=tuple(shots[-6:])))
+            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._results(fb), m.sub, images=tuple(shots[-6:])))
         elif not (fb or routed or done or waiting):  # free-form answer with no tags
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "REPLY", reply[:1500], tid)
@@ -2346,8 +2356,16 @@ class SwarmOrchestrator:
             ran = "; ".join(sub.get("ran", [])) or "none"
             text = f"{text}\n(Commands the reviewer actually ran: {ran}.)"
             if kind == "DONE" and text.strip().upper().startswith("APPROVED"):
-                self.log_msg(helper, "USER", "DONE", f"{task.get('pending_done', '')}\n\n✓ Reviewed by {helper}: {text}", task["id"])
-                return self._finish(task["id"], "DONE", f"{task.get('pending_done', '')} (✓ reviewed by {helper})")
+                report = task.get("pending_done", "")
+                if task.get("kind") == "work" and task.get("worktree"):   # approved: now commit, gate, push, PR
+                    task["ship_held"] = max(task.get("ship_held", 0), 1)   # no reminder: the orchestrator ships it
+                    held = await self._ship_before_done(task, task["id"], report)
+                    if held and held[0]:
+                        return await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
+                                                    f"Review by {helper}: approved.\n{held[0]}"))
+                    if held: report = held[1]
+                self.log_msg(helper, "USER", "DONE", f"{report}\n\n✓ Reviewed by {helper}: {text}", task["id"])
+                return self._finish(task["id"], "DONE", f"{report} (✓ reviewed by {helper})")
             return await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
                                         f"Review by {helper}: {text}\nFix what is needed, then @DONE."))
         open_ = self._open_subs(task)

@@ -254,3 +254,34 @@ class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("+print('changed')", out)
             (r / "a.py").write_text("print('again')\n")
             self.assertIn("uncommitted changes", h.swarm._diff(tid, "BLOOP", ""))
+
+
+class ResultsFramingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tag_results_are_framed_as_results(self):
+        async with Harness(scripts={"BLOOP": ["@READ:a.py"]}) as h:
+            tid = h.task()
+            await h.handle(tid, "BLOOP", "do it")
+            (fb,) = h.queued("BLOOP")
+            self.assertTrue(fb.body.startswith("RESULTS of the tags in your last turn"))
+            self.assertIn("print('hi')", fb.body)
+            self.assertTrue(fb.body.rstrip().endswith("carry on with your next step.]"))
+
+
+class ReviewBeforeShipTests(unittest.IsolatedAsyncioTestCase):
+    async def test_review_runs_first_and_approval_ships(self):
+        async with Harness(scripts={"BLOOP": ["@DONE:built it"], "SPLAT": ["@DONE:APPROVED looks right"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            t.update(worktree=str(h.ws.active_repo), files=["a.py"])
+            ship = mock.AsyncMock(return_value="[GIT OK] pushed. Pull request: https://github.com/o/r/pull/12")
+            with mock.patch.object(git_fs.WorkspaceManager, "unshipped", return_value="uncommitted changes (1 file(s))"), \
+                    mock.patch.object(h.swarm, "_ship", ship), mock.patch.object(h.swarm, "task_ws", return_value=None):
+                await h.handle(tid, "BLOOP", "do it")
+                ship.assert_not_awaited()                      # not before the review
+                review = [s for s in t["subtasks"] if s.get("review")]
+                self.assertEqual(len(review), 1)
+                (m,) = h.queued(review[0]["to"])
+                await h.handle(m)
+            ship.assert_awaited_once()
+            self.assertEqual(t["status"], "DONE")
+            self.assertIn("pull/12", t["result"])
