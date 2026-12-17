@@ -228,7 +228,8 @@ class IssueBridge:
 
     async def _start(self, issue: dict) -> str:
         n = issue["number"]
-        tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}")
+        tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
+                                             limits={"turns": 80})   # one issue = a small change (#117)
         self.state["active"] = {"issue": n, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
         self.state["started_today"] += 1
         self._log("started", issue=n, task=tid)

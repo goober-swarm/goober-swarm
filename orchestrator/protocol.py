@@ -132,6 +132,17 @@ STALL_RETRIES = 3        # times it does so before waiting for a person
 SLOW_COOLDOWN = 1200     # seconds a Goober whose turn went quiet is picked only when nobody better is free
 MAX_SALVAGE = 2          # timed-out turns per Goober per task whose complete tags are still applied
 SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)   # never from a cut-off reply
+# Per-task circuit breakers (#117, after Strands Swarm's max_handoffs / max_iterations / execution_timeout and its
+# repetitive-handoff check): a task that runs past one ends BLOCKED with the reason instead of burning turns. Counted
+# from when the task (re)opened. A task can carry tighter ones: submit_task(..., limits={"turns": 40, ...}).
+# Running out of budget PAUSES the task (the work stays; ▶ gives it a fresh budget); ping-pong BLOCKS it.
+TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
+               "lead_changes": 10,    # times the lead role was handed to another Goober
+               "minutes": 240}        # wall-clock minutes, paused time included
+HANDOFF_WINDOW = 8        # the last this-many leads (each a handoff)…
+HANDOFF_MIN_UNIQUE = 3    # …among fewer than this many Goobers is ping-pong: the lead bounces between two
+CLAIM_RE = re.compile(r"\b(?:all\s+)?(?:unit\s+)?tests?\s+(?:now\s+|all\s+)?(?:pass(?:es|ed|ing)?|green|succeed)|"
+                      r"\bsuite\s+(?:now\s+)?(?:pass(?:es|ed)?|is\s+green)|\bCI\s+(?:passed|passes|is\s+green)", re.I)
 LOOK_TURNS_NUDGE = 8     # turns in a row of only looking (read/search/run…) before a Goober is told to act
 LOOK_TURNS_FIRM = 14     # …and told firmly
 RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\s+[^=\s]")  # `nl=chr(10)` isn't nl
@@ -547,7 +558,7 @@ class SwarmOrchestrator:
             else:
                 res = await self._run(r["cmd"], r["tid"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
-                self._note_run(r["tid"], r["sub"], r["cmd"], res)
+                self._note_run(r["tid"], r["sub"], r["cmd"], res, r["agent"])
         else:
             self.log_msg("USER", r["agent"], "RUN", f"✗ denied: {r['cmd']}", r["tid"])
             res = f"[RUN DENIED] The user did not allow `{r['cmd']}`. Continue without it."
@@ -569,7 +580,7 @@ class SwarmOrchestrator:
             if port: return await self._serve(tid, agent, cmd, port)
             res = await self._run(cmd, tid)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
-            self._note_run(tid, sub, cmd, res)
+            self._note_run(tid, sub, cmd, res, agent)
             return res
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
@@ -577,12 +588,14 @@ class SwarmOrchestrator:
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         return None
 
-    def _note_run(self, tid: str, sid: str, cmd: str, res: str):
+    def _note_run(self, tid: str, sid: str, cmd: str, res: str, agent: str = ""):
         """Remember what a subtask really ran (shown with a review's verdict, so a claimed test run can be checked)."""
         t = self.tasks.get(tid)
         sub = self._sub(t, sid) if t and sid else None
-        if sub is None: return
         code = m.group(1) if (m := re.search(r"-> exit (\S+)", res[:len(cmd) + 40])) else "?"
+        if t is not None and agent:   # claim-check (#117 P0): who has a passing run in this task
+            t.setdefault("ran_ok", {})[agent] = t.get("ran_ok", {}).get(agent, False) or code == "0"
+        if sub is None: return
         sub.setdefault("ran", []).append(f"`{cmd[:120]}` → exit {code}")
         del sub["ran"][:-12]
 
@@ -1303,6 +1316,7 @@ class SwarmOrchestrator:
     def _new_task(self, goal: str, lead: str, kind: str = "work", **extra) -> dict:
         tid = f"task-{int(time.time() * 1000)}"
         t = {"id": tid, "goal": goal, "lead": lead, "status": "RUNNING", "steps": 0, "result": "", "created_at": time.time(),
+             "opened_at": time.time(), "opened_steps": 0, "leads": [lead] if lead else [],
              "subtasks": [], "active": [], "finished_at": None, "kind": kind, "files": [], **extra}
         self.tasks[tid] = t
         self._save(t)
@@ -1313,6 +1327,7 @@ class SwarmOrchestrator:
         t.pop("reviewed", None)
         if t["status"] != "RUNNING":
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
+            t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
             self._nudges.pop(t["id"], None)
             for k in [k for k in self._looking if k[0] == t["id"]]: self._looking.pop(k, None)
         self._save(t)
@@ -1362,6 +1377,7 @@ class SwarmOrchestrator:
         if not lead:
             return self._finish(tid, "FAILED", "No Goober is ready. Sign some in and run Health Check.")
         t["lead"] = lead
+        self._note_lead(t, lead)
         self._save(t)
         await self._post(Msg(tid, "USER", lead, t["goal"], body))
 
@@ -1527,6 +1543,8 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "PAUSED", "Task paused.", tid)
         elif t["status"] == "PAUSED" or t.get("kind") == "chat":
             t["status"], t["finished_at"] = "RUNNING", None
+            if t.pop("budget_paused", None):   # paused by a circuit breaker (#117): a person's ▶ is a fresh budget
+                t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
             self._save(t)
             self.log_msg("ORCHESTRATOR", "USER", "RESUMED", "Task resumed.", tid)
             if t.get("kind") == "chat": self._start_chat(tid)
@@ -1682,6 +1700,8 @@ class SwarmOrchestrator:
         body = m.body
         if task and task["lead"] == m.target and not (m.sub and self._sub(task, m.sub)):   # a part: not the lead role
             task["lead"] = alt
+            self._note_lead(task, alt)
+            if self._limit_hit(task): return True
             if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
                 running = ", ".join(f"{s['id']} ({s.get('to') or '?'})" for s in self._open_subs(task))
                 body = (f"[HANDOFF] You take over as LEAD from {m.target}, who {why}. Its finished work is in the repo "
@@ -1692,6 +1712,65 @@ class SwarmOrchestrator:
         self._save(task)
         await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
         return True
+
+    @staticmethod
+    def _note_lead(task: dict, lead: str):
+        leads = task.setdefault("leads", [])
+        if lead and (not leads or leads[-1] != lead): leads.append(lead)
+
+    @staticmethod
+    def _unbacked_claim(task: dict, agent: str, report: str) -> str:
+        """Claim-check (#117 P0): a @DONE saying the tests pass with no passing @RUN by that Goober in this task is held
+        once ("hold"); a second time it goes through marked unverified ("note"). "" when there's nothing to check."""
+        if not CLAIM_RE.search(report or "") or (task.get("ran_ok") or {}).get(agent): return ""
+        held = task.setdefault("claim_held", [])
+        if agent in held: return "note"
+        held.append(agent)
+        return "hold"
+
+    @staticmethod
+    def _ping_pong(task: dict) -> str:
+        """The lead bouncing between too few Goobers (Strands' repetitive-handoff check), or ""."""
+        if task.get("kind") == "chat": return ""
+        recent = (task.get("leads") or [])[-HANDOFF_WINDOW:]
+        if len(recent) < HANDOFF_WINDOW or len(set(recent)) >= HANDOFF_MIN_UNIQUE: return ""
+        return (f"Stopped: the lead bounced between {' and '.join(sorted(set(recent)))} {HANDOFF_WINDOW - 1} times "
+                "without finishing. Retry later or with other Goobers, or make the goal smaller.")
+
+    def _limit_hit(self, task: dict) -> bool:
+        """Apply the circuit breakers (#117) after a turn or a handoff: True when the task was stopped or paused."""
+        if task.get("status") != "RUNNING": return False
+        if why := self._ping_pong(task):
+            self._save(task)
+            self._finish(task["id"], "BLOCKED", why)
+            return True
+        if why := self._over_limit(task):
+            task["status"], task["active"], task["budget_paused"] = "PAUSED", [], why
+            self._save(task)
+            for name, tids in list(self.inflight.items()):
+                if task["id"] in tids: self._stop_agent(name)
+            self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why} The work so far stays. Press ▶ to give it "
+                                                          "a fresh budget and carry on.", task["id"])
+            return True
+        return False
+
+    @staticmethod
+    def _over_limit(task: dict, now: Optional[float] = None) -> str:
+        """Why this task has used up its budget (#117), or "" while it is within it. Chats have none."""
+        if task.get("kind") == "chat": return ""
+        lim = {**TASK_LIMITS, **(task.get("limits") or {})}
+        now = now or time.time()
+        turns = task.get("steps", 0) - task.get("opened_steps", 0)
+        if turns >= lim["turns"]:
+            return f"It used {turns} turns, the budget for one task."
+        mins = (now - task.get("opened_at", task.get("created_at", now))) / 60
+        if mins >= lim["minutes"]:
+            return f"It ran {int(mins)} minutes, the time budget for one task."
+        leads = task.get("leads") or []
+        changes = max(0, len(leads) - 1)
+        if changes >= lim["lead_changes"]:
+            return f"The lead changed hands {changes} times ({' → '.join(leads[-6:])}), the budget for one task."
+        return ""
 
     @staticmethod
     def _salvage(reply: str) -> str:
@@ -2017,6 +2096,7 @@ class SwarmOrchestrator:
             task["steps"] += 1
             self._save(task)
         if task and task["status"] == "CANCELLED": return
+        if task and self._limit_hit(task): return
 
         salvaged = ""
         if verdict == "TIMEOUT" and task and (cut := self._salvage(reply)):
@@ -2223,7 +2303,13 @@ class SwarmOrchestrator:
                           "(@RUN:cmd), read what comes back, then @DONE with what you found.")
             elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
                 continue
+            elif cmd == "DONE" and task and self._unbacked_claim(task, target, arg) == "hold":
+                fb.append("[CLAIM CHECK] Your report says the tests pass, but no test run of yours in this task "
+                          "passed (exit 0). @RUN the tests, read the result, then report what really happened.")
+                continue
             elif cmd == "DONE":
+                if task and self._unbacked_claim(task, target, arg) == "note":
+                    arg += "\n(⚠ unverified: the orchestrator saw no passing test run by this Goober in this task.)"
                 wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
                 if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \
                         not (s := self._sub(task, m.sub) or {}).get("done_held"):
