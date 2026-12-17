@@ -555,8 +555,7 @@ class SwarmOrchestrator:
         has to approve first."""
         mode = self.settings["run_mode"]
         try:
-            policy_check = check("RUN", {"cmd": cmd})
-            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"RUN check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+            check("RUN", {"cmd": cmd})   # audit log only (#55): never shown in the task, where "observational deny" read as a refusal
         except Exception:
             pass
         if mode == "off":
@@ -586,8 +585,7 @@ class SwarmOrchestrator:
         """@GIT:PR follows the run mode: it publishes the branch as a pull request on GitHub."""
         cmd = f"gh pr create: {title}"
         try:
-            policy_check = check("GIT", {"action": "pr", "message": cmd})
-            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT PR check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+            check("GIT", {"action": "pr", "message": cmd})
         except Exception:
             pass
         mode = self.settings["run_mode"]
@@ -609,8 +607,7 @@ class SwarmOrchestrator:
         if not norm: return f"[GIT ERROR] Not a repo URL: {url!r} (use owner/repo or an https URL)"
         cmd = f"git clone {norm}" + (f" -b {branch}" if branch else "")
         try:
-            policy_check = check("GIT", {"action": "clone", "url": url, "branch": branch})
-            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"GIT clone check: {policy_check['status']} - {policy_check.get('reason', '')}", tid)
+            check("GIT", {"action": "clone", "url": url, "branch": branch})
         except Exception:
             pass
         mode = self.settings["run_mode"]
@@ -1779,8 +1776,7 @@ class SwarmOrchestrator:
     def _policy_observe(self, agent: str, tid: str, tool: str, args: dict) -> None:
         """Log-only policy observation (#55): never blocks, alters, or decides anything."""
         try:
-            c = check(tool, args)
-            self.log_msg(agent, "ORCHESTRATOR", "POLICY", f"{tool} check: {c.get('status', '?')} - {c.get('reason', '')}", tid)
+            check(tool, args)   # the audit log (policy.log_path()); not the task's messages
         except Exception:
             pass
 
