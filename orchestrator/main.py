@@ -4,9 +4,10 @@ from typing import List, Optional
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
+import goober_tools
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
@@ -32,6 +33,7 @@ scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discove
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
+swarm.turn_tools = goober_tools.TurnTools(swarm)   # the swarm's tools as tool calls for opted-in Goobers (#116)
 if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
 bridge.checks = lambda: (issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
                          + selfdev.git_push_checks())
@@ -123,6 +125,110 @@ def build_mcp_app():
 
 _mcp_server: Optional[uvicorn.Server] = None
 
+# ---------------- Goober tools (#116): the swarm's @ tags as MCP tools, for the Goobers' own CLIs ----------------
+# Bound to 127.0.0.1. Each call must carry the bearer token of a turn that is running now (goober_tools.TurnTools),
+# which the swarm puts in that turn's CLI environment; anything else gets an error, never a tool run.
+gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is. They do what the "
+                                          "@ tags do: read, search, diff, run, edit, write, fetch, web, split, to, "
+                                          "cancel, wait, ask, done, blocked.")
+
+
+async def _gcall(ctx: Context, tool: str, **args) -> str:
+    return await swarm.turn_tools.call((ctx.headers or {}).get("authorization", ""), tool, args)
+
+
+@gtools.tool(name="read", description=goober_tools.TOOLS["read"][0])
+async def gt_read(path: str, ctx: Context, start: int = 0, end: int = 0) -> str:
+    return await _gcall(ctx, "read", path=path, start=start or "", end=end or "")
+
+
+@gtools.tool(name="search", description=goober_tools.TOOLS["search"][0])
+async def gt_search(pattern: str, ctx: Context, glob: str = "") -> str:
+    return await _gcall(ctx, "search", pattern=pattern, glob=glob)
+
+
+@gtools.tool(name="diff", description=goober_tools.TOOLS["diff"][0])
+async def gt_diff(ctx: Context, path: str = "") -> str:
+    return await _gcall(ctx, "diff", path=path)
+
+
+@gtools.tool(name="run", description=goober_tools.TOOLS["run"][0])
+async def gt_run(command: str, ctx: Context) -> str:
+    return await _gcall(ctx, "run", command=command)
+
+
+@gtools.tool(name="edit", description=goober_tools.TOOLS["edit"][0])
+async def gt_edit(path: str, search: str, replace: str, ctx: Context) -> str:
+    return await _gcall(ctx, "edit", path=path, search=search, replace=replace)
+
+
+@gtools.tool(name="write", description=goober_tools.TOOLS["write"][0])
+async def gt_write(path: str, content: str, ctx: Context) -> str:
+    return await _gcall(ctx, "write", path=path, content=content)
+
+
+@gtools.tool(name="fetch", description=goober_tools.TOOLS["fetch"][0])
+async def gt_fetch(url: str, ctx: Context) -> str:
+    return await _gcall(ctx, "fetch", url=url)
+
+
+@gtools.tool(name="web", description=goober_tools.TOOLS["web"][0])
+async def gt_web(query: str, ctx: Context) -> str:
+    return await _gcall(ctx, "web", query=query)
+
+
+@gtools.tool(name="split", description=goober_tools.TOOLS["split"][0])
+async def gt_split(brief: str, ctx: Context, files: str = "") -> str:
+    return await _gcall(ctx, "split", brief=brief, files=files)
+
+
+@gtools.tool(name="to", description=goober_tools.TOOLS["to"][0])
+async def gt_to(name: str, brief: str, ctx: Context) -> str:
+    return await _gcall(ctx, "to", name=name, brief=brief)
+
+
+@gtools.tool(name="cancel", description=goober_tools.TOOLS["cancel"][0])
+async def gt_cancel(parts: str, ctx: Context) -> str:
+    return await _gcall(ctx, "cancel", parts=parts)
+
+
+@gtools.tool(name="wait", description=goober_tools.TOOLS["wait"][0])
+async def gt_wait(ctx: Context) -> str:
+    return await _gcall(ctx, "wait")
+
+
+@gtools.tool(name="ask", description=goober_tools.TOOLS["ask"][0])
+async def gt_ask(question: str, ctx: Context) -> str:
+    return await _gcall(ctx, "ask", question=question)
+
+
+@gtools.tool(name="done", description=goober_tools.TOOLS["done"][0])
+async def gt_done(report: str, ctx: Context) -> str:
+    return await _gcall(ctx, "done", report=report)
+
+
+@gtools.tool(name="blocked", description=goober_tools.TOOLS["blocked"][0])
+async def gt_blocked(reason: str, ctx: Context) -> str:
+    return await _gcall(ctx, "blocked", reason=reason)
+
+
+_tools_server: Optional[uvicorn.Server] = None
+
+
+async def serve_goober_tools():
+    """The Goober tools endpoint, on 127.0.0.1 only (the CLIs run on this machine)."""
+    global _tools_server
+    sec = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                    allowed_hosts=["127.0.0.1:*", "localhost:*"], allowed_origins=[])
+    app = gtools.streamable_http_app(transport_security=sec, stateless_http=True, json_response=True)
+    _tools_server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=goober_tools.TOOLS_PORT,
+                                                  log_level="warning", lifespan="on"))
+    _tools_server.install_signal_handlers = lambda: None
+    try:
+        await _tools_server.serve()
+    except (SystemExit, Exception):
+        log.exception("Goober tools server stopped")
+
 
 async def serve_mcp():
     """Run the MCP server. Bind the port ourselves (with retries) BEFORE starting uvicorn: `--reload` can briefly
@@ -165,6 +271,7 @@ async def serve_link():
 @app.on_event("startup")
 async def startup_event():
     asyncio.create_task(serve_mcp())
+    asyncio.create_task(serve_goober_tools())
     asyncio.create_task(agent_mgr.refresh_models(force=True))
     asyncio.create_task(scout.scheduler_loop(scout_mgr, log=log))   # no-op while discovery is disabled (7.6)
     asyncio.create_task(issue_bridge.loop(bridge, log=log))        # no-op while the bridge is disabled (#14)
@@ -182,6 +289,7 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     if _mcp_server: _mcp_server.should_exit = True
+    if _tools_server: _tools_server.should_exit = True
     if _link_server: _link_server.close()
     for a in agent_mgr.agents.values():
         agent_mgr._kill(a.proc)
@@ -661,6 +769,7 @@ class SettingsReq(BaseModel):
     run_allow: Optional[List[str]] = None
     sandbox: Optional[bool] = None
     searxng_url: Optional[str] = None
+    tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
@@ -771,7 +880,8 @@ async def api_settings(req: SettingsReq):
             raise HTTPException(400, "searxng_url must be empty or a valid http/https URL")
         searxng_val = url
     try:
-        out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val)
+        out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
+                                    req.tool_goobers)
     except ValueError as e: raise HTTPException(400, str(e))
     # Apply live to the shared search object if accessible
     try:

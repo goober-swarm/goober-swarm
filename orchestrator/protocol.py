@@ -113,7 +113,8 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
                     "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
-                    "sandbox": False}           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
+                    "sandbox": False,           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
+                    "tool_goobers": []}         # Goobers that get the swarm's tools as tool calls (MCP, #116)           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
@@ -139,6 +140,10 @@ SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)  
 TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
                "lead_changes": 10,    # times the lead role was handed to another Goober
                "minutes": 240}        # wall-clock minutes, paused time included
+TOOLS_NOTE = ("\nTOOLS: you also have the swarm's tools as real tool calls (goober_read, goober_search, goober_diff, "
+              "goober_run, goober_edit, goober_write, goober_fetch, goober_web, goober_split, goober_to, goober_cancel, "
+              "goober_wait, goober_ask, goober_done, goober_blocked). Prefer them to the @ tags: they do the same, and "
+              "read/run/edit results come back straight away. done, blocked, split and wait apply when your turn ends.\n")
 HANDOFF_WINDOW = 8        # the last this-many leads (each a handoff)…
 HANDOFF_MIN_UNIQUE = 3    # …among fewer than this many Goobers is ping-pong: the lead bounces between two
 CLAIM_RE = re.compile(r"\b(?:all\s+)?(?:unit\s+)?tests?\s+(?:now\s+|all\s+)?(?:pass(?:es|ed|ing)?|green|succeed)|"
@@ -466,6 +471,7 @@ class SwarmOrchestrator:
         self.agents, self.ws_main, self.db = agents, ws, db
         self._task_ws: Dict[str, WorkspaceManager] = {}
         self.on_finish: List = []      # callbacks(task) when a task ends (the Gooberverse reports help results)
+        self.turn_tools = None         # goober_tools.TurnTools: the swarm's tools as MCP tool calls (#116); set by main
         self.reporter = None           # failure_issues.FailureReporter: files the swarm's own repeated failures (#98)
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
@@ -522,7 +528,7 @@ class SwarmOrchestrator:
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
                         paid: Optional[str] = None, sandbox: Optional[bool] = None,
-                        searxng_url: Optional[str] = None) -> dict:
+                        searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -541,6 +547,8 @@ class SwarmOrchestrator:
             if url and not url.startswith(("http://", "https://")):
                 raise ValueError("searxng_url must be empty or a valid http/https URL")
             self.settings["searxng_url"] = url
+        if tool_goobers is not None:
+            self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})
         self._save_settings()
         return self.settings
 
@@ -1731,6 +1739,13 @@ class SwarmOrchestrator:
         await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
         return True
 
+    def uses_tools(self, name: str) -> bool:
+        """This Goober gets the swarm's tools as tool calls (#116): opted in under Settings (tool_goobers), served by
+        main's MCP endpoint, and an opencode Goober (its per-turn process carries the turn's token)."""
+        a = self.agents.get(name)
+        return bool(self.turn_tools and name in (self.settings.get("tool_goobers") or [])
+                    and a and getattr(a.config, "oc_session", False))
+
     @staticmethod
     def _note_lead(task: dict, lead: str):
         leads = task.setdefault("leads", [])
@@ -2334,8 +2349,18 @@ class SwarmOrchestrator:
         prompt = self.build_prompt(m, task)
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
-        verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
-                                                   images=m.images if self.sees(target) else ())
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
+        tctx, token = None, ""
+        if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
+            tctx = TurnCtx(m, task, is_lead, not is_lead, "")
+            token = self.turn_tools.open(tctx)
+            prompt += TOOLS_NOTE
+        try:
+            verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
+                                                       images=m.images if self.sees(target) else (),
+                                                       **({"extra_env": {"GOOBER_TURN_TOKEN": token}} if token else {}))
+        finally:
+            if token: self.turn_tools.close(token)
         self._mark(task, target, False)
 
         if target in self.stopped:  # we killed this turn (pause / swarm off / cancel): not the agent's fault
@@ -2381,6 +2406,21 @@ class SwarmOrchestrator:
         is_helper = bool(task) and not is_lead
         reply = LEAK_RE.sub("", reply)
         ctx = TurnCtx(m, task, is_lead, is_helper, reply, fb=[salvaged] if salvaged else [])
+        if tctx is not None:   # what its tool calls did: their tag log feeds the reply-based checks; ends/routes apply now
+            ctx = tctx
+            ctx.is_lead, ctx.is_helper = is_lead, is_helper
+            ctx.fb[:0] = [salvaged] if salvaged else []
+            ctx.reply = "\n".join(ctx.log) + "\n" + reply
+            seen_done = False
+            for cmd, arg in ctx.deferred:
+                if salvaged and cmd in ("DONE", "BLOCKED", "ASK", "WAIT"): continue   # never from a cut-off turn
+                if cmd == "DONE":
+                    if seen_done: continue
+                    seen_done = True
+                await self._do_cmd(ctx, cmd, arg)
+            if ctx.log and not (ctx.fb or ctx.deferred or CMD_RE.search(reply) or WRITE_RE.search(reply)):
+                ctx.fb.append("[TURN] Your turn ended. Carry on with the goal, and call goober_done when it is complete "
+                              "(or goober_blocked with why).")
         for w in WRITE_RE.finditer(reply):
             await self._do_write(ctx, w.group(1), w.group(2))
         for raw_path, body in find_edits(reply):
