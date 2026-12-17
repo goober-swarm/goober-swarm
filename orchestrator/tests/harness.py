@@ -121,6 +121,7 @@ class Harness:
         self.agents.script(name, *replies)
 
     def task(self, goal="goal", lead="BLOOP", **extra):
+        extra.setdefault("mode", "team")   # the default run; tests of choose_mode set it themselves
         return self.swarm._new_task(goal, lead, **extra)["id"]
 
     async def handle(self, m, *rest):
