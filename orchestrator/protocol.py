@@ -19,7 +19,7 @@ Work model (fully automatic orchestration)
 """
 import asyncio, contextvars, fnmatch, json, os, random, re, shutil, signal, socket, time, traceback
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
@@ -441,6 +441,24 @@ class Msg:
     sub: str = ""
     attempts: int = 0
     images: Tuple[str, ...] = ()   # screenshots for this turn (attached only for Goobers that can see)
+
+
+@dataclass
+class TurnCtx:
+    """One Goober turn being applied: who, where, and what its commands produced so far (#116)."""
+    m: "Msg"
+    task: Optional[dict]
+    is_lead: bool
+    is_helper: bool
+    reply: str                       # the reply's text (tags), or a log of the turn's tool calls
+    fb: List[str] = field(default_factory=list)       # results that go back to the Goober
+    shots: List[str] = field(default_factory=list)
+    new_subs: List[str] = field(default_factory=list)
+    forced: Dict[str, str] = field(default_factory=dict)
+    looked: bool = False
+    routed: bool = False
+    done: bool = False
+    waiting: bool = False
 
 
 class SwarmOrchestrator:
@@ -2049,6 +2067,243 @@ class SwarmOrchestrator:
         if root not in self._task_ws: self._task_ws[root] = WorkspaceManager(root)
         return self._task_ws[root]
 
+    # ---------- one turn's commands (#116: each runs through its own handler, from a tag or a tool call) ----------
+    async def _do_write(self, ctx: "TurnCtx", raw_path: str, body: str):
+        """@WRITE:path + a fenced block: the whole file."""
+        task, tid, target, is_lead, fb = ctx.task, ctx.m.tid, ctx.m.target, ctx.is_lead, ctx.fb
+        path = MARKUP_RE.sub("", raw_path).strip()
+        if task and (busy := self._owner(task, path, target)):
+            res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
+                  "Wait for its report (or let it fix things) instead of writing it yourself."
+            self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid); fb.append(res); return
+        if is_lead and not self._lead_may_write(task, target, path):
+            res = self._write_limit(path)
+            self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
+            fb.append(res); return
+        try: res = self.ws.write_file(path, body + "\n")
+        except Exception as e: res = f"[FS ERROR] {e}"
+        self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
+        if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
+            task["files"].append(wm.group(1))
+        fb.append(res)
+
+    async def _do_edit(self, ctx: "TurnCtx", raw_path: str, body: Optional[str]):
+        """@EDIT:path + SEARCH/REPLACE hunks (body None: the hunks were missing)."""
+        task, tid, target, is_lead, fb = ctx.task, ctx.m.tid, ctx.m.target, ctx.is_lead, ctx.fb
+        path = MARKUP_RE.sub("", raw_path).strip()
+        if body is None:
+            res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
+                   f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
+        elif task and (busy := self._owner(task, path, target)):
+            res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
+                  "Wait for its report instead of editing it yourself."
+        elif is_lead and not self._lead_may_write(task, target, path):
+            res = self._write_limit(path)
+            self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
+            fb.append(res); return
+        else: res = self._edit(path, body)
+        self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
+        if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
+        fb.append(res)
+
+    async def _do_cmd(self, ctx: "TurnCtx", cmd: str, arg: str):
+        """Every other command (@READ, @RUN, @SPLIT, @DONE…): results go to ctx.fb, effects to ctx's flags."""
+        m, task, tid, target, sender, goal = ctx.m, ctx.task, ctx.m.tid, ctx.m.target, ctx.m.sender, ctx.m.goal
+        is_lead, is_helper, fb, reply = ctx.is_lead, ctx.is_helper, ctx.fb, ctx.reply
+        shots, new_subs, forced, looked = ctx.shots, ctx.new_subs, ctx.forced, ctx.looked
+        if cmd == "READ":
+            if is_lead and not self._lead_may_read(task, target, arg):
+                fb.append(f"[READ LIMIT] Not read: {arg}. You've read {LEAD_READ_BUDGET} files in this task. Don't read "
+                          "the codebase alone: @SPLIT the reading (each part = a group of files + what to look for; "
+                          "helpers report findings), then combine their reports.")
+                self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
+                return
+            path, lo, hi = split_range(arg)
+            fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
+            self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
+        elif cmd == "RUN":
+            if is_lead and (over := self._lead_run_reads(task, target, arg)):
+                fb.append(f"[READ LIMIT] Not run: it reads {', '.join(over[:5])}. You've read {LEAD_READ_BUDGET} files "
+                          "in this task, and reading with cat/sed/nl/head counts too. @SPLIT the reading (each part = "
+                          "a group of files + what to look for; helpers report findings), then combine their reports.")
+                self.log_msg(target, "ORCHESTRATOR", "RUN", f"{arg[:120]} (refused: lead read budget; split the reading)", tid)
+                return
+            res = await self._request_run(tid, target, arg, m.sub)
+            if res is None: ctx.waiting = True   # output is sent once the user decides
+            else: fb.append(res)
+        elif cmd == "SHOT":
+            text, frames = await self._shot(tid, target, arg)
+            fb.append(text); shots += frames
+        elif cmd == "SHOW":
+            text, seen = await self._show(tid, target, arg)
+            fb.append(text); shots += seen
+        elif cmd == "FETCH":
+            fb.append(await self._fetch(tid, target, arg))
+        elif cmd == "WEB":
+            fb.append(await self._web(tid, target, arg))
+        elif cmd == "SEARCH":
+            fb.append(await self._search(tid, target, arg))
+        elif cmd == "DIFF":
+            fb.append(self._diff(tid, target, arg))
+        elif cmd == "SERVE":
+            srv, _, port = arg.rpartition("|")
+            if not srv.strip() or not port.strip().isdigit():
+                fb.append("[SERVE ERROR] use @SERVE:command|PORT, e.g. @SERVE:python3 -m http.server 8000|8000"); return
+            if int(port) in browser.BLOCKED_PORTS or not 1024 <= int(port) < 65536:
+                fb.append(f"[SERVE ERROR] port {port} is off limits; pick another"); return
+            if any(x["port"] == int(port) and x["proc"].returncode is None for x in self.servers.get(tid, [])):
+                fb.append(f"SERVING already on http://localhost:{port} (started earlier in this task)"); return
+            res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
+            if res is None: ctx.waiting = True
+            else: fb.append(res)
+        elif cmd == "ASK":
+            if not task: fb.append("[ROUTER] @ASK works inside a task."); return
+            task["asking"] = {"agent": target, "sub": m.sub}
+            self.log_msg(target, "USER", "ASK", arg, tid)
+            ctx.waiting = True
+        elif cmd == "GIT" and task and task.get("kind") == "help":
+            fb.append("[GIT] Not in a help request: the result goes back to the friend who asked, not to GitHub.")
+        elif cmd == "GIT":
+            sub_cmd, _, rest = arg.partition(":")
+            if sub_cmd.strip().upper() == "CLONE":
+                url, _, branch = rest.strip().partition(" ")
+                res = await self._request_clone(tid, target, url.strip(), branch.strip(), m.sub)
+                if res is None:
+                    fb.append(f"[GIT] Cloning {url.strip()} needs the user's OK; you'll hear back."); ctx.waiting = True
+                else:
+                    fb.append(res)
+                return
+            if arg.strip().upper() == "REPOS":
+                rs = self.ws.repos()
+                res = "\n".join(f"{'* ' if r['active'] else '  '}{r['name']}  {r['url']}  ({r['branch']})" for r in rs) \
+                    or "No repos in the workspace yet."
+            elif arg.upper() == "STATUS":
+                res = self.ws.git_status()
+            elif sub_cmd.strip().upper() == "RESOLVE":
+                path, _, how = rest.rpartition("|")
+                res = self.ws.resolve_conflict(path.strip(), how.strip().lower())
+            elif arg.upper().replace(" ", "") in ("SYNC", "SYNC:ABORT"):
+                res = await asyncio.to_thread(self.ws.sync_upstream, arg.upper().endswith("ABORT"))
+            elif sub_cmd.strip().upper() == "PR":
+                title, _, body = rest.partition("|")
+                if not title.strip(): fb.append("[GIT ERROR] @GIT:PR:title|description"); return
+                res = await self._request_pr(tid, target, title.strip(), body.strip(), m.sub)
+                if task is not None and res and (u := re.search(r"https://github\.com/\S+/pull/\d+", res)):
+                    task["pr"] = u.group(0)
+                if res is None:
+                    fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); ctx.waiting = True
+                    return
+            elif sub_cmd.strip().upper() == "COMMIT":
+                res = await self._ship(task, tid, rest.strip() or f"Goober Swarm: {goal[:60]}")
+            elif sub_cmd.strip().upper() == "ISSUE":
+                res = await asyncio.to_thread(self.ws.issue_view, rest)
+            elif sub_cmd.strip().upper() == "COMMENT":
+                num, _, text = rest.partition("|")
+                res = await asyncio.to_thread(self.ws.issue_comment, num, text)
+            else:
+                fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
+                          "ISSUE:number, COMMENT:number|text, CLONE:owner/repo or REPOS."); return
+            self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
+            fb.append(res)
+        elif cmd == "CANCEL":
+            if not task or is_helper: fb.append("[ROUTER] Only the lead cancels parts."); return
+            gone = []
+            for sid in re.findall(r"s\d+", arg):
+                s = self._sub(task, sid)
+                if s and s["status"] in OPEN:
+                    self._set_sub(task, sid, "cancelled", f"cancelled by {target}"); gone.append(sid)
+            self.log_msg(target, "ORCHESTRATOR", "CANCEL", ", ".join(gone) or "nothing to cancel", tid)
+            fb.append(f"[CANCEL] Stopped: {', '.join(gone)}." if gone else "[CANCEL] None of those parts is open.")
+        elif cmd in ("SPLIT", "TO"):
+            if not task or is_helper:
+                fb.append(f"[ROUTER] Only the lead{' (' + task['lead'] + ')' if task else ''} splits work. "
+                          "Do your part yourself."); return
+            if cmd == "TO":
+                if "|" not in arg: return
+                peer, brief = [x.strip() for x in arg.split("|", 1)]
+                peer = peer.upper().lstrip("@")
+                if not self.agents.get(peer) or peer == target:
+                    fb.append(f"[ROUTER] Unknown teammate '{peer}'."); return
+                sid = self._new_sub(task, target, peer, brief)
+                forced[sid] = peer
+            else:
+                if not new_subs and (still := self._open_subs(task)):   # once per reply: what's already running
+                    fb.append("[SPLIT] Still running (if you are replacing any, @CANCEL them): " + "; ".join(
+                        f"{s['id']} ({s.get('to') or 'unassigned'}): {' '.join(s['msg'].split())[:80]}" for s in still[:8]))
+                brief, files = split_brief(arg)
+                owns = [f.lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
+                sid = self._new_sub(task, target, "", brief + (f"\nFiles you own: {files}" if files else ""), owns=owns)
+            new_subs.append(sid)
+            ctx.routed = True
+        elif cmd == "DONE" and re.match(r"\s*`*@[A-Z]+", arg):
+            # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
+            fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
+                      "(@RUN:cmd), read what comes back, then @DONE with what you found.")
+        elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
+            return
+        elif cmd == "DONE" and task and self._unbacked_claim(task, target, arg) == "hold":
+            fb.append("[CLAIM CHECK] Your report says the tests pass, but no test run of yours in this task "
+                      "passed (exit 0). @RUN the tests, read the result, then report what really happened.")
+            return
+        elif cmd == "DONE":
+            if task and self._unbacked_claim(task, target, arg) == "note":
+                arg += "\n(⚠ unverified: the orchestrator saw no passing test run by this Goober in this task.)"
+            wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
+            if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \
+                    not (s := self._sub(task, m.sub) or {}).get("done_held"):
+                s["done_held"] = True   # once: a part with nothing to run (docs) may report on its next turn
+                fb.append("[DONE HELD] You changed files and ran nothing. Check your work first (@RUN the tests, or "
+                          "at least the file), fix what fails, then @DONE with the result.")
+                return
+            if looked and task:   # it asked to read/run things in this same turn: see those first
+                fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
+                          "The results are above: use them, finish what's left, then report with @DONE.")
+                return
+            ctx.done = True
+            if is_helper and m.sub:
+                self.log_msg(target, task["lead"], "DONE", arg, tid)
+                await self._report(task, target, m.sub, "DONE", arg)
+            elif is_lead:
+                if ctx.routed: return
+                # the review comes first; shipping follows its approval (an unreviewed commit was the PR)
+                if not self._open_subs(task) and not self._needs_review(task) and \
+                        (held := await self._ship_before_done(task, tid, arg)):
+                    if held[0]: fb.append(held[0]); ctx.done = False; return
+                    arg = held[1]
+                if open_ := self._open_subs(task):
+                    self.log_msg("ORCHESTRATOR", target, "SYSTEM",
+                                 f"{target} said DONE, waiting for {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}", tid)
+                elif self._needs_review(task):
+                    await self._start_review(task, arg)
+                else:
+                    self.log_msg(target, "USER", "DONE", arg, tid)
+                    self._finish(tid, "DONE", arg)
+            else:
+                self.log_msg(target, sender, "DONE", arg, tid)
+        elif cmd == "WAIT" or (cmd == "BLOCKED" and task and is_lead and not is_helper and self._open_subs(task)
+                               and not [c for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "WAIT")]):
+            # a lead waiting for its parts isn't blocked (FIZZ ended task 7 with "@BLOCKED waiting for s1, s3, s5")
+            open_ = [s["id"] for s in self._open_subs(task)] if task else []
+            if open_ and is_lead:
+                self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(open_)}", tid)
+            else:
+                fb.append("[WAIT] None of your parts is running: carry on, or @DONE / @BLOCKED.")
+        elif cmd == "BLOCKED":
+            acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
+            if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
+                fb.append(f"[BLOCKED HELD] You said you're blocked in the same turn as {', '.join(dict.fromkeys(acted)) or 'your edits'}, "
+                          "before their results. They are above: check them (they may have worked). If you're "
+                          "still blocked, say @BLOCKED again with why.")
+                return
+            if task and self._tool_hint(tid, target, arg, fb): return
+            if is_helper and m.sub:
+                self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
+                await self._report(task, target, m.sub, "BLOCKED", arg)
+                ctx.done = True
+            else:
+                self.log_msg(target, sender, "BLOCKED", arg, tid)
+                if is_lead and not ctx.routed: self._finish(tid, "BLOCKED", arg)
+
     async def _handle(self, m: Msg):
         token = TASK_WS.set(self.task_ws(self.tasks.get(m.tid)))
         try: return await self._handle_msg(m)
@@ -2124,45 +2379,13 @@ class SwarmOrchestrator:
         # @DONE reports the part instead of ending the task
         is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
         is_helper = bool(task) and not is_lead
-        fb: List[str] = [salvaged] if salvaged else []
-        shots: List[str] = []
-        new_subs: List[str] = []
-        forced: Dict[str, str] = {}
-        routed = done = waiting = False
         reply = LEAK_RE.sub("", reply)
+        ctx = TurnCtx(m, task, is_lead, is_helper, reply, fb=[salvaged] if salvaged else [])
         for w in WRITE_RE.finditer(reply):
-            path = MARKUP_RE.sub("", w.group(1)).strip()
-            if task and (busy := self._owner(task, path, target)):
-                res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
-                      "Wait for its report (or let it fix things) instead of writing it yourself."
-                self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid); fb.append(res); continue
-            if is_lead and not self._lead_may_write(task, target, path):
-                res = self._write_limit(path)
-                self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
-                fb.append(res); continue
-            try: res = self.ws.write_file(path, w.group(2) + "\n")
-            except Exception as e: res = f"[FS ERROR] {e}"
-            self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
-            if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
-                task["files"].append(wm.group(1))
-            fb.append(res)
+            await self._do_write(ctx, w.group(1), w.group(2))
         for raw_path, body in find_edits(reply):
-            path = MARKUP_RE.sub("", raw_path).strip()
-            if body is None:
-                res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
-                       f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
-            elif task and (busy := self._owner(task, path, target)):
-                res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
-                      "Wait for its report instead of editing it yourself."
-            elif is_lead and not self._lead_may_write(task, target, path):
-                res = self._write_limit(path)
-                self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
-                fb.append(res); continue
-            else: res = self._edit(path, body)
-            self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
-            if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
-            fb.append(res)
-        looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
+            await self._do_edit(ctx, raw_path, body)
+        ctx.looked = looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
         seen_cmds: Set[Tuple[str, str]] = set()
         for c in CMD_RE.finditer(reply):
             cmd, arg = c.group(1), MARKUP_RE.sub("", c.group(2)).strip()
@@ -2173,198 +2396,9 @@ class SwarmOrchestrator:
             if cmd == "DONE":   # the report may run over several lines, up to the next tag
                 nxt = [x.start() for x in (*CMD_RE.finditer(reply, c.end()), *WRITE_RE.finditer(reply, c.end()))]
                 arg = MARKUP_RE.sub("", reply[c.start(2):min(nxt) if nxt else len(reply)]).strip()[:6000]
-            if cmd == "READ":
-                if is_lead and not self._lead_may_read(task, target, arg):
-                    fb.append(f"[READ LIMIT] Not read: {arg}. You've read {LEAD_READ_BUDGET} files in this task. Don't read "
-                              "the codebase alone: @SPLIT the reading (each part = a group of files + what to look for; "
-                              "helpers report findings), then combine their reports.")
-                    self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
-                    continue
-                path, lo, hi = split_range(arg)
-                fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
-                self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
-            elif cmd == "RUN":
-                if is_lead and (over := self._lead_run_reads(task, target, arg)):
-                    fb.append(f"[READ LIMIT] Not run: it reads {', '.join(over[:5])}. You've read {LEAD_READ_BUDGET} files "
-                              "in this task, and reading with cat/sed/nl/head counts too. @SPLIT the reading (each part = "
-                              "a group of files + what to look for; helpers report findings), then combine their reports.")
-                    self.log_msg(target, "ORCHESTRATOR", "RUN", f"{arg[:120]} (refused: lead read budget; split the reading)", tid)
-                    continue
-                res = await self._request_run(tid, target, arg, m.sub)
-                if res is None: waiting = True   # output is sent once the user decides
-                else: fb.append(res)
-            elif cmd == "SHOT":
-                text, frames = await self._shot(tid, target, arg)
-                fb.append(text); shots += frames
-            elif cmd == "SHOW":
-                text, seen = await self._show(tid, target, arg)
-                fb.append(text); shots += seen
-            elif cmd == "FETCH":
-                fb.append(await self._fetch(tid, target, arg))
-            elif cmd == "WEB":
-                fb.append(await self._web(tid, target, arg))
-            elif cmd == "SEARCH":
-                fb.append(await self._search(tid, target, arg))
-            elif cmd == "DIFF":
-                fb.append(self._diff(tid, target, arg))
-            elif cmd == "SERVE":
-                srv, _, port = arg.rpartition("|")
-                if not srv.strip() or not port.strip().isdigit():
-                    fb.append("[SERVE ERROR] use @SERVE:command|PORT, e.g. @SERVE:python3 -m http.server 8000|8000"); continue
-                if int(port) in browser.BLOCKED_PORTS or not 1024 <= int(port) < 65536:
-                    fb.append(f"[SERVE ERROR] port {port} is off limits; pick another"); continue
-                if any(x["port"] == int(port) and x["proc"].returncode is None for x in self.servers.get(tid, [])):
-                    fb.append(f"SERVING already on http://localhost:{port} (started earlier in this task)"); continue
-                res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
-                if res is None: waiting = True
-                else: fb.append(res)
-            elif cmd == "ASK":
-                if not task: fb.append("[ROUTER] @ASK works inside a task."); continue
-                task["asking"] = {"agent": target, "sub": m.sub}
-                self.log_msg(target, "USER", "ASK", arg, tid)
-                waiting = True
-            elif cmd == "GIT" and task and task.get("kind") == "help":
-                fb.append("[GIT] Not in a help request: the result goes back to the friend who asked, not to GitHub.")
-            elif cmd == "GIT":
-                sub_cmd, _, rest = arg.partition(":")
-                if sub_cmd.strip().upper() == "CLONE":
-                    url, _, branch = rest.strip().partition(" ")
-                    res = await self._request_clone(tid, target, url.strip(), branch.strip(), m.sub)
-                    if res is None:
-                        fb.append(f"[GIT] Cloning {url.strip()} needs the user's OK; you'll hear back."); waiting = True
-                    else:
-                        fb.append(res)
-                    continue
-                if arg.strip().upper() == "REPOS":
-                    rs = self.ws.repos()
-                    res = "\n".join(f"{'* ' if r['active'] else '  '}{r['name']}  {r['url']}  ({r['branch']})" for r in rs) \
-                        or "No repos in the workspace yet."
-                elif arg.upper() == "STATUS":
-                    res = self.ws.git_status()
-                elif sub_cmd.strip().upper() == "RESOLVE":
-                    path, _, how = rest.rpartition("|")
-                    res = self.ws.resolve_conflict(path.strip(), how.strip().lower())
-                elif arg.upper().replace(" ", "") in ("SYNC", "SYNC:ABORT"):
-                    res = await asyncio.to_thread(self.ws.sync_upstream, arg.upper().endswith("ABORT"))
-                elif sub_cmd.strip().upper() == "PR":
-                    title, _, body = rest.partition("|")
-                    if not title.strip(): fb.append("[GIT ERROR] @GIT:PR:title|description"); continue
-                    res = await self._request_pr(tid, target, title.strip(), body.strip(), m.sub)
-                    if task is not None and res and (u := re.search(r"https://github\.com/\S+/pull/\d+", res)):
-                        task["pr"] = u.group(0)
-                    if res is None:
-                        fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); waiting = True
-                        continue
-                elif sub_cmd.strip().upper() == "COMMIT":
-                    res = await self._ship(task, tid, rest.strip() or f"Goober Swarm: {goal[:60]}")
-                elif sub_cmd.strip().upper() == "ISSUE":
-                    res = await asyncio.to_thread(self.ws.issue_view, rest)
-                elif sub_cmd.strip().upper() == "COMMENT":
-                    num, _, text = rest.partition("|")
-                    res = await asyncio.to_thread(self.ws.issue_comment, num, text)
-                else:
-                    fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
-                              "ISSUE:number, COMMENT:number|text, CLONE:owner/repo or REPOS."); continue
-                self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
-                fb.append(res)
-            elif cmd == "CANCEL":
-                if not task or is_helper: fb.append("[ROUTER] Only the lead cancels parts."); continue
-                gone = []
-                for sid in re.findall(r"s\d+", arg):
-                    s = self._sub(task, sid)
-                    if s and s["status"] in OPEN:
-                        self._set_sub(task, sid, "cancelled", f"cancelled by {target}"); gone.append(sid)
-                self.log_msg(target, "ORCHESTRATOR", "CANCEL", ", ".join(gone) or "nothing to cancel", tid)
-                fb.append(f"[CANCEL] Stopped: {', '.join(gone)}." if gone else "[CANCEL] None of those parts is open.")
-            elif cmd in ("SPLIT", "TO"):
-                if not task or is_helper:
-                    fb.append(f"[ROUTER] Only the lead{' (' + task['lead'] + ')' if task else ''} splits work. "
-                              "Do your part yourself."); continue
-                if cmd == "TO":
-                    if "|" not in arg: continue
-                    peer, brief = [x.strip() for x in arg.split("|", 1)]
-                    peer = peer.upper().lstrip("@")
-                    if not self.agents.get(peer) or peer == target:
-                        fb.append(f"[ROUTER] Unknown teammate '{peer}'."); continue
-                    sid = self._new_sub(task, target, peer, brief)
-                    forced[sid] = peer
-                else:
-                    if not new_subs and (still := self._open_subs(task)):   # once per reply: what's already running
-                        fb.append("[SPLIT] Still running (if you are replacing any, @CANCEL them): " + "; ".join(
-                            f"{s['id']} ({s.get('to') or 'unassigned'}): {' '.join(s['msg'].split())[:80]}" for s in still[:8]))
-                    brief, files = split_brief(arg)
-                    owns = [f.lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
-                    sid = self._new_sub(task, target, "", brief + (f"\nFiles you own: {files}" if files else ""), owns=owns)
-                new_subs.append(sid)
-                routed = True
-            elif cmd == "DONE" and re.match(r"\s*`*@[A-Z]+", arg):
-                # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
-                fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
-                          "(@RUN:cmd), read what comes back, then @DONE with what you found.")
-            elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
-                continue
-            elif cmd == "DONE" and task and self._unbacked_claim(task, target, arg) == "hold":
-                fb.append("[CLAIM CHECK] Your report says the tests pass, but no test run of yours in this task "
-                          "passed (exit 0). @RUN the tests, read the result, then report what really happened.")
-                continue
-            elif cmd == "DONE":
-                if task and self._unbacked_claim(task, target, arg) == "note":
-                    arg += "\n(⚠ unverified: the orchestrator saw no passing test run by this Goober in this task.)"
-                wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
-                if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \
-                        not (s := self._sub(task, m.sub) or {}).get("done_held"):
-                    s["done_held"] = True   # once: a part with nothing to run (docs) may report on its next turn
-                    fb.append("[DONE HELD] You changed files and ran nothing. Check your work first (@RUN the tests, or "
-                              "at least the file), fix what fails, then @DONE with the result.")
-                    continue
-                if looked and task:   # it asked to read/run things in this same turn: see those first
-                    fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
-                              "The results are above: use them, finish what's left, then report with @DONE.")
-                    continue
-                done = True
-                if is_helper and m.sub:
-                    self.log_msg(target, task["lead"], "DONE", arg, tid)
-                    await self._report(task, target, m.sub, "DONE", arg)
-                elif is_lead:
-                    if routed: continue
-                    # the review comes first; shipping follows its approval (an unreviewed commit was the PR)
-                    if not self._open_subs(task) and not self._needs_review(task) and \
-                            (held := await self._ship_before_done(task, tid, arg)):
-                        if held[0]: fb.append(held[0]); done = False; continue
-                        arg = held[1]
-                    if open_ := self._open_subs(task):
-                        self.log_msg("ORCHESTRATOR", target, "SYSTEM",
-                                     f"{target} said DONE, waiting for {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}", tid)
-                    elif self._needs_review(task):
-                        await self._start_review(task, arg)
-                    else:
-                        self.log_msg(target, "USER", "DONE", arg, tid)
-                        self._finish(tid, "DONE", arg)
-                else:
-                    self.log_msg(target, sender, "DONE", arg, tid)
-            elif cmd == "WAIT" or (cmd == "BLOCKED" and task and is_lead and not is_helper and self._open_subs(task)
-                                   and not [c for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "WAIT")]):
-                # a lead waiting for its parts isn't blocked (FIZZ ended task 7 with "@BLOCKED waiting for s1, s3, s5")
-                open_ = [s["id"] for s in self._open_subs(task)] if task else []
-                if open_ and is_lead:
-                    self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(open_)}", tid)
-                else:
-                    fb.append("[WAIT] None of your parts is running: carry on, or @DONE / @BLOCKED.")
-            elif cmd == "BLOCKED":
-                acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
-                if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
-                    fb.append(f"[BLOCKED HELD] You said you're blocked in the same turn as {', '.join(dict.fromkeys(acted)) or 'your edits'}, "
-                              "before their results. They are above: check them (they may have worked). If you're "
-                              "still blocked, say @BLOCKED again with why.")
-                    continue
-                if task and self._tool_hint(tid, target, arg, fb): continue
-                if is_helper and m.sub:
-                    self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
-                    await self._report(task, target, m.sub, "BLOCKED", arg)
-                    done = True
-                else:
-                    self.log_msg(target, sender, "BLOCKED", arg, tid)
-                    if is_lead and not routed: self._finish(tid, "BLOCKED", arg)
+            await self._do_cmd(ctx, cmd, arg)
+        fb, shots, new_subs, forced = ctx.fb, ctx.shots, ctx.new_subs, ctx.forced
+        routed, done, waiting = ctx.routed, ctx.done, ctx.waiting
         if task: self._save(task)
         if new_subs:
             asyncio.create_task(self._assign(tid, new_subs, forced=forced))
