@@ -96,14 +96,35 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual((p.classification, p.verified), (R.FREE_LIMITED, True))
 
     def test_nvidia_nim_is_not_a_free_tier(self):
-        """#44: NIM hosted endpoints are a trial (not production/free tier); Qwen/DeepSeek V4 free endpoints deprecated."""
+        """#44: NIM hosted endpoints are a trial (not production/free tier); prompts may improve NVIDIA models."""
         p = self.reg.providers["nvidia-nim"]
         self.assertEqual((p.verified, p.classification), (False, R.UNKNOWN))
         self.assertIn("NOT a free tier", p.notes)
+        self.assertIn("no Goober", p.notes)
         self.assertIn("NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", p.notes)
+        for section in ("§1.2", "§1.4", "§2.6(a)", "§3.3(iv)"):
+            self.assertIn(section, p.notes)
         self.assertIn("not production", p.notes)
+        self.assertIn("confidential", p.notes)
+        self.assertIn("improve NVIDIA products and services, including AI models", p.notes)
+        self.assertIn("improve NVIDIA products and services, including AI models", p.retention)
+        self.assertIn("help-center-faq.yaml", p.notes)
         self.assertIn("40 RPM", p.notes)
+        self.assertIn("no daily cap stated", p.notes)
         self.assertIn("Deprecated", p.notes)
+        self.assertIn("deprecated 06/11/2026", p.notes)
+        self.assertIn("404", p.notes)
+        self.assertIn("nemotron-3-ultra-550b-a55b", p.notes)
+        self.assertIn("minimax-m3.1-flash", p.notes)
+        self.assertIn("kimi-k3_1-pro", p.notes)
+
+    def test_no_nvidia_nim_model_routes_as_free(self):
+        """#44: the trial's models stay UNKNOWN/unverified, so the scheduler never sends a Goober to them."""
+        nim = [m for m in self.reg.models.values() if m.provider_id == "nvidia-nim"]
+        self.assertTrue(nim)
+        for m in nim:
+            self.assertEqual((m.classification, m.verified), (R.UNKNOWN, False), m.id)
+        self.assertNotIn(R.UNKNOWN, self.reg.routable_classifications())
 
     def test_no_roster_goober_uses_nvidia_nim_as_free(self):
         """#44: no roster Goober may claim the nvidia-nim trial as its free tier."""
