@@ -7,6 +7,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 from db import SwarmDB
 from scrub import Scrubber
 import registry as REG
+import goober_tools
 
 # CSI / OSC / single-char escape sequences
 ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
@@ -170,9 +171,11 @@ def ensure_slim_agent():
                                  "doom_loop": "deny"},
                   "prompt": want["prompt"]}
         _ensure_kilo_agent(goober)
-        if (cfg.get("agent") or {}).get(SLIM_AGENT) == want and cfg["agent"].get(GOOBER_AGENT) == goober: return
+        if (cfg.get("agent") or {}).get(SLIM_AGENT) == want and cfg["agent"].get(GOOBER_AGENT) == goober \
+                and (cfg.get("mcp") or {}).get("goober") == goober_tools.OPENCODE_MCP: return
         cfg.setdefault("agent", {})[SLIM_AGENT] = want
         cfg["agent"][GOOBER_AGENT] = goober
+        cfg.setdefault("mcp", {})["goober"] = goober_tools.OPENCODE_MCP   # the swarm's tools as tool calls (#116)
         OC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         OC_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
     except (OSError, ValueError) as e:
@@ -439,6 +442,7 @@ class AgentState:
     auth_status: str = "UNKNOWN"  # UNKNOWN | READY | NEEDS_AUTH
     talents: str = ""
     turns_used: int = 0
+    turn_env: dict = field(default_factory=dict)   # extra env for the current turn (GOOBER_TURN_TOKEN, #116)
     cooldown_until: float = 0.0
     session_summary: str = ""
     interactive: bool = False
@@ -720,8 +724,8 @@ class AgentManager:
         cmd.append(prompt)
         cmd += self._image_args(a, images)   # after the prompt: -f takes several values
         p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                                                 cwd=cwd, env=self._load_env(), start_new_session=True,
-                                                 limit=64 * 1024 * 1024)
+                                                 cwd=cwd, env={**self._load_env(), **(getattr(a, "turn_env", None) or {})},
+                                                 start_new_session=True, limit=64 * 1024 * 1024)
         a.proc = p
         texts: List[str] = []
         errs: List[str] = []
@@ -1157,7 +1161,7 @@ class AgentManager:
 
     # ---------- headless prompts ----------
     async def run_raw(self, name: str, prompt: str, timeout: int = 180, cwd: Optional[str] = None,
-                      oneshot: bool = False, images=()) -> Tuple[str, str]:
+                      oneshot: bool = False, images=(), extra_env: Optional[dict] = None) -> Tuple[str, str]:
         """Run one prompt. Returns (verdict, cleaned_output); verdict is OK|AUTH|RATE|CONTEXT|ERROR|BUSY|TIMEOUT.
         Agents with a session_cmd use their persistent conversation unless oneshot=True (health pings, probes)."""
         a = self.get(name)
@@ -1167,6 +1171,7 @@ class AgentManager:
         if not self.has_required_env(a):
             return "AUTH", f"{' and '.join(k for k in (a.config.requires_env, a.config.account_env) if k)} must be set"
         prompt = self.with_image_note(a, prompt, images)
+        a.turn_env = dict(extra_env or {})   # (opencode turns) e.g. GOOBER_TURN_TOKEN for the swarm's tools (#116)
         if a.config.logs_prompts:
             # 🔍 its provider keeps prompts: secrets, emails and user names go out as placeholders, come back real
             sc = Scrubber(known=[v for k, v in self.read_env_file().items() if not k.endswith("_MODEL")])
