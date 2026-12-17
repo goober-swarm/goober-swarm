@@ -212,3 +212,15 @@ class ShipBeforeDoneTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PolicyQuietTests(unittest.IsolatedAsyncioTestCase):
+    async def test_policy_checks_stay_out_of_the_task(self):
+        """Each tool call logged "POLICY … observational deny" into the task: noise that read as a refusal."""
+        async with Harness(scripts={"BLOOP": ["@RUN:true"]}) as h:
+            h.swarm.settings["run_mode"] = "all"
+            with mock.patch.dict("os.environ", {"GOOBER_POLICY_LOG": str(h.repo.parent / "policy.jsonl")}):
+                tid = h.task()
+                await h.handle(tid, "BLOOP", "do it")
+            self.assertEqual(h.messages(kind="POLICY"), [])
+            self.assertTrue(h.messages(kind="RUN"))
