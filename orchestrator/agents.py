@@ -299,6 +299,28 @@ ROSTER = [
        auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
                  "then an API token with Workers AI permission. On the Workers Free plan nothing is ever billed.",
        avatar="Original mascot: orange cloud-puff otter surfing a lightning bolt"),
+    # --- Groq free plan (#43, checked 2026-12-17): https://console.groq.com/docs/rate-limits lists
+    # openai/gpt-oss-120b, openai/gpt-oss-20b and qwen/qwen3.8-27b at 10 RPM / 100 RPD / 8K TPM /
+    # 200K TPD each; the 8K TPM cap is why they run slim (SLIM_PREFIXES). llama-3.1-8b-instant and
+    # MiniMax M2.7 are Enterprise/Contact Sales per https://console.groq.com/docs/models, not free. ---
+    oc("FROB", "OpenCode · Groq GPT-OSS 20B" + LOGS, "Fast lane: quick drafts, triage & simple edits (Groq GPT-OSS 20B)",
+       "groq/openai/gpt-oss-20b", provider_id="groq", role="spark",
+       requires_env="GROQ_API_KEY", key_only=True, tier="free tier", logs_prompts=True,
+       tier_note="Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD — the 8K tokens/minute cap is why it runs slim (console.groq.com/docs/rate-limits)",
+       auth_hint="Paste a Groq API key (free: console.groq.com, API keys). This Goober only ever uses its free-plan model above; over the daily cap its requests fail rather than bill.",
+       avatar="Original mascot: tiny green frog on a skateboard with a stopwatch"),
+    oc("GROMP", "OpenCode · Groq GPT-OSS 120B" + LOGS, "Strong lane: hard reasoning & architecture on Groq GPT-OSS 120B",
+       "groq/openai/gpt-oss-120b", provider_id="groq", role="atlas",
+       requires_env="GROQ_API_KEY", key_only=True, tier="free tier", logs_prompts=True,
+       tier_note="Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD — the 8K tokens/minute cap is why it runs slim (console.groq.com/docs/rate-limits)",
+       auth_hint="Paste a Groq API key (free: console.groq.com, API keys). This Goober only ever uses its free-plan model above; over the daily cap its requests fail rather than bill.",
+       avatar="Original mascot: huge navy toad juggling lightning bolts"),
+    oc("QUORB", "OpenCode · Groq Qwen 3.8 27B" + LOGS, "Coding & refactors on Groq Qwen 3.8 27B",
+       "groq/qwen/qwen3.8-27b", provider_id="groq", role="forge",
+       requires_env="GROQ_API_KEY", key_only=True, tier="free tier", logs_prompts=True,
+       tier_note="Groq free plan: 10 RPM, 100 RPD, 8K TPM, 200K TPD — the 8K tokens/minute cap is why it runs slim (console.groq.com/docs/rate-limits)",
+       auth_hint="Paste a Groq API key (free: console.groq.com, API keys). This Goober only ever uses its free-plan model above; over the daily cap its requests fail rather than bill.",
+       avatar="Original mascot: purple quokka with a soldering iron"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:

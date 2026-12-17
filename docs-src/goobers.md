@@ -23,12 +23,13 @@ Free tiers change often (this list was checked in December 2026). The provider's
 In **🧰 Swarm tools → Saved keys & models**, pick a Goober and enter a model id (saved as `<NAME>_MODEL`, for example `SPLAT_MODEL=opencode/hy4-flash-free`) to give a Goober a different
 model. If an OpenCode free model rotates out of the pool, the Goober automatically falls back to the next free one.
 
-**Groq's free tier** works too: save a `GROQ_API_KEY` (free at console.groq.com), then set for example
-`FIZZ_MODEL=groq/openai/gpt-oss-120b`. Groq's free tier allows only 6,000–8,000 tokens a minute, less than OpenCode's
-own instructions and tool list (12,000–16,000), so Groq models run as a slim OpenCode agent (`goober-slim`: a short
-prompt, no OpenCode tools; the swarm adds it to `~/.config/opencode/opencode.json`). The Goober loses nothing: it works
-through the swarm's own commands (`@READ`, `@WRITE`, `@RUN`). A big task can still go over the minute's limit: the
-swarm then treats it like any rate limit and gives the work to another Goober.
+**Groq's free tier** works too: save a `GROQ_API_KEY` (free at console.groq.com). Groq's free plan now has three
+dedicated Goobers — **FROB**, **GROMP** and **QUORB** — each limited to 10 RPM / 100 RPD / 8K TPM / 200K TPD
+(per [Groq's rate limits](https://console.groq.com/docs/rate-limits)). That 8K tokens/minute cap is less than
+OpenCode's own instructions and tool list (12,000–16,000), so Groq models run as a slim OpenCode agent
+(`goober-slim`: a short prompt, no OpenCode tools; the swarm adds it to `~/.config/opencode/opencode.json`). The
+Goober loses nothing: it works through the swarm's own commands (`@READ`, `@WRITE`, `@RUN`). A big task can still go
+over the minute's limit: the swarm then treats it like any rate limit and gives the work to another Goober.
 
 ## Adding a Goober {#adding}
 
