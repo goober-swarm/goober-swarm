@@ -350,6 +350,23 @@ def split_brief(arg: str) -> Tuple[str, str]:
     return arg.strip(), ""
 
 
+MODES = ("solo", "team", "swarm")
+ITEM_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S", re.MULTILINE)
+PATH_RE = re.compile(r"[\w./-]+\.[a-z]{1,5}\b")
+
+
+def choose_mode(goal: str) -> str:
+    """How a task is run, from the goal's shape (swarms' SwarmRouter, Antigravity's modes, and the frontier advice to
+    use the least orchestration that works): "swarm" when it lists several independent items (one part each, at
+    once), "solo" when it is plainly small (the lead just does it), else "team" (lead + parts as needed)."""
+    g = goal or ""
+    if len(ITEM_RE.findall(g)) >= 3: return "swarm"
+    if len(g) <= 200 and len(set(PATH_RE.findall(g))) <= 1 and g.count("\n") <= 2 and \
+            not re.search(r"\b(and also|then|all|every|each|across|refactor|audit|review|feature|redesign)\b", g, re.I):
+        return "solo"
+    return "team"
+
+
 def split_search(arg: str):
     """'regex|*.py' -> (regex, '*.py'). A '|' is also regex alternation ('foo|bar'), so the last part is a glob only if
     it looks like one: has a * or a /, or is a dotted file name."""
@@ -1023,7 +1040,7 @@ class SwarmOrchestrator:
         """Lead write budget: the lead delegates the building. Files it already changed, and files parts changed
         (integrating and fixing them is its job), are free; new ones count. Unlimited when nobody else could take a
         part, and outside work tasks."""
-        if task.get("kind") not in ("work", "demo"): return True
+        if task.get("kind") not in ("work", "demo") or task.get("mode") == "solo": return True
         path = path.strip().lstrip("./")
         mine = task.setdefault("lead_writes", [])
         if path in mine or path in task.get("files", []): return True
@@ -1247,7 +1264,13 @@ class SwarmOrchestrator:
                     and n not in self._not_for(task)]
             team_line = (f"Teammates who can take parts now: {len(team)} ({', '.join(team[:12])}{', ...' if len(team) > 12 else ''}).\n"
                          if team else "No teammates are available right now: do the work yourself.\n")
-            return (base + "You are the LEAD for this goal. You plan, delegate, review and integrate; your teammates do most\n"
+            mode = task.get("mode", "team")
+            mode_line = ("MODE solo: this goal looks small. Do it yourself, now; @SPLIT only if it turns out bigger than it looks.\n"
+                         if mode == "solo" else
+                         "MODE swarm: the goal lists several independent items. In THIS turn, give each item its own part with\n"
+                         "@SPLIT (after:sN for an item that needs another's result), then @WAIT and integrate their reports.\n"
+                         if mode == "swarm" else "")
+            return (base + mode_line + "You are the LEAD for this goal. You plan, delegate, review and integrate; your teammates do most\n"
                     "of the building, in parallel. That is the point of a swarm.\n"
                     + team_line +
                     "How to work:\n"
@@ -1416,6 +1439,7 @@ class SwarmOrchestrator:
 
     def _new_task(self, goal: str, lead: str, kind: str = "work", **extra) -> dict:
         tid = f"task-{int(time.time() * 1000)}"
+        if kind in ("work", "demo") and extra.get("mode") not in MODES: extra["mode"] = choose_mode(goal)
         t = {"id": tid, "goal": goal, "lead": lead, "status": "RUNNING", "steps": 0, "result": "", "created_at": time.time(),
              "opened_at": time.time(), "opened_steps": 0, "leads": [lead] if lead else [],
              "subtasks": [], "active": [], "finished_at": None, "kind": kind, "files": [], **extra}
