@@ -1836,9 +1836,18 @@ class SwarmOrchestrator:
         _, stat = self.ws._git(["diff", "--stat"] + args)
         _, diff = self.ws._git(["diff"] + args)
         _, new = self.ws._git(["ls-files", "--others", "--exclude-standard"] + args)
+        what = "uncommitted changes"
+        if not diff.strip() and not new.strip():   # all committed: show what the task's branch changed (a reviewer of
+            # pushed work got "no changes" and blocked, task for #44)
+            base = next((b for b in ("origin/main", "origin/master", "origin/HEAD")
+                         if self.ws._git(["rev-parse", "--verify", "--quiet", b])[0] == 0), "")
+            if base and self.ws._git(["rev-list", "--count", f"{base}..HEAD"])[1].strip() not in ("", "0"):
+                _, stat = self.ws._git(["diff", "--stat", f"{base}...HEAD"] + args)
+                _, diff = self.ws._git(["diff", f"{base}...HEAD"] + args)
+                what = f"committed on this branch since {base} (nothing uncommitted)"
         if len(diff) > 12000: diff = diff[:12000] + "\n…[truncated; @DIFF:path for one file]"
         self.log_msg(agent, "ORCHESTRATOR", "DIFF", (stat.splitlines() or ["no changes"])[-1], tid)
-        return f"DIFF {path.strip() or '(repo)'}\n{BT3}diff\n{stat}\n{diff or '(no changes to tracked files)'}\n{BT3}" + \
+        return f"DIFF {path.strip() or '(repo)'}: {what}\n{BT3}diff\n{stat}\n{diff or '(no changes to tracked files)'}\n{BT3}" + \
             (f"\nNew, untracked files:\n{new}" if new.strip() else "")
 
     async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
