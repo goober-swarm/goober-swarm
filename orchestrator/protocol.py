@@ -127,6 +127,7 @@ LEAD_READ_BUDGET = 6
 LEAD_WRITE_BUDGET = 4
 TURN_IDLE = 180          # seconds a work turn may go without output (agents.run_raw's timeout)…
 TURN_MINUTES = TURN_IDLE * 4 // 60   # …and about how long it may run in all (agents.HARD_FACTOR): told to the Goobers
+SLOW_COOLDOWN = 1200     # seconds a Goober whose turn went quiet is picked only when nobody better is free
 MAX_SALVAGE = 2          # timed-out turns per Goober per task whose complete tags are still applied
 SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)   # never from a cut-off reply
 LOOK_TURNS_NUDGE = 8     # turns in a row of only looking (read/search/run…) before a Goober is told to act
@@ -671,6 +672,8 @@ class SwarmOrchestrator:
         s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a"}.get(verdict, "e"))[-10:]
         oks = [t for t in s.get("oks", []) if now - t < 86400] + ([now] if verdict == "OK" else [])
         s["oks"] = oks[-600:]
+        if verdict == "TIMEOUT": s["timeout_at"] = now
+        elif verdict == "OK": s.pop("timeout_at", None)
         if verdict == "RATE":
             s["limit_at"] = now
             if len(oks) >= 3: s["limit_ok"] = len(oks)   # fewer: the provider was busy, not our quota used up
@@ -799,7 +802,13 @@ class SwarmOrchestrator:
         rate_limited = self._provider_rate_limited(name)
         return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
                 + 0.2 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0)
-                - (0.6 if rate_limited else 0) - (1.0 if paid else 0))
+                - (0.6 if rate_limited else 0) - (0.5 if self._slow_now(name) else 0) - (1.0 if paid else 0))
+
+    def _slow_now(self, name: str, now: Optional[float] = None) -> bool:
+        """Its last turn went quiet (a free pool queued or overloaded) in the past SLOW_COOLDOWN seconds. In the #44
+        test run five reroutes in a row each waited out a 3-minute silence; a Goober that just did that is tried last."""
+        at = self.stats.get(name, {}).get("timeout_at")
+        return bool(at) and (now or time.time()) - at < SLOW_COOLDOWN
 
     def _load(self, name: str) -> int:
         """How much this Goober has on its plate: its open parts in live tasks, plus a turn running now."""
