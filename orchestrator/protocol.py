@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, selfdev, task_sandbox, websearch
+import browser, selfdev, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -321,6 +321,7 @@ def tags_help(role: str = "lead") -> str:
 
 REVIEW_BRIEF = """Review the work on this goal before it is marked done.
 Files changed: {files}
+Verify gate (the repo's own checks, run by the orchestrator; facts, not claims): {gate}
 The lead's report: {report}
 1. Is EVERYTHING the goal asks for done (every step it names: tests run, commit, pull request, ...)? Check, don't
    trust the report: @GIT:STATUS, @DIFF, and @READ the changed files.
@@ -2280,6 +2281,10 @@ class SwarmOrchestrator:
                 await self._report(task, target, m.sub, "DONE", arg)
             elif is_lead:
                 if ctx.routed: return
+                if not self._open_subs(task):   # #120: the repo's own tests decide first, then a reviewer
+                    hold, note = await self._verify_gate(task, tid)
+                    if hold: fb.append(hold); ctx.done = False; return
+                    if note: arg += f"\n\n{note}"
                 # the review comes first; shipping follows its approval (an unreviewed commit was the PR)
                 if not self._open_subs(task) and not self._needs_review(task) and \
                         (held := await self._ship_before_done(task, tid, arg)):
@@ -2545,6 +2550,41 @@ class SwarmOrchestrator:
         return (f"[DONE HELD] Committing your work failed, so nothing reached GitHub:\n{res}\nFix it, then "
                 "@GIT:COMMIT:message and @DONE.", "")
 
+    # ---------- the verify gate (#120) ----------
+    async def _verify_gate(self, task: dict, tid: str) -> Tuple[str, str]:
+        """Run the repo's own checks (verify.checks_for) on a task with changed files when its lead says @DONE.
+        Returns (hold, note): hold = why the @DONE is held (red, up to verify.MAX_HOLDS times); note = a line for the
+        report (skipped, or still red after that). Green: ("", "") and the summary goes to the reviewer."""
+        if task.get("kind") not in ("work", "demo") or not task.get("files"): return "", ""
+        if self.settings.get("run_mode") == "off":
+            return "", "(Verify gate skipped: running commands is turned off.)"
+        checks = verify.checks_for(self.ws.active_repo)
+        if not checks:
+            task["verify_summary"] = "no tests found to run"
+            return "", ""
+        if self.settings.get("run_mode") != "all" and (no := [c for _, c in checks if not self.run_allowed(c)]):
+            # run mode "ask": the gate runs only commands the person allowed (it never asks for itself)
+            task["verify_summary"] = "skipped: not allowed to run " + ", ".join(f"`{c}`" for c in no)
+            return "", ""
+        results = []
+        for name, cmd in checks:
+            out = await self._run(cmd, tid)
+            results.append((name, cmd, out))
+            if not verify.passed(out): break
+        text = verify.summary(results)
+        task["verify_summary"] = text
+        if verify.passed(results[-1][2]):
+            task.setdefault("ran_ok", {})[task["lead"]] = True
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✅ Verify gate passed:\n{text}", tid)
+            return "", ""
+        self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
+        n = task["verify_held"] = task.get("verify_held", 0) + 1
+        tail = results[-1][2][-3000:]
+        if n <= verify.MAX_HOLDS:
+            return (f"[VERIFY FAILED] Before this task can be done, the repo's own checks must pass. They didn't:\n"
+                    f"{text}\n{tail}\nFix what fails (or @SPLIT the fix), then @DONE again.", "")
+        return "", f"⚠ Verify gate still failing after {verify.MAX_HOLDS} tries:\n{text}"
+
     # ---------- review before done ----------
     def _needs_review(self, task: dict) -> bool:
         return (self.settings["review"] and task.get("kind") in ("work", "demo") and bool(task.get("files"))
@@ -2552,7 +2592,7 @@ class SwarmOrchestrator:
 
     async def _start_review(self, task: dict, summary: str):
         task["reviewed"], task["pending_done"] = True, summary
-        sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:]), report=" ".join(summary.split())[:1200]), review=True)
+        sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:]), gate=task.get("verify_summary") or "not run", report=" ".join(summary.split())[:1200]), review=True)
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🔍 {task['lead']} says done; a second Goober reviews first ({sid}).",
                      task["id"])
         await self._assign(task["id"], [sid])
