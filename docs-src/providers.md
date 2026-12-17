@@ -229,7 +229,7 @@ leads, not promises; each registry note records its source and what to verify):
 - **Cloudflare Workers AI** — `@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
   `@cf/zai-org/glm-4.7-flash` under the 10k-neurons/day free allocation (the largest `@cf/zai-org/glm-5.x`
   models are excluded from it).
-- **NVIDIA NIM** — `moonshotai/kimi-k2-thinking`, `z-ai/glm4.7`; quotas are unpublished and per-model.
+- **NVIDIA NIM** — `moonshotai/kimi-k2-thinking`, `z-ai/glm4.7`; quotas unpublished and per-model. **Not used as a free tier:** NVIDIA's API Trial Terms limit hosted NIM endpoints to internal testing/evaluation, not production ([NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) §1.2, §1.4), and the Qwen3-Coder-480B and DeepSeek V4 free endpoints show "Deprecated" on build.nvidia.com. NVIDIA's Help Center FAQ states up to 40 RPM for most models with no daily cap stated — that is a trial rate limit, not a free tier, so no Goober runs on nvidia-nim (issue #44).
 - **OVHcloud AI Endpoints** — `gpt-oss-120b`, `Meta-Llama-3_3-70B-Instruct` in the anonymous 2 RPM/IP
   sandbox; keyed access is paid.
 - **Google AI Studio** — `gemini-flash-latest` (ranked the top free model by the Janus list),
@@ -240,8 +240,7 @@ leads, not promises; each registry note records its source and what to verify):
   tier (2.3), so it stays `UNKNOWN`.
 
 Conflicting claims found across the links, recorded so nobody trusts the stale ones: Cerebras is now
-trial-only ($5/30 days, card required) per two of the lists; NVIDIA NIM quota figures differ between
-"40 req/min" and "1000 req/month"; one list's "Groq 14,400 req/day" for `llama-3.1-8b-instant`
+trial-only ($5/30 days, card required) per two of the lists; NVIDIA NIM's hosted endpoints are a trial under its API Trial Terms (§1.2, §1.4: internal testing/evaluation only, not production — https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf), not a free tier; its FAQ states up to 40 RPM for most models with no daily cap stated, and per-model quotas are unpublished; one list's "Groq 14,400 req/day" for `llama-3.1-8b-instant`
 contradicts Groq's documented limits above (100 RPD for the three free models; that model is Enterprise)
 and was discarded. Free tiers also come with strings attached (prompt-logging on free
 lanes, non-commercial clauses) — the registry's `logs_prompts` flag and candidate notes carry those.
