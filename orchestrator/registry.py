@@ -170,11 +170,20 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
        notes="Workers Free: 10,000 Neurons/day, reset 00:00 UTC; over the cap requests fail, nothing billed. Large "
              "models (e.g. glm-5.3-flash) need Workers Paid. Also needs CLOUDFLARE_ACCOUNT_ID (checked 2026-12-10, #40)."),
     _p("nvidia-nim", "NVIDIA NIM", endpoint="https://integrate.api.nvidia.com", docs_url="https://docs.nvidia.com/nim/",
-       notes="CANDIDATE: NOT a free tier — NVIDIA's API Trial Terms (https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf "
-              "§1.2, §1.4) limit hosted endpoints to internal testing/evaluation, not production, and mention trial credits. "
-              "Help Center FAQ (https://build.nvidia.com/api/runtime/content/help-center-faq.yaml): up to 40 RPM for most models, "
-              "personal limit in dashboard, no daily cap stated. Qwen3-Coder-480B and DeepSeek V4 family free endpoints show "
-              "'Deprecated' on build.nvidia.com — verify before any Goober (#44)."),
+       retention="API Trial Terms §3.3(iv): User Content and Generated Content collected to improve NVIDIA products and services, including AI models",
+       notes="CANDIDATE: NOT a free tier — no Goober (#44, checked 2026-12-17). NVIDIA's API Trial Terms "
+             "(https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) "
+             "§1.2 allow access for 'limited trial purposes only and without use of the API Service or Generated Content in production'; "
+             "§1.4: absent a paid Subscription, 'you may only use the API Service for internal testing and evaluation purposes, "
+             "not production'. §2.6(a) forbids confidential, controlled, sensitive or personal data in prompts. "
+             "§3.3(iv) says User Content and Generated Content are collected 'to improve NVIDIA products and services, including AI models' "
+             "(§2.3's end-of-session no-store rule excepts §2.4 fine-tuning/§3.3 logging). Help Center FAQ "
+             "(https://build.nvidia.com/api/runtime/content/help-center-faq.yaml): 'free to prototype with', up to 40 RPM for most models, "
+             "personal limit in dashboard, no daily cap stated, no per-token billing. Model pages: qwen/qwen3-coder-480b-a35b-instruct "
+             "is Deprecated (API deprecated 06/11/2026); deepseek-ai/deepseek-v4, deepseek-ai/deepseek-v4.1 and mistralai/devstral-24b "
+             "are 404; nvidia/nemotron-3-ultra-550b-a55b (1M ctx), minimaxai/minimax-m3.1-flash and moonshotai/kimi-k3_1-pro "
+             "(1M ctx, agentic coding) are live Free Endpoint prototypes. Verdict: the trial terms bar production use and use prompts "
+             "to improve NVIDIA models, so no Goober."),
     _p("sambanova", "SambaNova Cloud", endpoint="https://api.sambanova.ai", docs_url="https://docs.sambanova.ai/cloud/",
        notes="CANDIDATE: verify free tier."),
     _p("cohere", "Cohere", endpoint="https://api.cohere.com", docs_url="https://docs.cohere.com/",

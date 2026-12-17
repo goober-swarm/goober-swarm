@@ -105,7 +105,7 @@ sanitized, every entry `UNKNOWN` and unverified), but nothing calls them yet:
   that support `generateContent` are kept.
 - **Cloudflare Workers AI** (#24): `…/accounts/{id}/ai/models/search?task=Text Generation`, needs
   `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
-- **NVIDIA NIM** (#25): `integrate.api.nvidia.com/v1/models`. Hosted NIM is for prototyping and development only.
+- **NVIDIA NIM** (#25): `integrate.api.nvidia.com/v1/models`. Hosted NIM is a trial for prototyping/evaluation only, not a free tier (#44; see below).
 
 Community free-model lists (the #7 links) go through `community_leads.py` (#26): it reads Janus `free-models.json`
 and Free-LLM `catalog.json`. Each entry becomes a **lead** that is never verified or classified, keeps its source
@@ -196,6 +196,20 @@ model list, keyless, no prompts sent) found two rotations and four new free mode
 GLM-5.3-Flash is paid on Z.AI and needs Workers Paid on Cloudflare. NVIDIA lists it only as a trial. Community
 "free GLM-5.3-Flash" gateways (AxForge, Gonka, Runcrate, LLM7, Perch) couldn't be confirmed from their own sites,
 so they stay unverified leads.
+
+**NVIDIA NIM (#44) — not added.** The hosted `integrate.api.nvidia.com` endpoints are a trial, not a free tier. NVIDIA's
+[API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+§1.2 grant access "for limited trial purposes only and without use of the API Service or Generated Content in production", and
+§1.4 allows only "internal testing and evaluation purposes, not in production" without a paid Subscription. §2.6(a) forbids
+putting confidential, controlled, sensitive or personal data in prompts, and §3.3(iv) says User Content and Generated
+Content are collected "to improve NVIDIA products and services, including AI models" (§2.3's no-store-at-end-of-session rule
+excepts §2.4 fine-tuning and §3.3 logging). The
+[Help Center FAQ](https://build.nvidia.com/api/runtime/content/help-center-faq.yaml) calls the endpoints "free to prototype
+with", up to 40 RPM for most models, personal limit in the dashboard, no daily cap stated, no per-token billing. Model pages
+checked 2026-12-17: `qwen/qwen3-coder-480b-a35b-instruct` is Deprecated (API deprecated 06/11/2026); `deepseek-ai/deepseek-v4`,
+`deepseek-ai/deepseek-v4.1` and `mistralai/devstral-24b` are 404; `nvidia/nemotron-3-ultra-550b-a55b` (1M context),
+`minimaxai/minimax-m3.1-flash` and `moonshotai/kimi-k3_1-pro` (1M context, agentic coding) are live Free Endpoint prototypes.
+Verdict: no Goober; `nvidia-nim` stays an unverified `UNKNOWN` candidate with the terms and prompt-use note in the registry.
 
 🔍 marks models that are free for a limited time or say they retain prompts. Those Goobers get scrubbed prompts and
 are kept off help tasks, like the earlier stealth models. None of the new Goobers has run a live turn yet: the first
