@@ -1882,6 +1882,8 @@ function taskCard(t, d, full) {
     cnt('queued') ? `○ ${cnt('queued')} queued` : '',
     cnt('blocked') ? `<span style="color:#f85149">✗ ${cnt('blocked')} blocked</span>` : '',
     (t.files || []).length ? `📄 ${t.files.length} file${t.files.length > 1 ? 's' : ''}` : '',
+    t.usage && t.usage.tokens ? `<span title="tokens the Goobers' CLIs reported for this task">🪙 ${t.usage.tokens.toLocaleString()} tokens</span>` : '',
+    cnt('cancelled') ? `<span class="meta">⊘ ${cnt('cancelled')} cancelled</span>` : '',
     `⏱ ${dur}`,
     run && act.length ? `<span class="working">${faces(act, 6)} working${!d.enabled ? ' (swarm OFF)' : ''}</span>` : '',
     t.phase ? `<span class="working">🗳 ${esc(t.phase)}…</span>` : '',

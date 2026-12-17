@@ -1748,6 +1748,17 @@ class SwarmOrchestrator:
         return bool(self.turn_tools and name in (self.settings.get("tool_goobers") or [])
                     and a and getattr(a.config, "oc_session", False))
 
+    def _add_usage(self, task: dict, name: str, sid: str, secs: float, tokens: int):
+        """Per-task and per-part usage (#121, after Strands' accumulated_usage): turns, seconds and tokens (when the
+        CLI reports them), in total and per Goober."""
+        def add(u: dict):
+            u["turns"] = u.get("turns", 0) + 1
+            u["secs"] = round(u.get("secs", 0) + secs, 1)
+            u["tokens"] = u.get("tokens", 0) + int(tokens)
+        add(task.setdefault("usage", {}))
+        add(task["usage"].setdefault("by", {}).setdefault(name, {}))
+        if sid and (sub := self._sub(task, sid)) is not None: add(sub.setdefault("usage", {}))
+
     @staticmethod
     def _note_lead(task: dict, lead: str):
         leads = task.setdefault("leads", [])
@@ -2384,6 +2395,7 @@ class SwarmOrchestrator:
         self._stat(target, streak=0 if ok else self.stats.get(target, {}).get("streak", 0) + 1)
         if task:
             task["steps"] += 1
+            self._add_usage(task, target, m.sub, time.time() - t0, getattr(a, "last_tokens", 0) or 0)
             self._save(task)
         if task and task["status"] == "CANCELLED": return
         if task and self._limit_hit(task): return
