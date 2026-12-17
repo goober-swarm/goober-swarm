@@ -130,7 +130,7 @@ _mcp_server: Optional[uvicorn.Server] = None
 # which the swarm puts in that turn's CLI environment; anything else gets an error, never a tool run.
 gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is. They do what the "
                                           "@ tags do: read, search, diff, run, edit, write, fetch, web, split, to, "
-                                          "cancel, wait, ask, done, blocked.")
+                                          "cancel, wait, ask, note, done, blocked.")
 
 
 async def _gcall(ctx: Context, tool: str, **args) -> str:
@@ -195,6 +195,11 @@ async def gt_cancel(parts: str, ctx: Context) -> str:
 @gtools.tool(name="wait", description=goober_tools.TOOLS["wait"][0])
 async def gt_wait(ctx: Context) -> str:
     return await _gcall(ctx, "wait")
+
+
+@gtools.tool(name="note", description=goober_tools.TOOLS["note"][0])
+async def gt_note(kind: str, text: str, ctx: Context) -> str:
+    return await _gcall(ctx, "note", kind=kind, text=text)
 
 
 @gtools.tool(name="ask", description=goober_tools.TOOLS["ask"][0])

@@ -45,7 +45,7 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           r"\b(?:contents?|results?|output|files?)\b", re.I)
 # The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
 # used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED)"
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|DONE|BLOCKED)"
                     r"(?::[ \t]*|[ \t]*$)(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
@@ -185,9 +185,12 @@ TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
                "minutes": 240}        # wall-clock minutes, paused time included
 TOOLS_NOTE = ("\nTOOLS: you also have the swarm's tools as real tool calls (goober_read, goober_search, goober_diff, "
               "goober_run, goober_edit, goober_write, goober_fetch, goober_web, goober_split, goober_to, goober_cancel, "
-              "goober_wait, goober_ask, goober_done, goober_blocked). Prefer them to the @ tags: they do the same, and "
+              "goober_wait, goober_ask, goober_note, goober_done, goober_blocked). Prefer them to the @ tags: they do the same, and "
               "read/run/edit results come back straight away. done, blocked, split and wait apply when your turn ends.\n")
 REVIEW_ROUNDS = 2         # reviews that don't approve before a task may finish marked "not approved" (#103)
+LEDGER_KINDS = ("finding", "decision", "interface", "blocker", "progress", "result")
+LEDGER_MAX = 40           # entries kept per task (#118); the prompt shows the newest that fit LEDGER_CHARS
+LEDGER_CHARS = 3500
 HANDOFF_WINDOW = 8        # the last this-many leads (each a handoff)…
 HANDOFF_MIN_UNIQUE = 3    # …among fewer than this many Goobers is ping-pong: the lead bounces between two
 CLAIM_RE = re.compile(r"\b(?:all\s+)?(?:unit\s+)?tests?\s+(?:now\s+|all\s+)?(?:pass(?:es|ed|ing)?|green|succeed)|"
@@ -233,6 +236,9 @@ TAG_LINES = [
             "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)  or\n"
             "    @GIT:ISSUE:47  (a GitHub issue of this repo, with its comments)  or\n"
             "    @GIT:COMMENT:47|text  (comment on an issue or pull request of Goober Swarm itself)"),
+    ("all", "  @NOTE:kind|text        add to the task's shared ledger, which every teammate sees: kind = finding,\n"
+            "                        decision, interface (names/formats parts share), blocker or progress (the lead's\n"
+            "                        running note of what is done and what is left; a new lead starts from it)"),
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
 ]
@@ -1244,7 +1250,7 @@ class SwarmOrchestrator:
                     "  integrate, fix, or @SPLIT a follow-up part with exactly what is missing.\n"
                     "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
                     "  and every part has reported back.\n"
-                    + tags_help("lead")
+                    + tags_help("lead") + self.ledger_text(task)
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
@@ -1256,7 +1262,7 @@ class SwarmOrchestrator:
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 f"Every turn has a time limit (about {TURN_MINUTES} minutes): a step or two per turn, not everything at once.\n"
-                + tags_help("helper")
+                + tags_help("helper") + self.ledger_text(task)
                 + f"OVERALL GOAL (do only your part, but its rules and limits apply to you too): {m.goal}\n"
                   f"YOUR PART:\n{brief}{latest}")
 
@@ -1779,7 +1785,9 @@ class SwarmOrchestrator:
                 body = (f"[HANDOFF] You take over as LEAD from {m.target}, who {why}. Its finished work is in the repo "
                         f"(@DIFF to see it) and in the story above: keep it, don't redo it."
                         + (f" Parts still running for this task: {running}; their reports come to you." if running else "")
-                        + " Plan what is left and hand sizeable parts to teammates with @SPLIT.\n" + body)
+                        + " Start from the TASK LEDGER (its progress note says what is done and left). Plan what is left, hand"
+                        " sizeable parts to teammates with @SPLIT, and keep the progress note current with"
+                        " @NOTE:progress|….\n" + body)
         if s := self._sub(task, m.sub): s["to"] = alt
         self._save(task)
         await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
@@ -1791,6 +1799,35 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         return bool(self.turn_tools and name in (self.settings.get("tool_goobers") or [])
                     and a and getattr(a.config, "oc_session", False))
+
+    # ---------- the task ledger (#118): Strands' shared context, Antigravity's board, Magentic's task ledger ----------
+    @staticmethod
+    def note(task: dict, by: str, kind: str, text: str) -> str:
+        """Add an entry to the task's ledger. A new "progress" note replaces the old one (one running note)."""
+        kind = (kind or "finding").strip().lower()
+        if kind not in LEDGER_KINDS: kind = "finding"
+        text = " ".join((text or "").split())[:400]
+        if not text: return "[NOTE ERROR] Empty note: @NOTE:kind|text"
+        led = task.setdefault("ledger", [])
+        if kind == "progress": led[:] = [e for e in led if e["kind"] != "progress"]
+        led.append({"by": by, "kind": kind, "text": text, "at": round(time.time())})
+        del led[:-LEDGER_MAX]
+        return f"[NOTE OK] Added to the task ledger ({kind})."
+
+    @staticmethod
+    def ledger_text(task: Optional[dict]) -> str:
+        """The ledger for a prompt: the progress note first, then the newest entries that fit."""
+        led = (task or {}).get("ledger") or []
+        if not led: return ""
+        prog = [e for e in led if e["kind"] == "progress"]
+        rows, size = [], 0
+        for e in reversed([e for e in led if e["kind"] != "progress"]):
+            line = f"- [{e['kind']}] {e['by']}: {e['text']}"
+            if size + len(line) > LEDGER_CHARS: break
+            rows.append(line); size += len(line)
+        head = f"Progress (by {prog[-1]['by']}): {prog[-1]['text']}\n" if prog else ""
+        return ("TASK LEDGER (shared notes everyone on this task sees; add with @NOTE:kind|text):\n" + head
+                + "\n".join(reversed(rows)) + "\n")
 
     def _add_usage(self, task: dict, name: str, sid: str, secs: float, tokens: int):
         """Per-task and per-part usage (#121, after Strands' accumulated_usage): turns, seconds and tokens (when the
@@ -2233,6 +2270,13 @@ class SwarmOrchestrator:
             res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
             if res is None: ctx.waiting = True
             else: fb.append(res)
+        elif cmd == "NOTE":
+            if not task: fb.append("[ROUTER] @NOTE works inside a task."); return
+            kind, sep, text = arg.partition("|")
+            if not sep or kind.strip().lower() not in LEDGER_KINDS: kind, text = "finding", arg
+            res = self.note(task, target, kind, text)
+            self.log_msg(target, "ORCHESTRATOR", "NOTE", f"{kind.strip().lower()}: {' '.join(text.split())[:300]}", tid)
+            fb.append(res)
         elif cmd == "ASK":
             if not task: fb.append("[ROUTER] @ASK works inside a task."); return
             task["asking"] = {"agent": target, "sub": m.sub}
@@ -2536,7 +2580,7 @@ class SwarmOrchestrator:
                 fb.append(f"[FOCUS] {n} turns of looking and no change yet. Stop investigating. This turn: @EDIT/@WRITE the "
                           "fix, or @DONE with your findings and the exact change you recommend, or @BLOCKED with why.")
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
-        needs_turn = any(not x.startswith("[FS OK]") for x in fb)
+        needs_turn = any(not x.startswith(("[FS OK]", "[NOTE OK]")) for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):
             await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._results(fb), m.sub, images=tuple(shots[-6:])))
         elif not (fb or routed or done or waiting):  # free-form answer with no tags
@@ -2665,6 +2709,8 @@ class SwarmOrchestrator:
         if (self._sub(task, sid) or {}).get("status") == "cancelled": return   # the lead stopped it: ignore late reports
         self._set_sub(task, sid, "done" if kind == "DONE" else "blocked", text)
         sub = self._sub(task, sid) or {}
+        if helper != "ORCHESTRATOR" and not sub.get("review"):   # every part sees what the others found and built
+            self.note(task, helper, "result" if kind == "DONE" else "blocker", f"{sid}: {text}")
         if sub.get("review"):
             ran = "; ".join(sub.get("ran", [])) or "none"
             read = sub.get("read", [])

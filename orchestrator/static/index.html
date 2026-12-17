@@ -1913,6 +1913,9 @@ function taskCard(t, d, full) {
     </div>
     <div class="prog"><div style="width:${chat ? (run ? 100 : 0) : (run ? Math.max(pct, 4) : pct)}%"></div></div>
     <div class="stats2">${stats}</div>
+    ${full && (t.ledger || []).length ? `<details class="subsd"><summary>Task ledger (${t.ledger.length})</summary>
+      <div class="subs">${t.ledger.map(e => `<div><span class="meta">${esc(e.kind)}</span> ${who(e.by)} ${esc(e.text)}</div>`).join('')}</div>
+    </details>` : ''}
     ${full && (subs.length || (t.files || []).length) ? `<details class="subsd" ${openSubs.has(t.id) ? 'open' : ''} ontoggle="this.open ? openSubs.add('${t.id}') : openSubs.delete('${t.id}')">
       <summary>Subtasks${(t.files || []).length ? ' & files' : ''} ${q('concepts.html#subtasks')}</summary>
       ${subs.length ? `<div class="subs">${sublist}</div>` : ''}

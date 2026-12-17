@@ -40,6 +40,9 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
     "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
     "wait": ("LEAD ONLY: nothing to do until your running parts report; end your turn after this.", {}),
+    "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "
+             "blocker or progress (the lead's running note of what is done and left).",
+             {"kind": ("finding|decision|interface|blocker|progress", True), "text": ("the note", True)}),
     "ask": ("Ask the user something only they can answer.", {"question": ("the question", True)}),
     "done": ("Finish: your work is complete. Say what you did, which files, and what you tested.",
              {"report": ("the report", True)}),
@@ -70,6 +73,8 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "SEARCH", a["pattern"] + (f"|{a['glob'].strip()}" if a.get("glob", "").strip() else "")
     if tool == "split":
         return "cmd", "SPLIT", a["brief"].strip() + (f"|{a['files'].strip()}" if a.get("files", "").strip() else "")
+    if tool == "note":
+        return "cmd", "NOTE", f"{a['kind'].strip()}|{a['text'].strip()}"
     if tool == "to":
         return "cmd", "TO", f"{a['name'].strip()}|{a['brief'].strip()}"
     key = {"diff": "path", "run": "command", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
