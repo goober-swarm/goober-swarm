@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import goober_tools
+import goober_tools, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
@@ -33,6 +33,7 @@ scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discove
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
+swarm.tracer = spans.Tracer()   # spans per turn, tool call and handoff; OTLP export when configured (plan 18)
 swarm.turn_tools = goober_tools.TurnTools(swarm)   # the swarm's tools as tool calls for opted-in Goobers (#116)
 if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
 bridge.checks = lambda: (issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
@@ -816,6 +817,13 @@ async def view_file(path: str):
     if target.is_dir(): target = target / "index.html"
     if not target.is_file(): raise HTTPException(404)
     return FileResponse(target, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/tasks/{tid}/trace")
+def api_task_trace(tid: str, limit: int = 500):
+    """The task's spans (turns, tool calls, handoffs) and where its time went."""
+    if tid not in swarm.tasks: raise HTTPException(404, "Unknown task")
+    return {"summary": swarm.tracer.summary(tid), "spans": swarm.tracer.read(tid, limit=max(1, min(limit, 2000)))}
 
 
 @app.get("/api/tasks/{tid}/messages")

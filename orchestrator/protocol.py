@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, selfdev, task_sandbox, verify, websearch
+import browser, selfdev, spans, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -557,6 +557,7 @@ class TurnCtx:
     routed: bool = False
     done: bool = False
     waiting: bool = False
+    span: str = ""                   # this turn's trace span id: its tool calls are its children
 
 
 class SwarmOrchestrator:
@@ -564,6 +565,7 @@ class SwarmOrchestrator:
         self.agents, self.ws_main, self.db = agents, ws, db
         self._task_ws: Dict[str, WorkspaceManager] = {}
         self.on_finish: List = []      # callbacks(task) when a task ends (the Gooberverse reports help results)
+        self.tracer = None             # spans.Tracer: spans per turn, tool call and handoff (plan 18); set by main
         self.turn_tools = None         # goober_tools.TurnTools: the swarm's tools as MCP tool calls (#116); set by main
         self.reporter = None           # failure_issues.FailureReporter: files the swarm's own repeated failures (#98)
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
@@ -1672,6 +1674,7 @@ class SwarmOrchestrator:
                 continue
             s["to"] = who
             self._save(t)
+            if self.tracer: self.tracer.span(tid, "delegate", time.time(), sub=s["id"], to=who, after=",".join(s.get("after", [])))
             self.log_msg(s["from"] if s["from"] != "USER" else "ORCHESTRATOR", who, "DELEGATE", f"{s['id']}: {s['msg']}", tid)
             await self._post(Msg(tid, s["from"] if s["from"] in self.agents.agents else "ORCHESTRATOR", who,
                                  t["goal"], s["msg"], s["id"]))
@@ -1754,6 +1757,11 @@ class SwarmOrchestrator:
                 for cb in self.on_finish:
                     try: cb(t)
                     except Exception: traceback.print_exc()
+                if self.tracer:
+                    self.tracer.span(tid, "task", t.get("created_at") or time.time(), status=status, mode=t.get("mode"),
+                                     turns=t.get("steps", 0), tokens=(t.get("usage") or {}).get("tokens", 0))
+                    try: asyncio.get_running_loop().run_in_executor(None, spans.export, self.tracer.read(tid))
+                    except RuntimeError: pass   # no loop (a sync caller): the spans stay in the file
                 if status != "DONE": self.log_msg("ORCHESTRATOR", "USER", status, result, tid)  # DONE: lead already said it
 
     # ---------- per-agent parallel workers ----------
@@ -1848,6 +1856,7 @@ class SwarmOrchestrator:
         if task and task["lead"] == m.target and not (m.sub and self._sub(task, m.sub)):   # a part: not the lead role
             task["lead"] = alt
             self._note_lead(task, alt)
+            if self.tracer: self.tracer.span(m.tid, "handoff", time.time(), frm=m.target, to=alt, why=why)
             if self._limit_hit(task): return True
             if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
                 running = ", ".join(f"{s['id']} ({s.get('to') or '?'})" for s in self._open_subs(task))
@@ -2245,6 +2254,18 @@ class SwarmOrchestrator:
         if root not in self._task_ws: self._task_ws[root] = WorkspaceManager(root)
         return self._task_ws[root]
 
+    async def run_tool(self, ctx: "TurnCtx", kind: str, a: str, b):
+        """Apply one command (a tag or a tool call) and trace it as a child of its turn."""
+        t1, before = time.time(), len(ctx.fb)
+        if kind == "write": await self._do_write(ctx, a, b)
+        elif kind == "edit": await self._do_edit(ctx, a, b)
+        else: await self._do_cmd(ctx, a, b)
+        if self.tracer:
+            out = ctx.fb[before:]
+            err = next((x[:120] for x in out if re.match(r"\[[A-Z ]*(ERROR|DENIED|LIMIT|OWNED|HELD|FAILED|DELEGATE)", x)), "")
+            self.tracer.span(ctx.m.tid, "tool", t1, parent=ctx.span, agent=ctx.m.target,
+                             tool=a if kind == "cmd" else kind.upper(), arg=(b if kind == "cmd" else a) or "", error=err)
+
     # ---------- one turn's commands (#116: each runs through its own handler, from a tag or a tool call) ----------
     async def _do_write(self, ctx: "TurnCtx", raw_path: str, body: str):
         """@WRITE:path + a fenced block: the whole file."""
@@ -2544,9 +2565,9 @@ class SwarmOrchestrator:
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
         is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
-        tctx, token = None, ""
+        tctx, token, turn_span = None, "", spans.new_id()
         if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
-            tctx = TurnCtx(m, task, is_lead, not is_lead, "")
+            tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span)
             token = self.turn_tools.open(tctx)
             prompt += TOOLS_NOTE
         try:
@@ -2564,6 +2585,10 @@ class SwarmOrchestrator:
             elif not task or task["status"] == "RUNNING": await self._post(m)  # swarm off, or collateral: redo later
             return
         ok = verdict == "OK"
+        if self.tracer:
+            self.tracer.span(tid, "turn", t0, span_id=turn_span, agent=target, role="lead" if is_lead else "part",
+                             sub=m.sub, verdict=verdict, tokens=getattr(a, "last_tokens", 0) or 0,
+                             model=self.agents.model_for(a), tool_calls=bool(token))
         self._stat(target, turns=1, secs=time.time() - t0, fails=0 if ok else 1)
         self._stat(target, streak=0 if ok else self.stats.get(target, {}).get("streak", 0) + 1)
         if task:
@@ -2612,14 +2637,15 @@ class SwarmOrchestrator:
                 if cmd == "DONE":
                     if seen_done: continue
                     seen_done = True
-                await self._do_cmd(ctx, cmd, arg)
+                await self.run_tool(ctx, "cmd", cmd, arg)
             if ctx.log and not (ctx.fb or ctx.deferred or CMD_RE.search(reply) or WRITE_RE.search(reply)):
                 ctx.fb.append("[TURN] Your turn ended. Carry on with the goal, and call goober_done when it is complete "
                               "(or goober_blocked with why).")
+        ctx.span = ctx.span or turn_span
         for w in WRITE_RE.finditer(reply):
-            await self._do_write(ctx, w.group(1), w.group(2))
+            await self.run_tool(ctx, "write", w.group(1), w.group(2))
         for raw_path, body in find_edits(reply):
-            await self._do_edit(ctx, raw_path, body)
+            await self.run_tool(ctx, "edit", raw_path, body)
         ctx.looked = looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
         seen_cmds: Set[Tuple[str, str]] = set()
         for c in CMD_RE.finditer(reply):
@@ -2631,7 +2657,7 @@ class SwarmOrchestrator:
             if cmd == "DONE":   # the report may run over several lines, up to the next tag
                 nxt = [x.start() for x in (*CMD_RE.finditer(reply, c.end()), *WRITE_RE.finditer(reply, c.end()))]
                 arg = MARKUP_RE.sub("", reply[c.start(2):min(nxt) if nxt else len(reply)]).strip()[:6000]
-            await self._do_cmd(ctx, cmd, arg)
+            await self.run_tool(ctx, "cmd", cmd, arg)
         fb, shots, new_subs, forced = ctx.fb, ctx.shots, ctx.new_subs, ctx.forced
         routed, done, waiting = ctx.routed, ctx.done, ctx.waiting
         if task: self._save(task)
