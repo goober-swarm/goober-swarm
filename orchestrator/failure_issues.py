@@ -1,0 +1,110 @@
+"""Self-filed issues (#98): the swarm reports its own repeated failures as GitHub issues on Goober Swarm.
+
+What counts: a Goober whose turns keep going quiet or failing (THRESHOLD in WINDOW seconds), and tasks that keep
+pausing because no Goober could take over. One signature is filed once a week at most, MAX_PER_DAY issues in all per
+day, and never twice while an issue with the same title is open. Issues get the `goober:triage` label, never
+`goober:ready`: a person (or the coordinator) reads them first and relabels the ones worth working on.
+
+Privacy: an issue says which Goober, which model, how often and the orchestrator's own one-line reason. It never
+carries a task's goal, messages or files, which can be the user's private work. Off with GOOBER_SELF_ISSUES=0.
+State: ~/.config/goober/failure_issues.json. GitHub access is the VM's signed-in `gh` (issue_bridge.GitHub).
+"""
+import json, os, time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+import selfdev
+
+LABEL = "goober:triage"
+THRESHOLD = 5            # failures of one kind before an issue is drafted
+STALL_THRESHOLD = 3      # task pauses before an issue is drafted
+WINDOW = 86400           # seconds those are counted over
+REFILE_AFTER = 7 * 86400
+MAX_PER_DAY = 2
+FOOTER = ("\n\n---\n_Filed automatically by Goober Swarm from its own failures (#98). Triage: relabel "
+          "`goober:ready` to let the swarm work on it, or close it._")
+KINDS = {"TIMEOUT": "keeps going quiet", "ERROR": "keeps failing"}
+
+
+def enabled() -> bool:
+    return os.environ.get("GOOBER_SELF_ISSUES", "1").strip() not in ("0", "false", "off", "")
+
+
+class FailureReporter:
+    def __init__(self, gh=None, repo: str = selfdev.SELF_REPO, path: Optional[Path] = None,
+                 clock: Callable[[], float] = time.time):
+        if gh is None:
+            import issue_bridge
+            gh = issue_bridge.GitHub()
+        self.gh, self.repo, self.clock = gh, repo, clock
+        self.path = Path(path or Path.home() / ".config" / "goober" / "failure_issues.json")
+        self.state = {"events": {}, "filed": {}, "day": "", "today": 0, "last_error": "", "issues": []}
+        try:
+            data = json.loads(self.path.read_text())
+            if isinstance(data, dict): self.state.update({k: v for k, v in data.items() if k in self.state})
+        except (OSError, ValueError):
+            pass
+
+    def _save(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.state, indent=1))
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------ what happened
+    def turn(self, name: str, verdict: str, model: str = "", reason: str = "") -> Optional[dict]:
+        """A Goober's turn ended with `verdict`. Returns an issue draft when this makes a pattern, else None."""
+        if verdict not in KINDS: return None
+        m = f" ({model})" if model else ""
+        title = f"{name}{m} {KINDS[verdict]}"
+        lines = [f"{name}{m} returned {verdict} {{n}} times in the past 24 hours.", "",
+                 "Ideas: check the model is still offered and free, shorten its prompt or session, or retire the "
+                 "Goober in the registry."]
+        if reason: lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
+        return self._note(f"{verdict}:{name}", title, "\n".join(lines), THRESHOLD)
+
+    def stall(self, why: str) -> Optional[dict]:
+        """A task paused because nobody could take over (why: e.g. "BLIP returned TIMEOUT")."""
+        body = ("Tasks paused {n} times in the past 24 hours because no Goober could take over, so they waited for "
+                f"a person to press play.\n\nLatest: {why.strip()[:300]}\n\nIdeas: more free Goobers that answer, "
+                "retry a paused task by itself after a while, or wake the lead with a smaller prompt.")
+        return self._note("stall", "Tasks pause when no Goober can take over", body, STALL_THRESHOLD)
+
+    def _note(self, sig: str, title: str, body: str, threshold: int) -> Optional[dict]:
+        now = self.clock()
+        ev = [t for t in self.state["events"].get(sig, []) if now - t < WINDOW] + [now]
+        self.state["events"][sig] = ev[-50:]
+        draft = None
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if self.state["day"] != day: self.state["day"], self.state["today"] = day, 0
+        if (len(ev) >= threshold and now - self.state["filed"].get(sig, 0) > REFILE_AFTER
+                and self.state["today"] < MAX_PER_DAY):
+            self.state["filed"][sig] = now          # claimed now, so a burst of failures drafts one issue
+            self.state["today"] += 1
+            draft = {"sig": sig, "title": title, "body": body.replace("{n}", str(len(ev))) + FOOTER}
+        self._save()
+        return draft
+
+    # ------------------------------------------------------------ GitHub (blocking: run it off the event loop)
+    def file(self, draft: dict) -> str:
+        """Open the issue unless one with the same title is open. Returns its URL, or "" (reason in last_error)."""
+        ok, found = self.gh.api("GET", f"repos/{self.repo}/issues?state=open&labels={LABEL}&per_page=100")
+        if ok and isinstance(found, list):
+            for i in found:
+                if isinstance(i, dict) and i.get("title") == draft["title"]: return i.get("html_url", "")
+        self.gh.api("POST", f"repos/{self.repo}/labels",
+                    {"name": LABEL, "color": "fbca04", "description": "Filed by the swarm; a person triages it"})
+        ok, out = self.gh.api("POST", f"repos/{self.repo}/issues",
+                              {"title": draft["title"], "body": draft["body"], "labels": [LABEL]})
+        if not ok or not isinstance(out, dict):
+            self.state["last_error"] = str(out)[:300]
+            self.state["filed"].pop(draft["sig"], None)   # try again next time the pattern shows
+            self._save()
+            return ""
+        url = out.get("html_url", "")
+        self.state["issues"] = (self.state["issues"] + [{"sig": draft["sig"], "url": url, "time": self.clock()}])[-50:]
+        self._save()
+        return url

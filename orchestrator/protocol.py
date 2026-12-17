@@ -435,6 +435,7 @@ class SwarmOrchestrator:
         self.agents, self.ws_main, self.db = agents, ws, db
         self._task_ws: Dict[str, WorkspaceManager] = {}
         self.on_finish: List = []      # callbacks(task) when a task ends (the Gooberverse reports help results)
+        self.reporter = None           # failure_issues.FailureReporter: files the swarm's own repeated failures (#98)
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
@@ -685,6 +686,22 @@ class SwarmOrchestrator:
             s["tokens"] = s.get("tokens", 0) + (a.last_tokens or 0)
             if a.turn_started: s["busy_secs"] = s.get("busy_secs", 0) + max(0.0, now - a.turn_started)
         self.db.save_stats(name, s)
+        if self.reporter:
+            self._file_issue(self.reporter.turn(name, verdict, getattr(getattr(a, "config", None), "model", "") or ""))
+
+    def _file_issue(self, draft: Optional[dict]):
+        """Open a self-filed issue in the background (gh is slow and blocking); a failure is only printed."""
+        if not draft: return
+        try: loop = asyncio.get_running_loop()
+        except RuntimeError: return
+
+        async def go():
+            try:
+                url = await asyncio.to_thread(self.reporter.file, draft)
+                print(f"[failure-issues] {draft['title']}: {url or self.reporter.state.get('last_error')}")
+            except Exception: traceback.print_exc()
+        self._issue_jobs = getattr(self, "_issue_jobs", set())
+        job = loop.create_task(go()); self._issue_jobs.add(job); job.add_done_callback(self._issue_jobs.discard)
 
     @staticmethod
     def why(name: str, verdict: str, reply: str, timeout: int = 0, model: str = "") -> str:
@@ -1685,6 +1702,7 @@ class SwarmOrchestrator:
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
         free then (the failed list is forgotten after half an hour)."""
         task["status"], task["active"] = "PAUSED", []
+        if self.reporter: self._file_issue(self.reporter.stall(why))
         if len(task.get("failed", {})) > 6: task.pop("failed")   # most have failed: give everyone another chance
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
         self._save(task)
