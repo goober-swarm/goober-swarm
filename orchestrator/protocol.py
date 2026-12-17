@@ -71,6 +71,49 @@ def find_edits(reply: str) -> List[Tuple[str, str]]:
 HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")   # (simple form)
 
 
+NUMBERED_RE = re.compile(r"^ {0,4}\d{1,6}  ")   # "   12  code": a line copied from a numbered @READ
+
+
+def apply_hunk(text: str, old: str, new: str) -> Tuple[Optional[str], str]:
+    """Apply one SEARCH/REPLACE to text: (new text, "") or (None, why). Exact first; then the commonest model
+    mistakes, the way aider's edit blocks tolerate them (#115): line numbers copied from a numbered @READ, trailing
+    whitespace, and the whole block indented differently from the file (the replacement is re-indented to match).
+    Every fallback still needs exactly one match."""
+    n = text.count(old) if old else 0
+    if n == 1: return text.replace(old, new, 1), ""
+    if n > 1: return None, f"matches {n} times"
+    olines, nlines = old.split("\n"), new.split("\n")
+    if olines and all(NUMBERED_RE.match(x) or not x.strip() for x in olines) and any(x.strip() for x in olines):
+        olines = [NUMBERED_RE.sub("", x, count=1) for x in olines]
+        if all(NUMBERED_RE.match(x) or not x.strip() for x in nlines):
+            nlines = [NUMBERED_RE.sub("", x, count=1) for x in nlines]
+    while olines and not olines[-1].strip(): olines.pop()
+    while olines and not olines[0].strip(): olines.pop(0)
+    if not olines: return None, "matches 0 times"
+    flines = text.split("\n")
+    ind = lambda x: len(x) - len(x.lstrip())
+
+    def at(i: int) -> Optional[str]:
+        """The indentation to add to the replacement if the block matches at line i (None: no match)."""
+        delta = None
+        for j, ol in enumerate(olines):
+            fl = flines[i + j]
+            if fl.rstrip() == ol.rstrip(): d = ""
+            elif fl.strip() == ol.strip() and ol.strip():
+                if ind(fl) < ind(ol) or fl[:ind(fl) - ind(ol)].strip(): return None
+                d = fl[:ind(fl) - ind(ol)]
+            elif not fl.strip() and not ol.strip(): continue
+            else: return None
+            if delta is None: delta = d
+            elif d != delta and fl.strip(): return None
+        return delta or ""
+    hits = [(i, d) for i in range(len(flines) - len(olines) + 1) if (d := at(i)) is not None]
+    if len(hits) != 1: return None, f"matches {len(hits)} times"
+    i, delta = hits[0]
+    repl = [(delta + x) if x.strip() else x for x in nlines]
+    return "\n".join(flines[:i] + repl + flines[i + len(olines):]), ""
+
+
 def parse_hunks(body: str) -> List[Tuple[str, str]]:
     """@EDIT hunks: <<<<<<< SEARCH / ======= / >>>>>>> REPLACE. Line by line, because the text may itself hold git's
     conflict markers (<<<<<<< HEAD … ======= … >>>>>>> abc): a ======= inside one of those isn't the separator."""
@@ -765,6 +808,7 @@ class SwarmOrchestrator:
         return {"done": s.get("done", 0), "blocked": s.get("blocked", 0), "fails": s.get("fails", 0), "turns": turns,
                 "avg_secs": round(s.get("secs", 0) / turns) if turns else None, "benched": s.get("streak", 0) >= 3,
                 "vision": s.get("vision"),   # True / False once probed, None = not tested yet
+                "edits": s.get("edits", 0), "edit_fails": s.get("edit_fails", 0),   # #115: first-try edit failures
                 **self.usage_for(name)}
 
     def usage_for(self, name: str) -> dict:
@@ -932,11 +976,11 @@ class SwarmOrchestrator:
             text = f.read_text(encoding="utf-8")
         except (OSError, PermissionError) as e: return f"[EDIT ERROR] {path}: {e}"
         for i, (old, new) in enumerate(hunks, 1):
-            n = text.count(old) if old else 0
-            if n != 1:
-                return (f"[EDIT ERROR] {path}: hunk {i}'s SEARCH matches {n} times (needs exactly 1; copy the lines exactly, "
+            out, why = apply_hunk(text, old, new)
+            if out is None:
+                return (f"[EDIT ERROR] {path}: hunk {i}'s SEARCH {why} (needs exactly 1; copy the lines exactly, "
                         "with enough context to be unique). Nothing was changed.")
-            text = text.replace(old, new, 1)
+            text = out
         res = self.ws.write_file(path, text)
         return f"[FS OK] Edited {path} ({len(hunks)} change{'s' if len(hunks) > 1 else ''})" if res.startswith("[FS OK]") else res
 
@@ -2130,6 +2174,8 @@ class SwarmOrchestrator:
             self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
             fb.append(res); return
         else: res = self._edit(path, body)
+        if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
+            self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
         fb.append(res)
