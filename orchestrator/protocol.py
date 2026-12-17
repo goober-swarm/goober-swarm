@@ -467,7 +467,8 @@ class SwarmOrchestrator:
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
-        self.web = websearch.WebSearch()  # @WEB, shared so the whole swarm keeps one polite pace
+        # @WEB, shared so the whole swarm keeps one polite pace; the SearXNG URL saved in Settings survives a restart
+        self.web = websearch.WebSearch(searxng_url=self.settings.get("searxng_url") or "")
         self.sandbox = task_sandbox.Client()        # Settings → Sandbox: @RUN/@SERVE through the task runner (#33)
         try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
             for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
