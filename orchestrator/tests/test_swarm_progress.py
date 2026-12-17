@@ -150,6 +150,15 @@ class WorktreeTests(unittest.TestCase):
         git_fs.WorkspaceManager(str(self.root), repo=a).use_repo("")
         self.assertFalse((self.root / ".goober" / "active_repo").exists())
 
+    def test_issue_shows_title_and_body_even_without_comments(self):
+        _git("remote", "add", "origin", "https://github.com/goober-swarm/goober-swarm.git", cwd=self.repo)
+        answer = '{"title": "NVIDIA NIM", "state": "OPEN", "labels": [{"name": "goober:ready"}], "body": "### Goal\\nCheck it", "comments": []}'
+        with mock.patch.object(self.ws, "_gh", return_value=(0, answer)) as gh:
+            res = self.ws.issue_view("#44")
+        self.assertIn("--json", gh.call_args.args[0])
+        self.assertIn("#44: NVIDIA NIM  [OPEN; goober:ready]", res)
+        self.assertIn("Check it", res)
+
     def test_comments_only_on_goober_swarm_itself(self):
         self.assertIn("only on Goober Swarm", self.ws.issue_comment("5", "hi"))
         self.assertIn("@GIT:ISSUE:number", self.ws.issue_view("abc"))

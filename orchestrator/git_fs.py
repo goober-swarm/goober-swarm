@@ -1,4 +1,4 @@
-import re, subprocess, time
+import json, re, subprocess, time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -113,9 +113,18 @@ class WorkspaceManager:
         n = number.strip().lstrip("#")
         if not n.isdigit(): return "[GIT ERROR] @GIT:ISSUE:number (e.g. @GIT:ISSUE:47)"
         if not (slug := self._slug()): return "[GIT ERROR] The active repo's origin isn't on GitHub."
-        rc, out = self._gh(["issue", "view", n, "--repo", slug, "--comments"], timeout=60)
+        # (`gh issue view --comments` prints only the comments: an issue without any came back empty, and the lead
+        # of #44 blocked because it "couldn't see the issue")
+        rc, out = self._gh(["issue", "view", n, "--repo", slug, "--json", "title,state,labels,body,comments"], timeout=60)
         if rc != 0: return f"[GIT ERROR] gh issue view {n}: {out[-400:]}"
-        return f"[GIT OK] Issue #{n} of {slug}:\n{out[:12000]}"
+        try: d = json.loads(out)
+        except ValueError: return f"[GIT ERROR] gh issue view {n}: unreadable answer: {out[:300]}"
+        labels = ", ".join(x.get("name", "") for x in d.get("labels") or [])
+        text = [f"#{n}: {d.get('title', '')}  [{d.get('state', '')}{'; ' + labels if labels else ''}]", "",
+                (d.get("body") or "(no description)").strip()]
+        for c in d.get("comments") or []:
+            text += ["", f"--- comment by {(c.get('author') or {}).get('login', '?')}:", (c.get("body") or "").strip()]
+        return f"[GIT OK] Issue #{n} of {slug}:\n" + "\n".join(text)[:12000]
 
     def issue_comment(self, number: str, text: str) -> str:
         """@GIT:COMMENT:n|text: comment on an issue (or pull request) of Goober Swarm itself. Other repos belong to
