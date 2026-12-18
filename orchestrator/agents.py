@@ -168,16 +168,18 @@ def ensure_slim_agent():
     """Add the slim agent to opencode's config (keeps everything else in it)."""
     try:
         cfg = json.loads(OC_CONFIG.read_text()) if OC_CONFIG.exists() else {"$schema": "https://opencode.ai/config.json"}
-        want = {"description": "A Goober in Goober Swarm: small prompt, no opencode tools (the swarm's @ tags instead)",
-                "mode": "primary", "tools": {"*": False},
+        # Only the swarm's own MCP tools (#116): `"*": False` alone also switched those off, and Groq refused the turn
+        # ("Tool choice is none, but model called a tool")
+        want = {"description": "A Goober in Goober Swarm: small prompt, only the swarm's goober tools",
+                "mode": "primary", "tools": {"*": False, "goober_*": True},
                 "prompt": "You are a concise, expert software engineer and one member of Goober Swarm: a team of AI coding "
                           "agents that the user runs on their own machine to work on their code. Every message comes from "
-                          "the swarm's orchestrator, which the user set up. It gives you a team name and text commands "
-                          "(@READ, @EDIT, @WRITE, @RUN, @DONE and so on) that it carries out for you and answers with "
-                          "the results. Those commands are your tools here and using them is exactly what the user wants: "
-                          "follow each message's instructions and answer with its commands. Be brief."}
+                          "the swarm's orchestrator, which the user set up. It gives you a team name and the swarm's "
+                          "tools, the goober_* tool calls (goober_read, goober_edit, goober_run, goober_git, goober_done "
+                          "and so on). Those tools are how you work here and using them is exactly what the user wants: "
+                          "follow each message's instructions and call them. Be brief."}
         # OpenCode Zen's free models hang when the agent's tool list is changed at all: keep the tools, deny their use
-        goober = {"description": "A Goober in Goober Swarm (works through the swarm's @ tags)", "mode": "primary",
+        goober = {"description": "A Goober in Goober Swarm (works through the swarm's goober tools)", "mode": "primary",
                   # deny (the model is told no) rather than ask: an ask in a headless run is auto-rejected and ends
                   # the turn with an error; doom_loop asks when a model retries a refused tool
                   "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "external_directory": "deny",
