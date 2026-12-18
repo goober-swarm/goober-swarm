@@ -1,5 +1,5 @@
 """Goober agents: each CLI runs in a real Linux PTY whose raw bytes are streamed to xterm.js."""
-import asyncio, fcntl, json, os, pty, re, shutil, signal, struct, termios, time, urllib.parse, urllib.request
+import asyncio, datetime, fcntl, json, os, pty, re, shutil, signal, struct, termios, time, urllib.parse, urllib.request
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,7 +70,17 @@ AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login requir
 RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted",
                  "tokens per minute", "request too large",   # Groq: over the per-minute token cap: wait, or another Goober
                  "insufficient usd or diem balance", "insufficient balance", "insufficient credits",  # paid: out of credit
-                 "quota reached", "usage limit reached", "limit reached"]   # plan quota used up ("resets in 124h")
+                 "quota reached", "usage limit reached", "limit reached",   # plan quota used up ("resets in 124h")
+                 "hit your usage limit",   # Codex: "You've hit your usage limit ... try again at Jan 2nd, 2027 12:34 PM"
+                 "run out of credits", "out of credits", "spending-limit", "spending limit"]   # Grok: no credit left
+# Paid credit used up: it stays used up until someone tops it up, so don't retry it every 15 minutes (#154)
+NO_CREDIT_PATTERNS = ["insufficient usd or diem balance", "insufficient balance", "insufficient credits",
+                      "run out of credits", "out of credits", "spending-limit", "spending limit"]
+NO_CREDIT_COOLDOWN = 6 * 3600
+# OpenCode's own server failed (not the model): {"name": "UnknownError", "data": {"message": "Unexpected server
+# error. ..."}}. Its log (~/.local/share/opencode/log) has the cause; a stored session it can no longer read is the
+# usual one, so the turn is retried once on a fresh session (#154).
+OC_SERVER_ERROR = "unexpected server error"
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -568,8 +578,27 @@ KEY_PREFIXES = (("sk-or-", "OPENROUTER_API_KEY"), ("sk-ant-", "ANTHROPIC_API_KEY
 LOGIN_FLOW = re.compile(r"starting login flow|to log in, visit|/device\?user_code=", re.I)
 
 
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def _reset_at_secs(out: str, now: Optional[float] = None) -> int:
+    """'try again at Jan 2nd, 2027 12:34 PM' (Codex) -> seconds from now until then, local time (0 if not said)."""
+    m = re.search(r"(?:try again|resets?|retry)(?: again)? (?:at|on)\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?"
+                  r"\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AaPp][Mm])?", out[-2000:])
+    if not m or m.group(1).lower() not in _MONTHS: return 0
+    hour, ampm = int(m.group(4)), (m.group(6) or "").lower()
+    if ampm: hour = hour % 12 + (12 if ampm == "pm" else 0)
+    try:
+        when = datetime.datetime(int(m.group(3)), _MONTHS[m.group(1).lower()], int(m.group(2)), hour, int(m.group(5)))
+    except ValueError:
+        return 0
+    return max(0, int(when.timestamp() - (time.time() if now is None else now)))
+
+
 def reset_secs(out: str) -> int:
-    """'Resets in 124h19m19s' / 'try again in 3m' / 'retry after 20 minutes' -> seconds (0 if not said)."""
+    """'Resets in 124h19m19s' / 'try again in 3m' / 'retry after 20 minutes' / 'try again at Jan 2nd, 2027 12:34 PM'
+    -> seconds (0 if not said)."""
+    if at := _reset_at_secs(out): return at
     m = re.search(r"(?:resets?|try again|retry)(?: again)?(?: in| after)\s+((?:\d+\s*(?:d|h|m|s|days?|hours?|minutes?|mins?|seconds?|secs?)\s*)+)",
                   out[-2000:], re.I)
     if not m: return 0
@@ -1242,7 +1271,18 @@ class AgentManager:
             a.note(f"=== [{a.config.name} TURN {a.turns_used}{' · session' if sessioned else ''}] ===", "35")
             if sessioned:
                 if a.config.session_cmd: verdict, out = await self._session_turn(a, prompt, timeout, cwd or self.ws_dir)
-                else: verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
+                else:
+                    had_session = bool(a.conversation_id)
+                    verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
+                    if verdict == "ERROR" and had_session and OC_SERVER_ERROR in out.lower():
+                        # OpenCode's server choked, most often on a stored session it can't read since an update:
+                        # drop the session and try the same turn once on a fresh one (#154)
+                        a.note("[OpenCode server error on the stored session; retrying on a fresh one]", "33")
+                        self._save_conversation(a, "")
+                        verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
+                    if verdict == "ERROR" and OC_SERVER_ERROR in out.lower():
+                        out += ("\nOpenCode's own server failed (not the model): the cause is in its log, "
+                                "~/.local/share/opencode/log/ on the machine running the swarm.")
                 return self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
             cmd, env = self.command_for(a, prompt, images)
             chunks: List[bytes] = []
@@ -1306,7 +1346,9 @@ class AgentManager:
         elif verdict == "AUTH":
             a.auth_status, a.status = "NEEDS_AUTH", "ERROR"
         elif verdict == "RATE":   # wait as long as the provider says ("Resets in 124h19m"), else 15 minutes
-            a.status, a.cooldown_until = "COOLDOWN", time.time() + (reset_secs(out) or 900)
+            low = out[-2000:].lower()
+            fallback = NO_CREDIT_COOLDOWN if any(k in low for k in NO_CREDIT_PATTERNS) else 900
+            a.status, a.cooldown_until = "COOLDOWN", time.time() + (reset_secs(out) or fallback)
             self._save_cooldown(name, a.cooldown_until)
         elif verdict == "CONTEXT":
             self.reset_context(name, "Context exhausted; rolled over.")
