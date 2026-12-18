@@ -89,13 +89,23 @@ class InTheTurnTests(unittest.IsolatedAsyncioTestCase):
             await h.handle(tid, "BLOOP", "go")
             self.assertNotEqual(h.swarm.tasks[tid]["status"], "DONE")
 
-    async def test_off_by_default(self):
+    async def test_on_by_default_for_every_goober_whose_cli_can_use_it(self):
         async with Harness() as h:
             h.swarm.turn_tools = G.TurnTools(h.swarm)
+            self.assertFalse(h.swarm.uses_tools("BLOOP"))        # not an MCP-capable CLI
             h.agents.agents["BLOOP"].config.oc_session = True
+            self.assertTrue(h.swarm.uses_tools("BLOOP"))         # "*" by default: everyone who can
+            h.swarm.update_settings(tool_goobers=["splat"])
             self.assertFalse(h.swarm.uses_tools("BLOOP"))
             h.swarm.update_settings(tool_goobers=["bloop"])
             self.assertTrue(h.swarm.uses_tools("BLOOP"))
+
+    def test_tools_port_is_not_the_egress_proxy_port(self):
+        """The tools server failed to bind for days: 5763 was already the VM's egress proxy."""
+        import egress
+        self.assertNotEqual(G.TOOLS_PORT, egress.PORT)
+        self.assertIn(G.TOOLS_PORT, egress.LOCAL_BLOCKED_PORTS)
+        self.assertIn(f":{G.TOOLS_PORT}/", G.OPENCODE_MCP["url"])
 
 
 if __name__ == "__main__":
