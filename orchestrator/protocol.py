@@ -2837,7 +2837,12 @@ class SwarmOrchestrator:
         if self.settings.get("run_mode") != "all" and (no := [c for _, c in checks if not self.run_allowed(c)]):
             # run mode "ask": the gate runs only commands the person allowed (it never asks for itself)
             task["verify_summary"] = "skipped: not allowed to run " + ", ".join(f"`{c}`" for c in no)
-            return "", ""
+            # #169: after a VM rebuild the allow list was empty and every task skipped its tests with one line in
+            # the review brief. Say it where the person sees it, with how to switch the gate back on.
+            how = "; ".join(f"/allow {c}" for c in no)
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⚠ Verify gate skipped: the repo's tests aren't on the "
+                         f"allow list, so nothing checked this work. To turn the gate on: {how}", tid)
+            return "", f"⚠ Not tested: the verify gate was skipped (not allowed to run {', '.join(no)})."
         results = []
         for name, cmd in checks:
             out = await self._run(cmd, tid)
