@@ -1902,8 +1902,8 @@ class SwarmOrchestrator:
         main's MCP endpoint, and an opencode Goober (its per-turn process carries the turn's token)."""
         a = self.agents.get(name)
         on = self.settings.get("tool_goobers") or []
-        return bool(self.turn_tools and ("*" in on or name in on)
-                    and a and getattr(a.config, "oc_session", False))
+        return bool(self.turn_tools and ("*" in on or name in on) and a
+                    and (getattr(a.config, "oc_session", False) or getattr(a.config, "mcp_args", None) is not None))
 
     # ---------- the task ledger (#118): Strands' shared context, Antigravity's board, Magentic's task ledger ----------
     @staticmethod

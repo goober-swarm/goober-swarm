@@ -1,5 +1,6 @@
 """#116: the swarm's tools as tool calls. A call with the turn's token runs through the same handlers as the tags."""
 import asyncio
+import json
 import unittest
 from pathlib import Path
 
@@ -49,6 +50,47 @@ class TurnToolsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Recorded", await tt.call(f"Bearer {token}", "done", {"report": "ok"}))
             self.assertEqual(ctx.deferred, [("DONE", "ok")])
             self.assertEqual(h.swarm.tasks[tid]["status"], "RUNNING")
+
+
+class OtherCLIsTests(unittest.TestCase):
+    """Codex, Copilot and Kilo get the same MCP tools (#116): MCP is the one way Goobers work."""
+    def setUp(self):
+        import tempfile, agents as A
+        from unittest import mock
+        self.A, self.tmp = A, tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for name in ("KILO_CONFIG", "OC_CONFIG"):
+            p = mock.patch.object(A, name, Path(self.tmp.name) / f"{name}.json"); p.start(); self.addCleanup(p.stop)
+        self.am = A.AgentManager.__new__(A.AgentManager)
+        self.am._load_env = lambda: {"PATH": "/usr/bin"}
+        self.am.model_for = lambda a: a.config.model or "m"
+
+    def cmd(self, name, token="tok123"):
+        a = self.A.AgentState(next(c for c in self.A.ROSTER if c.name == name))
+        a.turn_env = {"GOOBER_TURN_TOKEN": token} if token else {}
+        return self.am.command_for(a, "PROMPT")
+
+    def test_codex_gets_the_server_and_reads_the_token_from_its_env(self):
+        cmd, env = self.cmd("CHONK")
+        self.assertIn(f'mcp_servers.goober.url="{G.MCP_URL}"', cmd)
+        self.assertIn('mcp_servers.goober.bearer_token_env_var="GOOBER_TURN_TOKEN"', cmd)
+        self.assertEqual(env["GOOBER_TURN_TOKEN"], "tok123")
+
+    def test_copilot_gets_the_server_with_the_turn_token_and_may_call_it(self):
+        cmd, _ = self.cmd("HONK")
+        cfg = json.loads(cmd[cmd.index("--additional-mcp-config") + 1])
+        self.assertEqual(cfg["mcpServers"]["goober"]["url"], G.MCP_URL)
+        self.assertEqual(cfg["mcpServers"]["goober"]["headers"]["Authorization"], "Bearer tok123")
+        self.assertEqual(cmd[cmd.index("--allow-tool") + 1], "goober")
+
+    def test_kilo_config_has_the_server_and_its_env_the_token(self):
+        cmd, env = self.cmd("ZONK")
+        self.assertEqual(json.loads(self.A.KILO_CONFIG.read_text())["mcp"]["goober"], G.OPENCODE_MCP)
+        self.assertEqual(env["GOOBER_TURN_TOKEN"], "tok123")
+
+    def test_no_token_no_server(self):
+        cmd, _ = self.cmd("HONK", token="")
+        self.assertNotIn("--additional-mcp-config", cmd)
 
 
 class InTheTurnTests(unittest.IsolatedAsyncioTestCase):
