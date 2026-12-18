@@ -92,6 +92,9 @@ class AgentConfig:
     session_cmd: Optional[List[str]] = None
     tui_cmd: Optional[List[str]] = None      # interactive UI on the same conversation
     resume_flag: str = "-r"
+    # The swarm's tools over MCP (#116) for CLIs run per turn: args added to a turn that has a GOOBER_TURN_TOKEN
+    # ({mcp_url}, {token} filled in). None: this CLI isn't wired for them; []: it reads them from its own config.
+    mcp_args: Optional[List[str]] = None
     auth_group: str = ""                     # agents sharing one login: verifying after auth covers the whole group
     oc_session: bool = False                 # opencode: keep one session per agent (`run --format json -s <id>`)
     requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
@@ -204,8 +207,10 @@ def _ensure_kilo_agent(goober: dict):
                 raise
         else:
             cfg = {"$schema": "https://app.kilo.ai/config.json"}
-        if (cfg.get("agent") or {}).get(GOOBER_AGENT) == goober: return
+        if (cfg.get("agent") or {}).get(GOOBER_AGENT) == goober \
+                and (cfg.get("mcp") or {}).get("goober") == goober_tools.OPENCODE_MCP: return
         cfg.setdefault("agent", {})[GOOBER_AGENT] = goober
+        cfg.setdefault("mcp", {})["goober"] = goober_tools.OPENCODE_MCP   # Kilo is OpenCode's fork: same entry
         KILO_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         KILO_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
     except (OSError, ValueError) as e:
@@ -243,6 +248,8 @@ ROSTER = [
                           "to http://localhost:..., paste that URL here to relay it."),
     AgentConfig("CHONK", "Codex CLI", CODEX_EXEC + ["{prompt}"], ["codex", "login", "--device-auth"],
                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
+                mcp_args=["-c", 'mcp_servers.goober.url="{mcp_url}"',
+                          "-c", 'mcp_servers.goober.bearer_token_env_var="GOOBER_TURN_TOKEN"'],
                 image_args=["-i", "{image}"], tier="free tier", runtime_id="codex", provider_id="openai-codex", role="sage",
                 tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
     # --- OpenCode Console free pool (no key) ---
@@ -346,6 +353,9 @@ ROSTER = [
                  "--deny-tool", "read", "--deny-tool", "memory", "--deny-tool", "url"],
                 ["copilot", "login", "--device-code"],
                 "GitHub-native coding, PRs & issue context",
+                mcp_args=["--additional-mcp-config",
+                          '{"mcpServers": {"goober": {"type": "http", "url": "{mcp_url}", "tools": ["*"], '
+                          '"headers": {"Authorization": "Bearer {token}"}}}}', "--allow-tool", "goober"],
                 runtime_id="copilot", provider_id="github-copilot", role="relay",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
@@ -354,6 +364,7 @@ ROSTER = [
                           "(a free GitHub Copilot plan works)."),
     AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
                 "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
+                mcp_args=[],   # its config's mcp.goober reads the token from the turn's env
                 runtime_id="kilo", provider_id="kilo", role="forge",
                 tier="free", tier_note="Kilo's free models: no login",
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
@@ -918,7 +929,7 @@ class AgentManager:
         return self.live_models
 
     def command_for(self, a: AgentState, prompt: str, images=()) -> Tuple[List[str], dict]:
-        env = self._load_env()
+        env = {**self._load_env(), **(getattr(a, "turn_env", None) or {})}
         template = a.config.cmd
         model = self.model_for(a)
         cmd = [part.replace("{prompt}", prompt).replace("{model}", model) for part in template]
@@ -926,7 +937,10 @@ class AgentManager:
         elif a.config.cmd[:2] == ["kilo", "run"]:
             ensure_slim_agent()
             cmd[2:2] = ["--agent", GOOBER_AGENT]                             # kilo run --agent goober …
-        return cmd + self._image_args(a, images), env
+        token = env.get("GOOBER_TURN_TOKEN", "")
+        mcp = [x.replace("{mcp_url}", goober_tools.MCP_URL).replace("{token}", token)
+               for x in (a.config.mcp_args or [])] if token else []
+        return cmd + mcp + self._image_args(a, images), env
 
     @staticmethod
     def _image_args(a: AgentState, images) -> List[str]:
