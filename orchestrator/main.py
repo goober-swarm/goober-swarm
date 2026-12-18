@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import evalset, goober_tools, spans
+import evalset, goober_tools, repo_memory, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
@@ -329,6 +329,19 @@ def _eval_finished(t: dict):
         evalset.record(EVAL_DIR / "results.jsonl", t.get("eval_version", "unknown"), case, res, t)
     try: asyncio.get_running_loop().run_in_executor(None, work)
     except RuntimeError: work()
+
+
+@app.get("/api/memory")
+async def api_memory(repo: str = ""):
+    """Cross-task memory (plan 20): the repos that have some, or one repo's entries."""
+    root = swarm.ws_main.root
+    if not repo: return {"repos": repo_memory.repos(root)}
+    return {"repo": repo, "entries": repo_memory.load(root, repo)}
+
+
+@app.delete("/api/memory/{repo}")
+async def api_memory_forget(repo: str):
+    return {"forgot": repo_memory.forget(swarm.ws_main.root, repo)}
 
 
 @app.get("/api/evals")
