@@ -7,6 +7,11 @@ BASE_IMG="$ROOT_DIR/images/base/base-ai.qcow2"
 OS_IMG="$ROOT_DIR/images/os/os-ai.qcow2"
 OS_STAMP="$ROOT_DIR/images/os-layer.sha256"
 STATE_IMG="$ROOT_DIR/images/session-overlay.qcow2"
+# The data disk (#171): /home/aiuser, the Gooberverse key and the sandbox runner's state live here, so logins, Settings,
+# the app password, tasks and workspace clones survive `./vm.sh rebuild`. Standalone, not backed by the base image.
+DATA_IMG="$ROOT_DIR/images/data.qcow2"
+DATA_SIZE="${GOOBER_DATA_SIZE:-64G}"
+BACKUP_DIR="$ROOT_DIR/images/state-backups"
 ORCH_DIR="$ROOT_DIR/orchestrator"
 PID_FILE="/tmp/ai-orchestrator-vm.pid"
 QMP_SOCK="/tmp/ai-orchestrator-qmp.sock"
@@ -116,7 +121,18 @@ cmd_init_state() {
   if [[ ! -f "$STATE_IMG" ]]; then
     echo "[*] Creating persistent session overlay disk..."
     qemu-img create -f qcow2 -b "$BASE_IMG" -F qcow2 "$STATE_IMG"
+    # A fresh session disk with no data disk is a fresh install: give it one (the VM formats it on first boot).
+    # A VM from before #171 keeps its old session disk and gets its data disk at the next rebuild, from a backup.
+    if [[ ! -f "$DATA_IMG" ]]; then
+      echo "[*] Creating the data disk that keeps logins, settings and work across rebuilds..."
+      qemu-img create -q -f qcow2 "$DATA_IMG" "$DATA_SIZE"
+    fi
   fi
+}
+
+data_drive() {  # the -drive arguments for the data disk, when there is one
+  [[ -f "$DATA_IMG" ]] && printf '%s\n' -drive "file=$DATA_IMG,format=qcow2,if=virtio,serial=goober-data,discard=unmap"
+  return 0
 }
 
 cmd_up() {
@@ -130,10 +146,12 @@ cmd_up() {
   # GOOBER_HEADLESS=1: no VM console window (the AppImage uses this; everything happens in the web app)
   local display="gtk,gl=on"
   [[ "${GOOBER_HEADLESS:-0}" == "1" ]] && display="none"
+  local data_args=(); mapfile -t data_args < <(data_drive)
+  [[ ${#data_args[@]} -gt 0 ]] || echo "[!] No data disk yet: a rebuild would wipe logins and work. './vm.sh rebuild' makes one from a backup."
   echo "[*] Starting AI Orchestrator VM (display: $display)..."
   # The source tree is shared read-only: the swarm runs it (and hot-reloads it) but a Goober's own CLI tools,
   # which run as aiuser, must not be able to change the running orchestrator (a stray test file landed there once).
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
+  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     "${data_args[@]}"     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
   if [[ "$display" == "none" ]]; then
@@ -184,17 +202,92 @@ cmd_down() {
       kill "$pid" 2>/dev/null || true; sleep 3; kill -9 "$pid" 2>/dev/null || true
     fi
     rm -f "$PID_FILE" "$QMP_SOCK"
-    echo "[+] VM stopped. All CLI logins & workspace repos saved in $STATE_IMG."
+    if [[ -f "$DATA_IMG" ]]; then echo "[+] VM stopped. Logins, settings and work are kept in $DATA_IMG."
+    else echo "[+] VM stopped. Logins and work are in $STATE_IMG (a rebuild moves them to a data disk)."; fi
   else
     echo "[*] VM is not running."
     rm -f "$PID_FILE" "$QMP_SOCK"
   fi
 }
 
+vm_ssh() {  # usage: vm_ssh <user> <command...>   (no prompts: fails instead)
+  local user="$1"; shift
+  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
+    -o BatchMode=yes -o ConnectTimeout=10 -p 2222 "$user@127.0.0.1" "$@"
+}
+
+vm_running() { [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
+
+wait_ssh() {
+  for _ in {1..90}; do vm_ssh aiuser true 2>/dev/null && return 0; sleep 2; done
+  echo "[!] The VM did not answer SSH within 3 minutes."; return 1
+}
+
+# Streams aiuser's home as a tar: the task database as a consistent copy (sqlite's backup API), caches left out.
+BACKUP_HOME_SCRIPT='set -euo pipefail
+cd /home/aiuser
+db=workspace/.goober_swarm.db
+tmp=$(mktemp -d); trap "rm -rf $tmp" EXIT
+extra=()
+if [ -f "$db" ]; then
+  python3 -c "import sqlite3,sys; s=sqlite3.connect(sys.argv[1]); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close()" "$db" "$tmp/db"
+  extra=(-C "$tmp" db)
+fi
+rc=0
+tar --transform "s,^db\$,./$db," --exclude=.cache --exclude=.npm --exclude="$db" --exclude="$db-journal" \
+  --exclude="$db-wal" --exclude="$db-shm" -cf - . "${extra[@]}" || rc=$?
+[ "$rc" -le 1 ]   # 1: a file changed while it was read (the swarm is running); everything else is an error'
+
+cmd_backup() {  # save the VM's state to images/state-backups/<time>/ over SSH (the VM must be running)
+  vm_running || { echo "[!] The VM is not running: './vm.sh up' first."; return 1; }
+  [[ -f "$SSH_KEY" ]] || { echo "[!] No VM key at $SSH_KEY."; return 1; }
+  local dir; dir="$BACKUP_DIR/$(date +%Y%m%d-%H%M%S)"
+  (umask 077; mkdir -p "$dir")
+  echo "[*] Backing up logins, settings, tasks and workspace to $dir ..."
+  if ! vm_ssh aiuser 'bash -s' <<<"$BACKUP_HOME_SCRIPT" > "$dir/home.tar"; then
+    rm -rf "$dir"; echo "[!] Backup over SSH failed: nothing was changed."; return 1
+  fi
+  # The Gooberverse key and the sandbox state are root-only: only a GOOBER_DEV_ADMIN=1 build can read them.
+  if vm_ssh goober-admin 'sudo -n tar -C /var/lib -cf - goober-link goober-task 2>/dev/null' > "$dir/system.tar" 2>/dev/null; then
+    echo "[+] Included the swarm's Gooberverse key (goober-admin)."
+  else
+    rm -f "$dir/system.tar"
+    echo "[*] No goober-admin in this VM: the Gooberverse key is not in the backup (friends will see a new swarm ID)."
+  fi
+  chmod -R go-rwx "$dir"
+  echo "[+] Backup saved: $dir ($(du -sh "$dir" | cut -f1)). It holds logins: keep it private."
+  LAST_BACKUP="$dir"
+}
+
+make_data_disk() {  # usage: make_data_disk <backup dir>  -> images/data.qcow2 holding that backup (no root needed)
+  local backup="$1" mkfs staging raw
+  mkfs="$(command -v mkfs.ext4 || echo /usr/sbin/mkfs.ext4)"
+  [[ -x "$mkfs" ]] || { echo "[!] mkfs.ext4 is missing: sudo apt-get install e2fsprogs"; return 1; }
+  staging="$ROOT_DIR/images/data-staging"; raw="$ROOT_DIR/images/data.raw"
+  rm -rf "$staging" "$raw"
+  (umask 077; mkdir -p "$staging/home/aiuser")
+  tar -xf "$backup/home.tar" -C "$staging/home/aiuser"
+  [[ -f "$backup/system.tar" ]] && tar -xf "$backup/system.tar" -C "$staging"
+  chmod -R u+rwX "$staging"    # mkfs reads every file as this user; owners are put right inside the VM at boot
+  truncate -s "$DATA_SIZE" "$raw"
+  "$mkfs" -q -F -L goober-data -m 0 -d "$staging" "$raw"
+  qemu-img convert -q -f raw -O qcow2 "$raw" "$DATA_IMG.tmp"
+  mv "$DATA_IMG.tmp" "$DATA_IMG"
+  rm -rf "$staging" "$raw"
+  echo "[+] Data disk ready at $DATA_IMG, from $backup."
+}
+
 cmd_rebuild() {
   # A new base image starts a fresh session disk: the old overlay's blocks belong to the old base and would corrupt
-  # the new one. Everything inside the VM is volatile: push work somewhere before rebuilding.
-  echo "[!] Rebuild wipes the VM's session disk: CLI logins, workspace clones and anything not pushed."
+  # the new one. The data disk (#171) is kept, so logins, settings, tasks and workspace clones survive.
+  # A VM from before the data disk: back it up first and build the data disk from that backup.
+  local migrate=0
+  if [[ ! -f "$DATA_IMG" && -f "$STATE_IMG" ]]; then
+    migrate=1
+    echo "[*] This VM has no data disk yet: its state will be backed up and moved to one, so nothing is lost."
+  elif [[ -f "$DATA_IMG" ]]; then
+    echo "[*] Rebuilding the image. Logins, settings, tasks and workspace stay on $DATA_IMG."
+  fi
   if [[ "${GOOBER_YES:-0}" != "1" ]]; then
     if [[ -t 0 ]]; then
       read -r -p "    Continue? [y/N] " answer
@@ -203,16 +296,22 @@ cmd_rebuild() {
       echo "    Not a terminal: set GOOBER_YES=1 to confirm."; exit 1
     fi
   fi
+  if (( migrate )); then
+    if ! vm_running; then GOOBER_HEADLESS=1 cmd_up; fi
+    wait_ssh || { echo "[!] Nothing changed: start the VM and try again."; exit 1; }
+    cmd_backup || exit 1
+  fi
   cmd_down
   cmd_build
+  if (( migrate )); then make_data_disk "$LAST_BACKUP"; fi
   rm -f "$STATE_IMG"
   cmd_up
 }
 
 cmd_reset_state() {
-  echo "[!] Wiping persistent session state..."
+  echo "[!] Wiping persistent session state: the session disk and the data disk (logins, settings, tasks, work)..."
   cmd_down
-  rm -f "$STATE_IMG"
+  rm -f "$STATE_IMG" "$DATA_IMG"
   cmd_init_state
   echo "[+] Fresh session state initialized."
 }
@@ -258,19 +357,21 @@ case "${1:-}" in
   up)          cmd_up ;;
   down)        cmd_down ;;
   rebuild)     cmd_rebuild ;;
+  backup)      cmd_backup ;;
   ssh)         shift; cmd_ssh "$@" ;;
   searxng)     cmd_searxng ;;
   reset-state) cmd_reset_state ;;
   clean)       cmd_clean ;;
   *)
-    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|ssh|searxng|vnc}"
+    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|backup|reset-state|clean|ssh|searxng|vnc}"
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
     echo "  check        only check that the host tools and KVM access are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
     echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
     echo "  status       is the VM running?"
-    echo "  rebuild      rebuild the base image and start a fresh session disk (push your work first)"
-    echo "  reset-state  wipe logins and workspace (fresh overlay disk)"
+    echo "  rebuild      rebuild the base image; logins, settings, tasks and work stay on the data disk"
+    echo "  backup       save logins, settings, tasks and work to images/state-backups/ (VM running)"
+    echo "  reset-state  wipe logins, settings, tasks and workspace (fresh session and data disks)"
     echo "  clean        remove caches and compact the overlay disk"
     echo "  ssh [admin]  log in with the VM key (GOOBER_DEV_ADMIN=1 build: 'admin' gives sudo)"
     exit 1

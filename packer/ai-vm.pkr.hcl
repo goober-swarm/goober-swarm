@@ -90,6 +90,12 @@ build {
     destination = "/tmp/egress.py"
   }
 
+  # Mounts the data disk that keeps the swarm's state across rebuilds (#171), installed by provision.sh.
+  provisioner "file" {
+    source      = "${path.root}/../scripts/goober-persist.sh"
+    destination = "/tmp/goober-persist.sh"
+  }
+
   # @WEB's private SearXNG (#97), installed by provision.sh.
   provisioner "file" {
     source      = "${path.root}/../scripts/install-searxng.sh"
