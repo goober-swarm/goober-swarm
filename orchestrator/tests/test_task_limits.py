@@ -79,6 +79,53 @@ class InTheLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(t["status"], "RUNNING")
             self.assertEqual(O._over_limit(t), "")
 
+    async def test_waiting_for_an_approval_does_not_count_against_the_time_budget(self):
+        # #169: #162 waited 3.5 h for a clone approval, then paused at once on its 240-minute budget
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            long_ago = time.time() - (P.TASK_LIMITS["minutes"] + 10) * 60
+            t.update(opened_at=long_ago - 60)
+            h.swarm.settings["run_mode"] = "ask"
+            self.assertIsNone(await h.swarm._request_run(tid, "BLOOP", "make deploy", ""))
+            t["waiting_since"] = long_ago   # as if the approval had waited all that time
+            self.assertEqual(O._over_limit(t), "")   # the clock is stopped while it waits
+            (rid,) = list(h.swarm.pending_runs)
+            await h.swarm.decide_run(rid, "deny")
+            self.assertNotIn("waiting_since", t)
+            self.assertEqual(O._over_limit(t), "")   # only the minute before the wait counts
+
+    async def test_an_ask_stops_the_budget_clock_until_the_user_answers(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            h.swarm._wait_begin(tid)
+            t["asking"] = {"agent": "BLOOP", "sub": ""}
+            since = t["waiting_since"]
+            h.swarm._wait_end(tid)   # still asking: the wait goes on
+            self.assertEqual(t["waiting_since"], since)
+            t.pop("asking")
+            opened = t["opened_at"]
+            h.swarm._wait_end(tid)
+            self.assertNotIn("waiting_since", t)
+            self.assertGreaterEqual(t["opened_at"], opened)
+
+    async def test_a_pause_during_a_wait_is_not_credited_twice(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            now = time.time()
+            t.update(status="PAUSED", opened_at=now - 1000, waiting_since=now - 600, paused_at=now - 400)
+            await h.swarm.toggle_task(tid)
+            # 200 s of waiting before the pause + 400 s of pause: opened_at moves 600 s, and the wait restarts now
+            self.assertAlmostEqual(t["opened_at"], now - 400, delta=5)
+            self.assertAlmostEqual(t["waiting_since"], now, delta=5)
+
+    def test_the_budget_clock_survives_a_restart(self):
+        from db import META_KEYS
+        for k in ("opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since"):
+            self.assertIn(k, META_KEYS)
+
     async def test_stalled_time_does_not_count_against_the_time_budget_on_retry(self):
         async with Harness() as h:
             tid = h.task()

@@ -589,6 +589,9 @@ class SwarmOrchestrator:
                 self._resume.append(t["id"])   # (restart_resume: a second restart came before the first one resumed it)
                 if t["status"] == "RUNNING": t["lead_was_busy"] = t["lead"] in (t.get("active") or [])
                 if t["status"] == "RUNNING": t["paused_at"] = time.time()
+                if (since := t.pop("waiting_since", None)) is not None:   # its approvals were in memory: gone now
+                    self._credit_wait(t, since, t.get("paused_at") or time.time())
+                    if t.get("asking"): t["waiting_since"] = time.time()
                 t["status"], t["active"], t["restart_resume"] = "PAUSED", [], True
                 for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
                     if s["status"] in ("queued", "running"): s["status"], s["result"], s["resend"] = "queued", "", True
@@ -672,6 +675,7 @@ class SwarmOrchestrator:
         r = self.pending_runs.pop(rid, None)
         if not r: raise ValueError(f"Unknown or already decided run: {rid}")
         t = self.tasks.get(r["tid"])
+        self._wait_end(r["tid"])
         if decision == "always":
             self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or r["cmd"]])
         if decision in ("allow", "always"):
@@ -715,6 +719,7 @@ class SwarmOrchestrator:
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": port}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        self._wait_begin(tid)
         return None
 
     def _note_run(self, tid: str, sid: str, cmd: str, res: str, agent: str = ""):
@@ -745,6 +750,7 @@ class SwarmOrchestrator:
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": 0, "pr": [title, body]}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        self._wait_begin(tid)
         return None
 
     async def _request_clone(self, tid: str, agent: str, url: str, branch: str, sub: str) -> Optional[str]:
@@ -767,6 +773,7 @@ class SwarmOrchestrator:
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": 0, "clone": [norm, branch]}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        self._wait_begin(tid)
         return None
 
     @property
@@ -1614,6 +1621,7 @@ class SwarmOrchestrator:
                  "caption": text}), tid)
             text = (text or "See the attached image.") + "\n[The user attached image(s): " + ", ".join(map(str, images)) + "]"
         if (ask := t.pop("asking", None)) and t.get("kind") != "chat":
+            self._wait_end(tid)
             self._save(t)
             if not images: self.log_msg("USER", ask["agent"], "FOLLOWUP", text, tid)
             await self._post(Msg(tid, "USER", ask["agent"], t["goal"], f"The user answered your @ASK: {text}", ask.get("sub", ""),
@@ -1704,6 +1712,26 @@ class SwarmOrchestrator:
             await self._post(Msg(tid, s["from"] if s["from"] in self.agents.agents else "ORCHESTRATOR", who,
                                  t["goal"], s["msg"], s["id"]))
 
+    # ---------- time spent waiting on a person doesn't count against the budget (#169) ----------
+    @staticmethod
+    def _credit_wait(t: dict, since: float, until: float):
+        t["opened_at"] = t.get("opened_at", t.get("created_at", until)) + max(0.0, until - since)
+
+    def _wait_begin(self, tid: str):
+        """The task waits for a person (an approval or an @ASK): its budget clock stops until the last one is answered."""
+        t = self.tasks.get(tid)
+        if t is not None and t.get("waiting_since") is None:
+            t["waiting_since"] = time.time()
+            self._save(t)
+
+    def _wait_end(self, tid: str):
+        t = self.tasks.get(tid)
+        if t is None or t.get("waiting_since") is None: return
+        if t.get("asking") or any(r.get("tid") == tid for r in self.pending_runs.values()): return
+        since, now = t.pop("waiting_since"), time.time()
+        self._credit_wait(t, since, min(now, t.get("paused_at") or now))   # a pause credits its own time on resume
+        self._save(t)
+
     async def toggle_task(self, tid: str) -> str:
         """Per-task on/off: pause stops its running turns and holds its messages; resume releases them."""
         t = self.tasks.get(tid)
@@ -1722,7 +1750,11 @@ class SwarmOrchestrator:
             if t.pop("budget_paused", None):   # paused by a circuit breaker (#117): a person's ▶ is a fresh budget
                 t["opened_at"], t["opened_steps"], t["leads"] = now, t.get("steps", 0), t["lead"] and [t["lead"]] or []
                 t.pop("paused_at", None)
+                if "waiting_since" in t: t["waiting_since"] = now
             elif (paused_at := t.pop("paused_at", None)) is not None:
+                if (since := t.get("waiting_since")) is not None:
+                    self._credit_wait(t, since, paused_at)
+                    t["waiting_since"] = now
                 t["opened_at"] = t.get("opened_at", t.get("created_at", now)) + max(0, now - paused_at)
             self._save(t)
             self.log_msg("ORCHESTRATOR", "USER", "RESUMED", "Task resumed.", tid)
@@ -2011,6 +2043,7 @@ class SwarmOrchestrator:
         turns = task.get("steps", 0) - task.get("opened_steps", 0)
         if turns >= lim["turns"]:
             return f"It used {turns} turns, the budget for one task."
+        if (since := task.get("waiting_since")) is not None: now = min(now, since)   # #169: waiting on a person
         mins = (now - task.get("opened_at", task.get("created_at", now))) / 60
         if mins >= lim["minutes"]:
             return f"It ran {int(mins)} minutes, the time budget for one task."
@@ -2416,6 +2449,7 @@ class SwarmOrchestrator:
             if not task: fb.append("[ROUTER] @ASK works inside a task."); return
             task["asking"] = {"agent": target, "sub": m.sub}
             self.log_msg(target, "USER", "ASK", arg, tid)
+            self._wait_begin(tid)
             ctx.waiting = True
         elif cmd == "GIT" and task and task.get("kind") == "help":
             fb.append("[GIT] Not in a help request: the result goes back to the friend who asked, not to GitHub.")
