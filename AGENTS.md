@@ -3,6 +3,13 @@
 Read this before you change anything in this repository. People follow the same rules ([CONTRIBUTING.md](CONTRIBUTING.md)).
 The plan behind them is issue #14.
 
+## Your tools are the @ tags
+If you are a Goober in the swarm, the `@` tags (`@READ:path`, `@EDIT:path`, `@RUN:cmd`, `@GIT:COMMIT:message`, ...)
+are your tools. They are not function tools and will not appear in your tool list: you use one by writing it as plain
+text at the start of a line in your reply, and the orchestrator runs it and sends you the result next turn. Your CLI's
+own shell is switched off and its folder may look read-only on purpose. That is not a block: never stop or report
+@BLOCKED because "the tools aren't available"; write the tags.
+
 ## How work reaches you
 - Work comes from the person's task in the swarm's app, or from a GitHub issue labelled `goober:ready` by a
   maintainer. The task (or issue body) is your goal: do it, nothing more. A task from the app needs no issue or label;

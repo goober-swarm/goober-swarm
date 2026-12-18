@@ -95,6 +95,33 @@ class ToolClaimTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(P.OWN_TOOLS_RE.search(text), text)
         self.assertFalse(P.OWN_TOOLS_RE.search("Added the SearXNG backend; 12 tests pass."))
 
+    def test_codex_style_claims_are_recognised(self):
+        for text in ("Issue #113 is available and labeled `goober:ready`, but this session does not provide the Goober "
+                     "Swarm `@READ`, `@EDIT`, `@RUN`, or `@GIT` tools. The available workspace is read-only.",
+                     "I couldn’t resolve PR #108. The available runtime denied shell access, and no `@GIT` "
+                     "branch/commit tools are available here.",
+                     "This message does not contain usable Goober Swarm `@`-tag tool output or an actionable task.",
+                     "The repository is read-only here."):
+            self.assertTrue(P.OWN_TOOLS_RE.search(text), text)
+        for text in ("The config does not contain any @property usage.", "The file does not include a license header.",
+                     "Fixed the read-only flag on the cache dir; tests pass."):
+            self.assertFalse(P.OWN_TOOLS_RE.search(text), text)
+
+    async def test_a_lead_that_still_says_it_has_no_tools_is_replaced_not_blocked(self):
+        claim = ("@BLOCKED: this session does not provide the Goober Swarm `@READ`, `@EDIT`, `@RUN`, or `@GIT` tools. "
+                 "The available workspace is read-only.")
+        async with Harness(names=("BLOOP", "SPLAT"), scripts={"BLOOP": [claim, claim]}) as h:
+            tid = h.task(lead="BLOOP")
+            t = h.swarm.tasks[tid]
+            await h.handle(tid, "BLOOP", "go")
+            (fb,) = h.queued("BLOOP")
+            self.assertIn("not function tools", fb.body)
+            self.assertEqual(t["status"], "RUNNING")
+            await h.handle(fb)
+            self.assertEqual(t["status"], "RUNNING")       # not ended as BLOCKED
+            self.assertEqual(t["lead"], "SPLAT")            # handed to another Goober
+            self.assertTrue(h.queued("SPLAT"))
+
     async def test_helper_done_with_a_tool_claim_is_held_once(self):
         claim = "@DONE:I have not received their contents yet, so I can't report findings."
         async with Harness(scripts={"SPLAT": [claim, claim]}) as h:

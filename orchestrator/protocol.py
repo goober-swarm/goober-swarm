@@ -42,7 +42,16 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           # "Repository read and shell tools are unavailable", "I have not received their contents yet"
                           r"\b(?:tools?|@[A-Z]{3,}`?)\b[^.\n]{0,40}\b(?:aren[’']t|are not|isn[’']t|is not|unavailable)\b|"
                           r"\b(?:have not|haven[’']t|did not|didn[’']t) (?:yet )?(?:received|got|get|seen)\b[^.\n]{0,40}"
-                          r"\b(?:contents?|results?|output|files?)\b", re.I)
+                          r"\b(?:contents?|results?|output|files?)\b|"
+                          # CHONK, #113 and #108 (2026-12-17): "this session does not provide the Goober Swarm `@READ`,
+                          # `@EDIT`, `@RUN`, or `@GIT` tools. The available workspace is read-only", "The available
+                          # runtime denied shell access, and no `@GIT` branch/commit tools are available here", "This
+                          # message does not contain usable Goober Swarm `@`-tag tool output"
+                          r"\b(?:does not|doesn[’']t|do not|don[’']t) (?:provide|have|expose|include|contain)\b[^.\n]{0,80}"
+                          r"(?:`@|@(?:READ|EDIT|WRITE|RUN|GIT|SEARCH)\b|\btools?\b)|"
+                          r"\bno\b[^.\n]{0,40}\btools? (?:are|is) available|"
+                          r"\b(?:workspace|filesystem|file system|repo(?:sitory)?|sandbox) is read-only|"
+                          r"\bdenied (?:shell|terminal|file|write) access", re.I)
 # The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
 # used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
 CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
@@ -2536,6 +2545,11 @@ class SwarmOrchestrator:
                           "still blocked, say @BLOCKED again with why.")
                 return
             if task and self._tool_hint(tid, target, arg, fb): return
+            if task and self._still_no_tools(tid, target, arg):
+                self.log_msg(target, "ORCHESTRATOR", "BLOCKED", f"{target} says it has no tools: {arg[:200]}", tid)
+                if not await self._reroute(m, task, "says it has no tools"): self._stall(task, m, f"{target} says it has no tools")
+                ctx.done = True
+                return
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
                 await self._report(task, target, m.sub, "BLOCKED", arg)
@@ -2740,10 +2754,17 @@ class SwarmOrchestrator:
         hinted = self.__dict__.setdefault("_tool_hints", set())
         if not OWN_TOOLS_RE.search(text or "") or (tid, target) in hinted: return False
         hinted.add((tid, target))
-        fb.append("[HELD] Your CLI's own tools (shell, file reads, edits) are switched off on purpose. That's not a "
-                  "block: the orchestrator does it for you. Write each tag as plain text on its own line, e.g. "
-                  "@READ:path, @RUN:cmd, @EDIT:path; their results come back to you next turn. Do your part now.")
+        fb.append("[HELD] You DO have tools: the @ tags. They are not function tools and won't show up in your tool "
+                  "list; you use one by writing it as plain text at the start of a line in your reply, e.g. "
+                  "@READ:path, @EDIT:path, @RUN:cmd, @GIT:COMMIT:message. The orchestrator runs them for you and sends "
+                  "the results next turn. Your CLI's own shell is off and its folder looks read-only on purpose: that "
+                  "is not a block. Do your part now, with tags.")
         return True
+
+    def _still_no_tools(self, tid: str, target: str, text: str) -> bool:
+        """It was already told the tags are its tools and still says it has none: that Goober can't work this
+        protocol today. Hand its turn to someone else instead of ending the task as blocked (#112, #113)."""
+        return (tid, target) in self.__dict__.get("_tool_hints", set()) and bool(OWN_TOOLS_RE.search(text or ""))
 
     # ---------- every finished work task reaches a branch and a pull request ----------
     async def _ship(self, task: Optional[dict], tid: str, msg: str) -> str:
