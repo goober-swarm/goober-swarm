@@ -34,7 +34,7 @@ class Judge(unittest.TestCase):
         ok = E.default_local_ports_ok
         self.assertIsNone(E.judge("127.0.0.1", 8000, ok))
         self.assertIsNone(E.judge("::1", 3000, ok))
-        for port in (22, 80, 5700, 5762, 5763, 9222, 9223):
+        for port in (22, 80, 5700, 5762, 5763, 8888, 9222, 9223):
             self.assertIsNotNone(E.judge("127.0.0.1", port, ok), port)
         self.assertIsNotNone(E.judge("::ffff:127.0.0.1", 9222, ok))
 

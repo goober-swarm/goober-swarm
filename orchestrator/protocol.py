@@ -168,7 +168,8 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
                     "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
                     "sandbox": False,           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
-                    "tool_goobers": ["*"]}         # Goobers that get the swarm's tools as tool calls (MCP, #116)           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
+                    "searxng_url": "http://127.0.0.1:8888",   # @WEB asks this SearXNG first, the VM's own (#97)
+                    "tool_goobers": ["*"]}      # Goobers that get the swarm's tools as tool calls (MCP, #116)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these

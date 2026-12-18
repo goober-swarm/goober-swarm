@@ -95,58 +95,61 @@ class Search(unittest.TestCase):
         self.assertIn("no results", self.ws.search("x"))
         self.assertEqual(len(self.calls), 3)
 
-    def test_searxng_fallback_and_url_normalization(self):
+    def test_searxng_first_with_engines_and_url_normalization(self):
         self.ws.set_searxng_url("  https://search.example/  ")
-        self.answer = OSError("down")
         searx = (200, json.dumps({"results": [
-            {"url": "https://example.org/a", "title": "  A   result ", "content": "some\n text"},
+            {"url": "https://example.org/a", "title": "  A   result ", "content": "some\n text", "engines": ["google", "brave"]},
             {"url": "https://example.org/a", "title": "duplicate"},
             {"url": "javascript:alert(1)", "title": "bad"},
             {"url": "https:///missing-host", "title": "bad"},
+            {"url": "https://example.org/b", "title": "B", "engine": "duckduckgo"},
         ]}))
         def get(url):
             self.calls.append(url)
-            if url.startswith(W.DDG_URL):
-                raise self.answer
             return searx
         self.ws.get = get
         out = self.ws.search("hello world")
-        self.assertIn('(SearXNG), top 1', out)
+        self.assertIn('(SearXNG: google, brave, duckduckgo), top 2', out)
         self.assertIn('1. A result\n   https://example.org/a\n   some text', out)
-        self.assertEqual(self.calls, [
-            W.DDG_URL + "?q=hello+world",
-            "https://search.example/search?q=hello+world&format=json",
-        ])
+        self.assertEqual(self.calls, ["https://search.example/search?q=hello+world&format=json"])   # no DuckDuckGo
+        self.assertEqual(self.slept, [])                                                             # no pacing
+        self.ws.search("hello world")
+        self.assertEqual(len(self.calls), 1)                                                         # cached
 
-    def test_searxng_fallback_for_empty_results_and_cooldown(self):
-        self.ws.set_searxng_url("https://search.example")
-        answers = [(200, "<html></html>"),
-                   (200, json.dumps({"results": [{"url": "http://example.org", "title": "ok"}]})),
-                   (200, json.dumps({"results": [{"url": "http://example.org", "title": "ok"}]}))]
+    def test_duckduckgo_when_searxng_is_missing_or_empty(self):
+        self.ws.set_searxng_url("http://127.0.0.1:8888")
+        answers = [ConnectionRefusedError("refused"), (200, PAGE),
+                   (200, json.dumps({"results": []})), (200, PAGE)]
         def get(url):
             self.calls.append(url)
-            return answers.pop(0)
+            a = answers.pop(0)
+            if isinstance(a, Exception): raise a
+            return a
         self.ws.get = get
-        self.assertIn("(SearXNG)", self.ws.search("empty"))
-        self.ws.blocked_until = self.now + 60
-        self.assertIn("(SearXNG)", self.ws.search("paused"))
-        self.assertEqual(len(self.calls), 3)
+        self.assertIn("(DuckDuckGo), top 2", self.ws.search("missing"))
+        self.assertIn("(DuckDuckGo), top 2", self.ws.search("empty"))
+        self.assertEqual([c.split("?")[0] for c in self.calls],
+                         ["http://127.0.0.1:8888/search", W.DDG_URL, "http://127.0.0.1:8888/search", W.DDG_URL])
 
-    def test_searxng_failure_names_both_backends_and_invalid_url_disables(self):
+    def test_searxng_still_answers_while_duckduckgo_is_paused(self):
+        self.ws.set_searxng_url("https://search.example")
+        self.ws.blocked_until = self.now + 60
+        self.ws.get = lambda url: (200, json.dumps({"results": [{"url": "http://example.org", "title": "ok"}]}))
+        self.assertIn("(SearXNG)", self.ws.search("paused"))
+
+    def test_both_failing_names_both_and_invalid_url_disables(self):
         self.ws.set_searxng_url("ftp://search.example")
         self.assertEqual(self.ws.searxng_url, "")
         self.ws.set_searxng_url("https://search.example")
-        self.answer = OSError("down")
         def get(url):
             self.calls.append(url)
-            if url.startswith(W.DDG_URL):
-                raise self.answer
+            if url.startswith(W.DDG_URL): raise OSError("down")
             return 503, ""
         self.ws.get = get
         out = self.ws.search("failure")
-        self.assertIn("DuckDuckGo", out)
-        self.assertIn("SearXNG search failed: HTTP 503", out)
-
+        self.assertTrue(out.startswith("[WEB ERROR] SearXNG search failed: HTTP 503; DuckDuckGo search failed: OSError"), out)
+        self.ws.get = lambda url: (200, json.dumps({"results": []})) if "search.example" in url else (200, "<html></html>")
+        self.assertIn("(SearXNG, DuckDuckGo): no results", self.ws.search("nothing"))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,9 @@
-"""@WEB: web search for Goobers, through DuckDuckGo's HTML results page (html.duckduckgo.com, whose robots.txt
-allows all paths), with an optional SearXNG fallback. Standard library only.
+"""@WEB: web search for Goobers. First the swarm's own SearXNG (installed in the VM by scripts/install-searxng.sh,
+listening on 127.0.0.1:8888, #97), which asks several engines at once; then DuckDuckGo's HTML results page
+(html.duckduckgo.com, whose robots.txt allows all paths) when SearXNG is missing, fails or finds nothing.
+Standard library only.
 
-Polite by design: one search at a time, at least MIN_GAP seconds apart, answers cached for CACHE_TTL. When DuckDuckGo
+Polite by design: one search at a time, DuckDuckGo at least MIN_GAP seconds apart, answers cached for CACHE_TTL. When DuckDuckGo
 answers with its bot check (the "anomaly" page) we stop for BLOCK_COOLDOWN and say so; we never try to get past it.
 Results are data for the Goober (titles, links, snippets); it reads a page with @FETCH, which applies the URL checks.
 """
@@ -13,6 +15,7 @@ DDG_URL = "https://html.duckduckgo.com/html/"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) GooberSwarm"
 MIN_GAP = 5.0            # seconds between two searches
 CACHE_TTL = 900          # seconds a query's answer is reused
+DEFAULT_SEARXNG = "http://127.0.0.1:8888"   # the VM's own instance (scripts/install-searxng.sh)
 BLOCK_COOLDOWN = 600     # seconds without searching after DuckDuckGo's bot check
 MAX_RESULTS = 8
 MAX_QUERY = 300          # characters
@@ -93,74 +96,68 @@ class WebSearch:
         if len(self.cache) > 200: self.cache.pop(next(iter(self.cache)))
         return text
 
-    def _searxng_fallback(self, q: str, ddg_error: str) -> str:
+    def _searxng(self, q: str) -> Tuple[List[dict], str, str]:
+        """(results, engines that answered, error). The swarm's own SearXNG runs in the VM on loopback, so it needs no
+        pacing of ours; it spreads each query over several engines and drops the ones that refuse."""
         url = self.searxng_url + "/search?" + urllib.parse.urlencode({"q": q, "format": "json"})
         try:
             status, body = self.get(url)
-            if status != 200:
-                raise ValueError(f"HTTP {status}")
+            if status != 200: return [], "", f"HTTP {status}"
             data = json.loads(body)
-            raw_results = data.get("results", []) if isinstance(data, dict) else []
-            results = []
-            seen = set()
-            if isinstance(raw_results, list):
-                for item in raw_results:
-                    if not isinstance(item, dict):
-                        continue
-                    target = item.get("url")
-                    if not isinstance(target, str):
-                        continue
-                    target = target.strip()
-                    parsed = urllib.parse.urlparse(target)
-                    if parsed.scheme not in ("http", "https") or not parsed.hostname or target in seen:
-                        continue
-                    seen.add(target)
-                    results.append({
-                        "url": target,
-                        "title": " ".join(str(item.get("title") or "").replace("\\n", " ").replace("\\r", " ").replace("\\t", " ").split()),
-                        "snippet": " ".join(str(item.get("content") or "").replace("\\n", " ").replace("\\r", " ").replace("\\t", " ").replace("\n", " ").replace("\r", " ").split()),
-                    })
-            if not results:
-                return format_results(q, [], "SearXNG")
-            return self._cache_results(q, results, "SearXNG")
-        except Exception as e:
-            err_msg = str(e)[:200]
-            if not (isinstance(e, ValueError) and err_msg.startswith("HTTP")):
-                err_msg = f"{type(e).__name__}: {err_msg}"
-            return f"[WEB ERROR] DuckDuckGo {ddg_error}; SearXNG search failed: {err_msg}"
+        except Exception as e:   # not installed (connection refused), timeout, not JSON
+            return [], "", f"{type(e).__name__}: {str(e)[:200]}"
+        raw = data.get("results", []) if isinstance(data, dict) else []
+        results, seen, engines = [], set(), []
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict) or not isinstance(item.get("url"), str): continue
+            target = item["url"].strip()
+            u = urllib.parse.urlparse(target)
+            if u.scheme not in ("http", "https") or not u.hostname or target in seen: continue
+            seen.add(target)
+            results.append({"url": target, "title": " ".join(str(item.get("title") or "").split()),
+                            "snippet": " ".join(str(item.get("content") or "").split())})
+            if len(results) <= MAX_RESULTS:
+                for e in item.get("engines") or [item.get("engine")]:
+                    if isinstance(e, str) and e and e not in engines: engines.append(e)
+        return results, ", ".join(engines[:4]), ""
+
+    def _ddg(self, q: str) -> Tuple[List[dict], str]:
+        """(results, error); error is "" for a clean answer, which may still have no results."""
+        now = self.clock()
+        if now < self.blocked_until:
+            return [], (f"asked us to slow down; searching resumes in {int(self.blocked_until - now) // 60 + 1} min. "
+                        "Meanwhile @FETCH pages you know.")
+        if (wait := self.last + MIN_GAP - now) > 0: self.sleep(wait)
+        self.last = self.clock()
+        try:
+            status, page = self.get(DDG_URL + "?" + urllib.parse.urlencode({"q": q}))
+        except Exception as e:   # network down, timeout, HTTP error
+            return [], f"search failed: {type(e).__name__}: {str(e)[:200]}"
+        results, blocked = parse_ddg(page)
+        if blocked:
+            self.blocked_until = self.clock() + BLOCK_COOLDOWN
+            return [], "answered with a bot check, so it pauses for 10 min. Meanwhile @FETCH pages you know."
+        if status != 200 and not results: return [], f"search failed: HTTP {status}"
+        return results, ""
 
     def search(self, query: str) -> str:
-        """Blocking (run it in a thread). Returns the text the Goober gets back."""
+        """Blocking (run it in a thread). Returns the text the Goober gets back. SearXNG first when there is one,
+        DuckDuckGo when SearXNG fails or finds nothing; the answer names the engines that answered."""
         q = " ".join((query or "").split())[:MAX_QUERY]
         if not q: return "[WEB ERROR] give a query: @WEB:python unittest mock"
         with self.lock:
-            now = self.clock()
-            if (hit := self.cache.get(q.lower())) and now - hit[0] < CACHE_TTL: return hit[1]
-            if now < self.blocked_until:
-                cooldown_error = (f"DuckDuckGo asked us to slow down; searching resumes in "
-                                  f"{int(self.blocked_until - now) // 60 + 1} min. Meanwhile @FETCH pages you know.")
-                if self.searxng_url:
-                    return self._searxng_fallback(q, cooldown_error)
-                return f"[WEB ERROR] {cooldown_error}"
-            if (wait := self.last + MIN_GAP - now) > 0: self.sleep(wait)
-            self.last = self.clock()
-            try:
-                status, page = self.get(DDG_URL + "?" + urllib.parse.urlencode({"q": q}))
-            except Exception as e:   # network down, timeout, HTTP error
-                error = f"search failed: {type(e).__name__}: {str(e)[:200]}"
-                return self._searxng_fallback(q, error) if self.searxng_url else f"[WEB ERROR] {error}"
-            results, blocked = parse_ddg(page)
-            if blocked:
-                self.blocked_until = self.clock() + BLOCK_COOLDOWN
-                error = ("DuckDuckGo answered with a bot check, so web search pauses for 10 min. "
-                         "Meanwhile @FETCH pages you know.")
-                return self._searxng_fallback(q, error) if self.searxng_url else f"[WEB ERROR] {error}"
-            if status != 200 and not results:
-                error = f"search failed: HTTP {status}"
-                return self._searxng_fallback(q, error) if self.searxng_url else f"[WEB ERROR] {error}"
-            if not results and self.searxng_url:
-                return self._searxng_fallback(q, "DuckDuckGo returned no results")
-            return self._cache_results(q, results)
+            if (hit := self.cache.get(q.lower())) and self.clock() - hit[0] < CACHE_TTL: return hit[1]
+            errors = []
+            if self.searxng_url:
+                results, engines, err = self._searxng(q)
+                if results: return self._cache_results(q, results, f"SearXNG: {engines}" if engines else "SearXNG")
+                if err: errors.append(f"SearXNG search failed: {err}")
+            results, err = self._ddg(q)
+            if results: return self._cache_results(q, results)
+            if not err: return format_results(q, [], "SearXNG, DuckDuckGo" if self.searxng_url else "DuckDuckGo")
+            if not self.searxng_url:   # DuckDuckGo only: keep its own wording
+                return "[WEB ERROR] " + (f"DuckDuckGo {err}" if not err.startswith("search failed") else err)
+            return "[WEB ERROR] " + "; ".join(errors + [f"DuckDuckGo {err}"])
 
 
 def _plain(text: str) -> str:

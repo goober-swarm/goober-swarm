@@ -90,6 +90,12 @@ build {
     destination = "/tmp/egress.py"
   }
 
+  # @WEB's private SearXNG (#97), installed by provision.sh.
+  provisioner "file" {
+    source      = "${path.root}/../scripts/install-searxng.sh"
+    destination = "/tmp/install-searxng.sh"
+  }
+
   # The task runner and what it imports, root-owned in the image too (#33).
   provisioner "shell" {
     inline = ["mkdir -p /tmp/goober-task"]

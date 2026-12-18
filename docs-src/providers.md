@@ -370,6 +370,20 @@ The text digest gains `final url:`, `focused:`, `NOTES:` (normalisation), `ACCES
 requests, layout and visible text in their previous order. Tab URLs are checked with the same `check_url` used for
 the main target, so browser v2 adds no new remote reach.
 
+### Web search: the VM's own SearXNG (#97) {#web-search}
+
+`@WEB` asks a private [SearXNG](https://docs.searxng.org/) in the VM first (`goober-searxng.service`,
+`127.0.0.1:8888`, installed by `scripts/install-searxng.sh`). SearXNG sends each query to several engines (Google,
+DuckDuckGo, Brave, Wikipedia and others) and keeps what answers, so one engine's bot check no longer leaves the swarm
+without search; the answer names the engines that answered. When SearXNG is missing, fails or finds nothing, `@WEB`
+falls back to DuckDuckGo's HTML page, paced and paused on its bot check as before. Settings → *SearXNG for @WEB*
+holds the URL (default `http://127.0.0.1:8888`; empty means DuckDuckGo only).
+
+SearXNG runs as its own `goober-search` user from a root-owned venv in `/opt/goober-searxng`, pinned to one SearXNG
+commit and served by granian, like SearXNG's own container. It listens on loopback only, its limiter is off (the
+orchestrator is its only client), and Chrome's egress proxy refuses its port. A VM built before #97 gets it with
+`./vm.sh rebuild`, or without a rebuild with `./vm.sh searxng` when the VM was built with `GOOBER_DEV_ADMIN=1`.
+
 ### Egress boundary (#34) {#browser-egress}
 
 Every connection the VM's shared Chrome makes goes through one proxy, `orchestrator/egress.py`
@@ -382,7 +396,7 @@ For each connection the proxy resolves the name once, refuses it if any answer i
 (private, link-local, CGNAT/tailnet, multicast, reserved, the QEMU host `10.0.2.2`, IPv4-mapped, NAT64, 6to4 and
 Teredo forms), then dials exactly the address it checked. Chrome never resolves names itself, so DNS rebinding has
 nothing to swap. Local dev servers stay reachable on loopback ports 1024 and up, except the orchestrator (5700), MCP
-(5762), the proxy (5763) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `@SHOT`'s
+(5762), the proxy (5763), `@WEB`'s SearXNG (8888) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `@SHOT`'s
 failed requests. If the proxy is down, Chrome reaches nothing.
 
 Checked: the unit suite (`test_egress.py`: address policy, CONNECT and plain HTTP, rebinding, mixed answers,

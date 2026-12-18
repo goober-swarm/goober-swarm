@@ -56,6 +56,10 @@ WantedBy=multi-user.target
 INNER_EOF
 sudo systemctl enable goober-egress.service
 
+# @WEB's own search engine (#97): a private SearXNG on 127.0.0.1:8888, its own user, from root-owned files.
+sudo bash /tmp/install-searxng.sh
+rm -f /tmp/install-searxng.sh
+
 # Sandboxed commands (#33): with Settings → Sandbox on, a Goober's @RUN/@SERVE runs as goober-task (no login, no
 # home, no groups, no sudo) in bubblewrap, on a private copy of the repo, from root-owned files in the image. Only
 # aiuser may talk to it (the socket's folder is goober-task:aiuser 0750, and the runner checks SO_PEERCRED). Its own
