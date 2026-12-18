@@ -5,7 +5,7 @@
 #
 # Runs as root. scripts/provision.sh runs it while building the image; on a running VM built with GOOBER_DEV_ADMIN=1,
 # `./vm.sh searxng` runs it over SSH (no rebuild). Other VMs get it with `./vm.sh rebuild`. Safe to run again: it reinstalls only when the pin changes
-# and keeps the settings file (and its secret).
+# and keeps the settings file (and its secret): delete /etc/goober-searxng/settings.yml to get a new default one.
 #
 # Set up like SearXNG's own container image (container/Dockerfile): a venv, served by granian, settings from
 # SEARXNG_SETTINGS_PATH. It runs as its own user, with no home, read-only system, and no way to reach the orchestrator's
@@ -71,6 +71,15 @@ valkey:
 outgoing:
   request_timeout: 4.0
   max_request_timeout: 8.0
+# SearXNG's own defaults for "general" are only DuckDuckGo and Google CSE: from the VM, DuckDuckGo answers with a
+# CAPTCHA and Google CSE often times out, so @WEB found nothing. These answered from the VM on 2026-12-18.
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: yandex
+    disabled: false
 EOF
   chown root:goober-search "$CONF_DIR/settings.yml" && chmod 0640 "$CONF_DIR/settings.yml"
 fi

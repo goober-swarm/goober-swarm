@@ -151,5 +151,17 @@ class Search(unittest.TestCase):
         self.ws.get = lambda url: (200, json.dumps({"results": []})) if "search.example" in url else (200, "<html></html>")
         self.assertIn("(SearXNG, DuckDuckGo): no results", self.ws.search("nothing"))
 
+
+class InstallScriptEngines(unittest.TestCase):
+    """SearXNG's default "general" engines (DuckDuckGo, Google CSE) found nothing from the VM: the settings the
+    install script writes must switch on engines that answer."""
+    def test_settings_enable_engines_beyond_the_defaults(self):
+        script = (Path(__file__).resolve().parents[2] / "scripts" / "install-searxng.sh").read_text()
+        settings = script.split("settings.yml\" << EOF", 1)[1].split("\nEOF", 1)[0]
+        self.assertIn("\nengines:\n", settings)
+        for name in ("brave", "bing"):
+            self.assertIn(f"  - name: {name}\n    disabled: false", settings)
+
+
 if __name__ == "__main__":
     unittest.main()
