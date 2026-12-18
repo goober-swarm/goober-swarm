@@ -110,7 +110,7 @@ class AgentConfig:
     requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
     key_env: str = ""                        # the API key it can use (entered in its Auth panel); default: requires_env
     key_only: bool = False                   # signing in IS pasting that key: Auth shows the key form, no CLI login
-    account_env: str = ""                    # a second value the key needs (CLOUDFLARE_ACCOUNT_ID): paste "ACCOUNT:KEY"
+    account_env: str = ""                    # a second value required for key-only providers, shown as a separate input
     logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
     # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
     auto_answers: List[Tuple[str, str]] = field(default_factory=list)
@@ -318,15 +318,13 @@ ROSTER = [
        "cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash", provider_id="cloudflare-workers-ai", role="oracle",
        requires_env="CLOUDFLARE_API_KEY", account_env="CLOUDFLARE_ACCOUNT_ID", key_only=True, tier="free tier",
        tier_note="Workers AI free allocation: 10,000 Neurons a day SHARED by every Cloudflare Goober (about 1.8M input or 0.27M output tokens on GLM-4.7-Flash)",
-       auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
-                 "then an API token with Workers AI permission. On the Workers Free plan nothing is ever billed.",
+       auth_hint="Enter your Cloudflare account ID (32 hex characters, on the dashboard) and an API token with Workers AI permission. On the Workers Free plan nothing is ever billed.",
        avatar="Original mascot: orange cloud-puff otter surfing a lightning bolt"),
     oc("MONSOON", "OpenCode · Cloudflare DeepSeek V4.1 Flash", "Whole-repo review & long documents: 1M context on Cloudflare's free allowance",
        "cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017", provider_id="cloudflare-workers-ai", role="atlas",
        requires_env="CLOUDFLARE_API_KEY", account_env="CLOUDFLARE_ACCOUNT_ID", key_only=True, tier="free tier",
        tier_note="Shares FLURB's Workers AI free allocation: 10,000 Neurons a day in total (27,273/M input, 109,091/M output: about 0.37M input or 92K output tokens)",
-       auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
-                 "then an API token with Workers AI permission. It is the same key as FLURB and the same 10,000 Neurons "
+       auth_hint="Enter your Cloudflare account ID (32 hex characters, on the dashboard) and API token with Workers AI permission. It is the same key as FLURB and the same 10,000 Neurons "
                  "a day. On the Workers Free plan nothing is ever billed.",
        avatar="Original mascot: indigo monsoon cloud-frog carrying a lightning umbrella"),
     # --- Groq free plan (#43, checked 2026-12-17): https://console.groq.com/docs/rate-limits lists
@@ -561,6 +559,7 @@ class AgentState:
             "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
             "tier": self.config.tier, "tier_note": self.config.tier_note,
             "key_env": self.config.api_key_env, "key_only": self.config.key_only,
+            "account_env": self.config.account_env,
             "signin_optional": self.config.provider_id == "opencode-pool",   # OpenCode's keyless free pool
         }
 

@@ -315,6 +315,7 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual(saved, [])
         self.assertEqual(mgr.save_agent_key("FLURB", acct.upper() + ":" + tok), "CLOUDFLARE_API_KEY")
         self.assertEqual(saved, [("CLOUDFLARE_ACCOUNT_ID", acct), ("CLOUDFLARE_API_KEY", tok)])
+        self.assertEqual(flurb.to_dict()["account_env"], "CLOUDFLARE_ACCOUNT_ID")
         self.assertTrue(mgr.has_required_env(flurb))
         del env["CLOUDFLARE_ACCOUNT_ID"]
         self.assertFalse(mgr.has_required_env(flurb))

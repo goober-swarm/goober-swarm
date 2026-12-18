@@ -833,18 +833,22 @@ async function authGoober(n) {
     <div class="meta">${a.key_only ? esc(a.auth_hint || '') : `Use an API key (<code>${esc(a.key_env)}</code>) instead of signing in with ${esc(a.provider)}'s login, e.g. to pay per use.`}</div>
     ${saved ? `<div class="row"><span class="online">● ${esc(a.key_env)} saved</span> <code>${esc(saved)}</code>
       <button class="mini sec" onclick="saveKey('${n}', true)">Remove</button></div>` : ''}
-    <div class="row"><input type="password" id="keyin" aria-label="API key" name="api-key" autocomplete="new-password" data-1p-ignore data-lpignore="true" style="flex:1"
-        placeholder="${saved ? 'Paste a new key to replace it' : 'Paste the API key'}" onkeydown="if(event.key==='Enter')saveKey('${n}')">
+    ${a.account_env ? `<div class="row"><input type="text" id="accountin" aria-label="Cloudflare account ID" name="account-id" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1" placeholder="Cloudflare account ID (32 characters)" onkeydown="if(event.key==='Enter')$('keyin').focus()"></div>` : ''}
+    <div class="row"><input type="password" id="keyin" aria-label="${a.account_env ? 'Cloudflare API token' : 'API key'}" name="api-key" autocomplete="new-password" data-1p-ignore data-lpignore="true" style="flex:1"
+        placeholder="${saved ? 'Paste a new key to replace it' : a.account_env ? 'Cloudflare API token' : 'Paste the API key'}" onkeydown="if(event.key==='Enter')saveKey('${n}')">
       <button class="mini" onclick="saveKey('${n}')">Save key</button></div>
     <div class="meta">Saved only in this VM (~/.config/goober/.env), never shown to a Goober or a friend's swarm.
       ${users.length > 1 ? `One key for ${users.map(esc).join(', ')}.` : ''}</div>
     ${a.key_only ? '' : `<div class="row"><button class="mini sec" onclick="closeDlg('keydlg'); agentAct('${n}','auth')">Or sign in with ${esc(a.provider)}'s own login →</button></div>`}`;
-  openDlg('keydlg'); setTimeout(() => $('keyin') && $('keyin').focus(), 50);
+  openDlg('keydlg'); setTimeout(() => { const input = $('accountin') || $('keyin'); if (input) input.focus(); }, 50);
 }
 async function saveKey(n, remove) {
   if (remove && !await ask({title: 'Remove this key?', text: 'Goobers that use it stop working until you add one again.', ok: 'Remove', danger: true})) return;
-  const key = remove ? '' : $('keyin').value.trim(); if (!remove && !key) return;
-  const d = await api(`/api/agents/${n}/key`, {key});
+  const key = remove ? '' : $('keyin').value.trim();
+  const account = remove ? '' : $('accountin');
+  if (!remove && (!key || (account && !account.value.trim()))) return;
+  const value = remove ? '' : account ? `${account.value.trim()}:${key}` : key;
+  const d = await api(`/api/agents/${n}/key`, {key: value});
   if (d) { closeDlg('keydlg'); if (!remove) toast(d.output + `: checking ${n}…`); }
 }
 async function git(u, body) {
