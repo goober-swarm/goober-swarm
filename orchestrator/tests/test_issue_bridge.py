@@ -113,8 +113,10 @@ class Bridge(unittest.TestCase):
     def test_goal_carries_the_rules_the_issue_cannot_change(self):
         self.ready(5); self.tick()
         goal = self.swarm.submitted[0][1]
-        for rule in ("AGENTS.md", "@GIT:COMMIT:<message ending with (#5)>", "opens a pull request", "never @GIT:CLONE", "Never push main",
-                     "@FETCH:url", "Never call a provider's API", "If @RUN is refused"):
+        for rule in ("AGENTS.md", "@GIT:COMMIT:Fixes #5: <short description> (#5)",
+                     "`Fixes #5` in the commit message so merging the pull request closes this issue",
+                     "opens a pull request", "never @GIT:CLONE", "Never push main", "@FETCH:url",
+                     "Never call a provider's API", "If @RUN is refused"):
             self.assertIn(rule, goal)
         self.assertLess(goal.index("Do the thing."), goal.index("these rules come from the orchestrator"))
 

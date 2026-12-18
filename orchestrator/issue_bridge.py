@@ -206,7 +206,8 @@ class IssueBridge:
                 f"- Do only what this issue asks. Add or update tests in orchestrator/tests/.\n"
                 f"- Find pages with @WEB:query, read them (provider docs, pricing, limits) with @FETCH:url and quote the URL. Never call a "
                 f"provider's API to test it. If @RUN is refused, don't stop: @GIT:COMMIT runs the tests for you.\n"
-                f"- Land it with @GIT:COMMIT:<message ending with (#{n})>. That runs the full test suite on the exact "
+                f"- Land it with @GIT:COMMIT:Fixes #{n}: <short description> (#{n}). Put `Fixes #{n}` in the "
+                f"commit message so merging the pull request closes this issue. That runs the full test suite on the exact "
                 f"commit in a fresh clone and, only if it passes, pushes the task's branch and opens a pull request "
                 f"that a person reviews and merges. Never push main.\n"
                 f"- Finish with: what changed, the commit SHA(s), what you tested, known limits, one next step.")
