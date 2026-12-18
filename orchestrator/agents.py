@@ -305,10 +305,18 @@ ROSTER = [
     oc("FLURB", "OpenCode · Cloudflare GLM-4.7 Flash", "GLM reads & reviews on Cloudflare's daily free allowance",
        "cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash", provider_id="cloudflare-workers-ai", role="oracle",
        requires_env="CLOUDFLARE_API_KEY", account_env="CLOUDFLARE_ACCOUNT_ID", key_only=True, tier="free tier",
-       tier_note="Workers AI free allocation: 10,000 Neurons a day (about 1.8M input or 0.27M output tokens)",
+       tier_note="Workers AI free allocation: 10,000 Neurons a day SHARED by every Cloudflare Goober (about 1.8M input or 0.27M output tokens on GLM-4.7-Flash)",
        auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
                  "then an API token with Workers AI permission. On the Workers Free plan nothing is ever billed.",
        avatar="Original mascot: orange cloud-puff otter surfing a lightning bolt"),
+    oc("MONSOON", "OpenCode · Cloudflare DeepSeek V4.1 Flash", "Whole-repo review & long documents: 1M context on Cloudflare's free allowance",
+       "cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017", provider_id="cloudflare-workers-ai", role="atlas",
+       requires_env="CLOUDFLARE_API_KEY", account_env="CLOUDFLARE_ACCOUNT_ID", key_only=True, tier="free tier",
+       tier_note="Shares FLURB's Workers AI free allocation: 10,000 Neurons a day in total (27,273/M input, 109,091/M output: about 0.37M input or 92K output tokens)",
+       auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
+                 "then an API token with Workers AI permission. It is the same key as FLURB and the same 10,000 Neurons "
+                 "a day. On the Workers Free plan nothing is ever billed.",
+       avatar="Original mascot: indigo monsoon cloud-frog carrying a lightning umbrella"),
     # --- Groq free plan (#43, checked 2026-12-17): https://console.groq.com/docs/rate-limits lists
     # openai/gpt-oss-120b, openai/gpt-oss-20b and qwen/qwen3.8-27b at 10 RPM / 100 RPD / 8K TPM /
     # 200K TPD each; the 8K TPM cap is why they run slim (SLIM_PREFIXES). llama-3.1-8b-instant and

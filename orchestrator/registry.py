@@ -173,8 +173,17 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
     _p("cloudflare-workers-ai", "Cloudflare Workers AI", endpoint="https://api.cloudflare.com",
        auth="env:CLOUDFLARE_API_KEY", classification=FREE_LIMITED, verified=True,
        docs_url="https://developers.cloudflare.com/workers-ai/platform/pricing/",
-       notes="Workers Free: 10,000 Neurons/day, reset 00:00 UTC; over the cap requests fail, nothing billed. Large "
-             "models (e.g. glm-5.3-flash) need Workers Paid. Also needs CLOUDFLARE_ACCOUNT_ID (checked 2026-12-10, #40)."),
+       retention="Zero data retention for standard inference; no training on Customer Content "
+                 "(https://developers.cloudflare.com/workers-ai/platform/data-usage/)",
+       notes="Workers Free: 10,000 Neurons/day for the whole account, shared by every model, reset 00:00 UTC; over "
+             "the cap requests fail, nothing billed (https://developers.cloudflare.com/workers-ai/platform/pricing/). "
+             "Per-model Neuron prices are on that page. Standard inference has zero data retention and Cloudflare "
+             "does not train on the content (https://developers.cloudflare.com/workers-ai/platform/data-usage/). "
+             "Cloudflare's limits page says some models require Workers Paid, but the model pages checked on "
+             "2026-12-18 (glm-4.7-flash, deepseek-v4.1-flash-1017, deepseek-v4-flash-0731, qwen3.8-27b, "
+             "gpt-oss-120b, kimi-k2.6, kimi-k2.7-code, glm-5.2, glm-5.3-flash) carry no such notice; #40's note that "
+             "glm-5.3-flash needs Workers Paid could not be re-confirmed (it is deprecated 11/20/2026). Also needs "
+             "CLOUDFLARE_ACCOUNT_ID (checked 2026-12-18, #45)."),
     _p("nvidia-nim", "NVIDIA NIM", endpoint="https://integrate.api.nvidia.com", docs_url="https://docs.nvidia.com/nim/",
        retention="API Trial Terms §3.3(iv): User Content and Generated Content collected to improve NVIDIA products and services, including AI models",
        notes="CANDIDATE: NOT a free tier — no Goober (#44, checked 2026-12-17). NVIDIA's API Trial Terms "
@@ -271,8 +280,17 @@ CURATED_MODELS: List[ModelRecord] = [
     _m("zai/glm-4.7-flash", "zai", classification=FREE_LIMITED, verified=True, context=200_000, tools=True,
        note="GLUG: free on Z.AI's pricing page and in models.dev (2026-12-10); 200K context, 128K output"),
     _m("cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash", "cloudflare-workers-ai", classification=FREE_LIMITED,
-       verified=True, context=131_072, tools=True,
-       note="FLURB: 5,500 Neurons/M input, 36,400/M output, inside the free 10,000 Neurons/day (2026-12-10)"),
+       verified=True, context=131_072, tools=True, logs_prompts=False,
+       note="FLURB: 5,500 Neurons/M input, 36,400/M output: the cheapest text model in the 2026-12-18 comparison, "
+            "so about 1.8M input or 0.27M output tokens/day from the SHARED 10,000-Neuron allowance "
+            "(https://developers.cloudflare.com/workers-ai/platform/pricing/). Zero data retention, no training "
+            "(https://developers.cloudflare.com/workers-ai/platform/data-usage/)."),
+    _m("cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017", "cloudflare-workers-ai",
+       classification=FREE_LIMITED, verified=True, context=1_048_576, tools=True, vision=True, logs_prompts=False,
+       note="MONSOON: 1M context, vision, tools; 27,273 Neurons/M input, 109,091/M output (545/M cached input): "
+            "about 0.37M input or 92K output tokens/day. It SHARES FLURB's 10,000 Neurons/day, it does not get its "
+            "own (https://developers.cloudflare.com/workers-ai/platform/pricing/). Zero data retention, no training "
+            "(https://developers.cloudflare.com/workers-ai/platform/data-usage/)."),
     _m("openrouter/liquid/lfm-3-1.7b:free", "openrouter", classification=FREE_LIMITED, verified=True,
        context=262_144, tools=True, logs_prompts=True,
        note="Small fast model (BLIP); zero-priced 2026-12-10; its catalogue entry says prompts may be retained"),
@@ -309,12 +327,31 @@ CURATED_MODELS: List[ModelRecord] = [
        logs_prompts=True, note="QUORB: same Groq free-plan limits (2026-12-17, https://console.groq.com/docs/rate-limits)"),
     _m("groq/llama-3.1-8b-instant", "groq", classification=PAID, verified=True, context=131_072, tools=True,
        note="NOT FREE (#43): absent from Groq's Free Plan limits table; https://console.groq.com/docs/models lists it Enterprise/Contact Sales (checked 2026-12-17). #41's 14,400 RPD claim is not in Groq's docs."),
-    _m("@cf/openai/gpt-oss-120b", "cloudflare-workers-ai",
-       note="CANDIDATE (issue links): Cloudflare Workers AI free allocation 10k neurons/day; large @cf/zai-org/glm-5.x models are EXCLUDED from free."),
+    _m("@cf/openai/gpt-oss-120b", "cloudflare-workers-ai", classification=FREE_LIMITED, verified=True,
+       context=128_000, tools=True, logs_prompts=False,
+       note="Checked 2026-12-18 (#45): 31,818 Neurons/M input, 68,182/M output (about 0.31M input or 0.15M output "
+            "tokens/day from the shared 10,000 Neurons); 128K context, tools, zero data retention. No Goober: it "
+            "costs 5.8x GLM-4.7-Flash on input. https://developers.cloudflare.com/workers-ai/models/gpt-oss-120b/"),
+    _m("@cf/qwen/qwen3.8-27b", "cloudflare-workers-ai", classification=FREE_LIMITED, verified=True,
+       context=262_144, tools=True, vision=True, logs_prompts=False,
+       note="Checked 2026-12-18 (#45): 40,909 Neurons/M input, 290,909/M output (about 0.24M input or 34K output "
+            "tokens/day from the shared 10,000 Neurons); 262K context, vision, tools, zero data retention. No "
+            "Goober: 7.4x GLM-4.7-Flash on input. https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/"),
+    _m("@cf/deepseek-ai/deepseek-v4-flash-0731", "cloudflare-workers-ai", classification=FREE_LIMITED, verified=True,
+       context=1_048_576, tools=True, logs_prompts=False,
+       note="Checked 2026-12-18 (#45): 40,000 Neurons/M input, 120,000/M output (about 0.25M input or 83K output "
+            "tokens/day from the shared 10,000 Neurons). DEPRECATED 11/20/2026: do not add. "
+            "https://developers.cloudflare.com/workers-ai/models/deepseek-v4-flash-0731/"),
+    _m("@cf/moonshotai/kimi-k2.7-code", "cloudflare-workers-ai", classification=FREE_LIMITED, verified=True,
+       context=262_144, tools=True, vision=True, logs_prompts=False,
+       note="Checked 2026-12-18 (#45): 86,364 Neurons/M input, 363,636/M output (about 0.12M input or 27K output "
+            "tokens/day from the shared 10,000 Neurons). DEPRECATED 11/20/2026: do not add. "
+            "https://developers.cloudflare.com/workers-ai/models/kimi-k2.7-code/"),
     _m("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "cloudflare-workers-ai",
        note="CANDIDATE (issue links): Cloudflare Workers AI free allocation (10k neurons/day); verify at developers.cloudflare.com/workers-ai/."),
-    _m("@cf/zai-org/glm-4.7-flash", "cloudflare-workers-ai",
-       note="CANDIDATE (issue links): free GLM Flash served from Cloudflare's free allocation; verify."),
+    _m("@cf/zai-org/glm-4.7-flash", "cloudflare-workers-ai", classification=FREE_LIMITED, verified=True,
+       context=131_072, tools=True, logs_prompts=False,
+       note="Alias (no provider prefix) of cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash (FLURB), verified 2026-12-18 (#45)."),
     _m("moonshotai/kimi-k2-thinking", "nvidia-nim",
        note="CANDIDATE (issue links: Rishurajgautam24/free-claude-code): NVIDIA NIM ~40 RPM (unpublished officially); phone-verified accounts; verify at build.nvidia.com."),
     _m("z-ai/glm4.7", "nvidia-nim",
