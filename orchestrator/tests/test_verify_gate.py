@@ -96,7 +96,9 @@ class GateInTheLoopTests(unittest.IsolatedAsyncioTestCase):
             h.swarm.settings["run_mode"] = "ask"
             await h.handle(tid, "BLOOP", "do it")
             self.assertEqual(ran, [])
-            self.assertIn("skipped", h.swarm.tasks[tid]["verify_summary"])
+            t = h.swarm.tasks[tid]
+            self.assertIn("skipped", t["verify_summary"])
+            self.assertIn("Not tested", t["result"])   # #169: the person sees it in the result, not only the brief
 
     async def test_reviewer_gets_the_gate_result(self):
         async with Harness(scripts={"BLOOP": ["@DONE:x"]}) as h:
