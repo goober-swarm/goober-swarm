@@ -20,7 +20,7 @@ from typing import Awaitable, Callable, Deque, List, Optional, Tuple
 
 PORT = 5763
 # Loopback ports a page may never reach: the orchestrator UI/API, MCP, Chrome's DevTools, and this proxy.
-LOCAL_BLOCKED_PORTS = {5700, 5762, 5763, 9222, 9223}
+LOCAL_BLOCKED_PORTS = {5700, 5762, 5763, 5764, 9222, 9223}
 MAX_HEAD = 64 * 1024
 MAX_CONNS = 128
 HEAD_TIMEOUT = 30

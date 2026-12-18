@@ -13,7 +13,7 @@ import os
 import secrets
 from typing import Callable, Dict, List, Optional, Tuple
 
-TOOLS_PORT = int(os.environ.get("GOOBER_TOOLS_PORT", "5763"))   # 127.0.0.1 only: the Goobers' CLIs run on this machine
+TOOLS_PORT = int(os.environ.get("GOOBER_TOOLS_PORT", "5764"))   # 127.0.0.1 only: the Goobers' CLIs run on this machine
 # opencode's config entry for it (agents.ensure_slim_agent): the turn's token comes from the CLI's environment
 OPENCODE_MCP = {"type": "remote", "url": f"http://127.0.0.1:{TOOLS_PORT}/mcp", "enabled": True, "oauth": False,
                 "headers": {"Authorization": "Bearer {env:GOOBER_TURN_TOKEN}"}}

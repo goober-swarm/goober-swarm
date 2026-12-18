@@ -168,7 +168,7 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
                     "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
                     "sandbox": False,           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
-                    "tool_goobers": []}         # Goobers that get the swarm's tools as tool calls (MCP, #116)           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
+                    "tool_goobers": ["*"]}         # Goobers that get the swarm's tools as tool calls (MCP, #116)           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
@@ -653,7 +653,7 @@ class SwarmOrchestrator:
                 raise ValueError("searxng_url must be empty or a valid http/https URL")
             self.settings["searxng_url"] = url
         if tool_goobers is not None:
-            self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})
+            self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})   # "*": all
         self._save_settings()
         return self.settings
 
@@ -1901,7 +1901,8 @@ class SwarmOrchestrator:
         """This Goober gets the swarm's tools as tool calls (#116): opted in under Settings (tool_goobers), served by
         main's MCP endpoint, and an opencode Goober (its per-turn process carries the turn's token)."""
         a = self.agents.get(name)
-        return bool(self.turn_tools and name in (self.settings.get("tool_goobers") or [])
+        on = self.settings.get("tool_goobers") or []
+        return bool(self.turn_tools and ("*" in on or name in on)
                     and a and getattr(a.config, "oc_session", False))
 
     # ---------- the task ledger (#118): Strands' shared context, Antigravity's board, Magentic's task ledger ----------
