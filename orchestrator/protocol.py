@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, repo_memory, selfdev, spans, task_sandbox, verify, websearch
+import browser, goober_tools, repo_memory, selfdev, spans, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -195,10 +195,6 @@ SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)  
 TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
                "lead_changes": 10,    # times the lead role was handed to another Goober
                "minutes": 240}        # wall-clock minutes, paused time included
-TOOLS_NOTE = ("\nTOOLS: you also have the swarm's tools as real tool calls (goober_read, goober_search, goober_diff, "
-              "goober_run, goober_edit, goober_write, goober_fetch, goober_web, goober_split, goober_to, goober_cancel, "
-              "goober_wait, goober_ask, goober_note, goober_done, goober_blocked). Prefer them to the @ tags: they do the same, and "
-              "read/run/edit results come back straight away. done, blocked, split and wait apply when your turn ends.\n")
 REVIEW_ROUNDS = 2         # reviews that don't approve before a task may finish marked "not approved" (#103)
 LEDGER_KINDS = ("finding", "decision", "interface", "blocker", "progress", "result")
 LEDGER_MAX = 40           # entries kept per task (#118); the prompt shows the newest that fit LEDGER_CHARS
@@ -925,7 +921,8 @@ class SwarmOrchestrator:
     def _usable(self, a) -> bool:
         """Can take a turn (possibly after waiting for its current one)?"""
         return bool(a) and self.agents.routable(a) and not a.interactive and a.auth_status != "NEEDS_AUTH" \
-            and (a.is_available() or a.status == "RUNNING")
+            and (a.is_available() or a.status == "RUNNING") \
+            and (not self.turn_tools or self.uses_tools(a.config.name))   # MCP tools are the only way to work (#116)
 
     def _group(self, name: str) -> str:
         """Concurrency and rate-limit grouping follows the serving provider, not the CLI/model namespace."""
@@ -1286,14 +1283,17 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         summ = f"Prior summary: {a.session_summary}\n" if a and a.session_summary else ""
         if task: summ += self._task_story(task["id"]) if name == task["lead"] else self._my_actions(task["id"], name)
-        base = (f"PROTOCOL UCP-1. This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
-                f"machine. Your team name here is {name} (only a name for this team; you stay yourself). You work with other "
-                f"AI agents on the user's real codebase. Your tools here are the @ tags below: the orchestrator carries them "
-                f"out and sends you the results. They are the user's own setup, so use them; do NOT use your own file/shell "
-                f"tools.\n"
-                f"Repo tree:\n{self.ws.list_tree()}\n{self.tools_line}{summ}")
+        intro = (f"PROTOCOL UCP-1. This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
+                 f"machine. Your team name here is {name} (only a name for this team; you stay yourself). You work with "
+                 f"other AI agents on the user's real codebase")
+        if self.uses_tools(name):
+            intro += ", through the swarm's tools (the `goober` MCP server's tool calls, listed below).\n"
+        else:
+            intro += (". Your tools here are the @ tags below: the orchestrator carries them out and sends you the "
+                      "results. They are the user's own setup, so use them; do NOT use your own file/shell tools.\n")
+        base = intro + f"Repo tree:\n{self.ws.list_tree()}\n{self.tools_line}{summ}"
         if not task:
-            return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
+            return base + self._help(name, "helper") + f"FROM {m.sender}:\n{m.body}"
         if name == task["lead"]:
             files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
             if task.get("branch"):
@@ -1336,7 +1336,7 @@ class SwarmOrchestrator:
                     "  integrate, fix, or @SPLIT a follow-up part with exactly what is missing.\n"
                     "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
                     "  and every part has reported back.\n"
-                    + tags_help("lead", m.goal) + self.memory_text(task) + self.ledger_text(task)
+                    + self._help(name, "lead", m.goal) + self.memory_text(task) + self.ledger_text(task)
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
@@ -1348,7 +1348,7 @@ class SwarmOrchestrator:
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 f"Every turn has a time limit (about {TURN_MINUTES} minutes): a step or two per turn, not everything at once.\n"
-                + tags_help("helper", m.goal + " " + brief) + self.ledger_text(task)
+                + self._help(name, "helper", m.goal + " " + brief) + self.ledger_text(task)
                 + f"OVERALL GOAL (do only your part, but its rules and limits apply to you too): {m.goal}\n"
                   f"YOUR PART:\n{brief}{latest}")
 
@@ -1902,6 +1902,10 @@ class SwarmOrchestrator:
         self._save(task)
         await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
         return True
+
+    def _help(self, name: str, role: str, goal: Optional[str] = None) -> str:
+        """How this Goober uses the swarm's tools: MCP tool calls (#116), or the @ tags for scripted test Goobers."""
+        return goober_tools.tools_help(role) if self.uses_tools(name) else tags_help(role, goal)
 
     def uses_tools(self, name: str) -> bool:
         """This Goober gets the swarm's tools as tool calls (#116): opted in under Settings (tool_goobers), served by
@@ -2613,7 +2617,7 @@ class SwarmOrchestrator:
         if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
             tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span)
             token = self.turn_tools.open(tctx)
-            prompt += TOOLS_NOTE
+            prompt = goober_tools.tags_to_tools(prompt)   # MCP is the only way it works: no tag wording left
         try:
             verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
                                                        images=m.images if self.sees(target) else (),
