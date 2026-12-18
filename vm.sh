@@ -235,6 +235,13 @@ cmd_ssh() {  # usage: vm.sh ssh [admin] [ssh args / command]
     -o StrictHostKeyChecking=accept-new -p 2222 "$user@127.0.0.1" "$@"
 }
 
+cmd_searxng() {  # install or update @WEB's SearXNG in the running VM (#97); needs goober-admin (GOOBER_DEV_ADMIN=1)
+  [[ -f "$SSH_KEY" ]] || { echo "[!] No VM key at $SSH_KEY: build the VM first (./vm.sh build)."; exit 1; }
+  ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
+    -p 2222 goober-admin@127.0.0.1 'sudo -n bash -s' < "$ROOT_DIR/scripts/install-searxng.sh" \
+    || { echo "[!] Could not install over SSH as goober-admin (only GOOBER_DEV_ADMIN=1 builds have it). Use ./vm.sh rebuild."; exit 1; }
+}
+
 cmd_vnc() {
   ADDR=$(grep -o "127\.0\.0\.1:[0-9]*" "$ROOT_DIR/images/build.log" 2>/dev/null | tail -n 1 || true)
   if [[ -z "$ADDR" ]]; then echo "[!] No active Packer VNC session found in images/build.log"; exit 1; fi
@@ -252,10 +259,11 @@ case "${1:-}" in
   down)        cmd_down ;;
   rebuild)     cmd_rebuild ;;
   ssh)         shift; cmd_ssh "$@" ;;
+  searxng)     cmd_searxng ;;
   reset-state) cmd_reset_state ;;
   clean)       cmd_clean ;;
   *)
-    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|ssh|vnc}"
+    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|ssh|searxng|vnc}"
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
     echo "  check        only check that the host tools and KVM access are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
