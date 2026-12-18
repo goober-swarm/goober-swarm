@@ -10,6 +10,7 @@ result. Tools that end, route or wait (done, blocked, split, to, cancel, wait, a
 the turn ends, like the tags; a turn that fails or times out drops them, as salvage drops @DONE.
 """
 import os
+import re
 import secrets
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -42,6 +43,20 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
     "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
     "wait": ("LEAD ONLY: nothing to do until your running parts report; end your turn after this.", {}),
+    "git": ("Git and GitHub. action: status | commit (arg = message: runs the tests, pushes your branch, opens or "
+            "updates the pull request) | sync (rebase onto main; after fixing conflicts with edit, sync again; arg abort "
+            "gives up) | resolve (arg = path|both, mine or upstream) | pr (arg = title|description) | issue (arg = "
+            "number: an issue with its comments) | comment (arg = number|text) | repos | clone (arg = owner/repo [branch]).",
+            {"action": ("status|commit|sync|resolve|pr|issue|comment|repos|clone", True),
+             "arg": ("what the action needs (see above)", False)}),
+    "shot": ("SEE a page: target = a repo file (page.html) or http://localhost:PORT; size = mobile|tablet|desktop|WxH "
+             "(+ full); steps optional: click #id; type #q hi; press Enter; scroll 600; wait 500; shot; record 6 250. "
+             "You get a layout report (+ the images if you can see them).",
+             {"target": ("file or URL", True), "size": ("mobile|tablet|desktop|WxH (optional)", False),
+              "steps": ("steps, separated by ; (optional)", False)}),
+    "show": ("Show the user an image, GIF or video you made.", {"path": ("file", True), "caption": ("caption", False)}),
+    "serve": ("Start a dev server in the background (for shot); it stops when the task ends.",
+              {"command": ("the command", True), "port": ("its port", True)}),
     "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "
              "blocker or progress (the lead's running note of what is done and left).",
              {"kind": ("finding|decision|interface|blocker|progress", True), "text": ("the note", True)}),
@@ -51,6 +66,30 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "blocked": ("You cannot continue: say why.", {"reason": ("why", True)}),
 }
 DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked"}
+GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "REPOS", "CLONE"}
+LEAD_ONLY = {"split", "to", "cancel", "wait"}
+
+_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
+                  r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|REPOS|CLONE)\b)?")
+
+
+def tags_to_tools(text: str) -> str:
+    """The orchestrator's own wording, for a Goober that works only through tool calls: '@READ' becomes 'goober_read',
+    '@GIT:COMMIT' 'goober_git (commit)'. Only the swarm's tag names, in capitals, are touched."""
+    def sub(m):
+        name = "goober_" + m.group(1).lower()
+        return f"{name} ({m.group(2).lower()})" if m.group(2) else name
+    return _TAG.sub(sub, text or "")
+
+
+def tools_help(role: str) -> str:
+    """The tools for this role, for the prompt (the CLI's tool list has the arguments)."""
+    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items() if role == "lead" or n not in LEAD_ONLY]
+    return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
+            "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
+            "read/search/diff/run/edit/write/git/fetch/web/shot answer straight away; done, blocked, split, to, "
+            "cancel, wait and ask apply when your turn ends, so end your turn after them. Do not write @ tags.\n"
+            + "\n".join(lines) + "\nFinish with goober_done (or goober_blocked with why).\n")
 
 
 def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
@@ -80,6 +119,19 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "NOTE", f"{a['kind'].strip()}|{a['text'].strip()}"
     if tool == "to":
         return "cmd", "TO", f"{a['name'].strip()}|{a['brief'].strip()}"
+    if tool == "git":
+        action, arg = a["action"].strip().upper(), a.get("arg", "").strip()
+        if action not in GIT_ACTIONS: raise ValueError(f"git: unknown action {a['action']!r}")
+        if action == "SYNC" and arg: arg = arg.upper()
+        return "cmd", "GIT", action + (f":{arg}" if arg else "")
+    if tool == "shot":
+        steps = a.get("steps", "").strip()
+        return "cmd", "SHOT", " ".join(x for x in (a["target"].strip(), a.get("size", "").strip()) if x) + (
+            f" | {steps}" if steps else "")
+    if tool == "show":
+        return "cmd", "SHOW", a["path"].strip() + (f"|{a['caption'].strip()}" if a.get("caption", "").strip() else "")
+    if tool == "serve":
+        return "cmd", "SERVE", f"{a['command'].strip()}|{a['port'].strip()}"
     key = {"diff": "path", "run": "command", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""

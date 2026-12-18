@@ -52,6 +52,45 @@ class TurnToolsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(h.swarm.tasks[tid]["status"], "RUNNING")
 
 
+class McpOnlyTests(unittest.IsolatedAsyncioTestCase):
+    """MCP is the only way Goobers work (the person's call, 2026-12-18): no tag wording reaches an MCP Goober."""
+    def test_tag_wording_becomes_tool_names(self):
+        self.assertEqual(G.tags_to_tools("Use @READ:path, then @GIT:COMMIT:msg and @WAIT."),
+                         "Use goober_read:path, then goober_git (commit):msg and goober_wait.")
+        self.assertEqual(G.tags_to_tools("mail me @home or @Read"), "mail me @home or @Read")
+
+    def test_git_shot_show_serve_map_to_their_commands(self):
+        self.assertEqual(G.to_command("git", {"action": "commit", "arg": "Fix x"}), ("cmd", "GIT", "COMMIT:Fix x"))
+        self.assertEqual(G.to_command("git", {"action": "status"}), ("cmd", "GIT", "STATUS"))
+        self.assertEqual(G.to_command("git", {"action": "sync", "arg": "abort"}), ("cmd", "GIT", "SYNC:ABORT"))
+        self.assertEqual(G.to_command("git", {"action": "comment", "arg": "12|thanks"}), ("cmd", "GIT", "COMMENT:12|thanks"))
+        with self.assertRaises(ValueError): G.to_command("git", {"action": "push"})
+        self.assertEqual(G.to_command("shot", {"target": "index.html", "size": "mobile", "steps": "click #a"}),
+                         ("cmd", "SHOT", "index.html mobile | click #a"))
+        self.assertEqual(G.to_command("show", {"path": "a.gif", "caption": "demo"}), ("cmd", "SHOW", "a.gif|demo"))
+        self.assertEqual(G.to_command("serve", {"command": "python3 -m http.server 8000", "port": "8000"}),
+                         ("cmd", "SERVE", "python3 -m http.server 8000|8000"))
+
+    async def test_an_mcp_goober_prompt_has_tools_and_no_tags(self):
+        async with Harness() as h:
+            h.swarm.turn_tools = G.TurnTools(h.swarm)
+            h.agents.agents["BLOOP"].config.oc_session = True
+            tid = h.task(lead="BLOOP")
+            t = h.swarm.tasks[tid]
+            prompt = G.tags_to_tools(h.swarm.build_prompt(P.Msg(tid, "USER", "BLOOP", t["goal"], "go"), t))
+            self.assertIn("goober_done", prompt)
+            self.assertIn("goober_git", prompt)
+            self.assertNotRegex(prompt, r"@(READ|EDIT|WRITE|RUN|SPLIT|WAIT|DONE|BLOCKED|GIT)\b")
+            self.assertNotIn("Reply ONLY with tags", prompt)
+
+    async def test_goobers_without_mcp_are_not_picked(self):
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            h.swarm.turn_tools = G.TurnTools(h.swarm)
+            h.agents.agents["BLOOP"].config.oc_session = True
+            self.assertTrue(h.swarm._usable(h.agents.agents["BLOOP"]))
+            self.assertFalse(h.swarm._usable(h.agents.agents["SPLAT"]))
+
+
 class OtherCLIsTests(unittest.TestCase):
     """Codex, Copilot and Kilo get the same MCP tools (#116): MCP is the one way Goobers work."""
     def setUp(self):

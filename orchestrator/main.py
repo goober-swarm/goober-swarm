@@ -199,6 +199,26 @@ async def gt_wait(ctx: Context) -> str:
     return await _gcall(ctx, "wait")
 
 
+@gtools.tool(name="git", description=goober_tools.TOOLS["git"][0])
+async def gt_git(action: str, ctx: Context, arg: str = "") -> str:
+    return await _gcall(ctx, "git", action=action, arg=arg)
+
+
+@gtools.tool(name="shot", description=goober_tools.TOOLS["shot"][0])
+async def gt_shot(target: str, ctx: Context, size: str = "", steps: str = "") -> str:
+    return await _gcall(ctx, "shot", target=target, size=size, steps=steps)
+
+
+@gtools.tool(name="show", description=goober_tools.TOOLS["show"][0])
+async def gt_show(path: str, ctx: Context, caption: str = "") -> str:
+    return await _gcall(ctx, "show", path=path, caption=caption)
+
+
+@gtools.tool(name="serve", description=goober_tools.TOOLS["serve"][0])
+async def gt_serve(command: str, port: str, ctx: Context) -> str:
+    return await _gcall(ctx, "serve", command=command, port=port)
+
+
 @gtools.tool(name="note", description=goober_tools.TOOLS["note"][0])
 async def gt_note(kind: str, text: str, ctx: Context) -> str:
     return await _gcall(ctx, "note", kind=kind, text=text)
