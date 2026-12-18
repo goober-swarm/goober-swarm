@@ -193,7 +193,22 @@ model list, keyless, no prompts sent) found two rotations and four new free mode
 
 `groq/llama-3.1-8b-instant` and MiniMax M2.7 are Enterprise per Groq's [models page](https://console.groq.com/docs/models), not free — despite older community lists (#43).
 
-GLM-5.3-Flash is paid on Z.AI and needs Workers Paid on Cloudflare. NVIDIA lists it only as a trial. Community
+**Workers AI free allowance (#45, checked 2026-12-18).** Cloudflare gives each account [10,000 Neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/) on both Workers Free and Workers Paid, and every model draws from that one allowance: FLURB and MONSOON do not get 10,000 each. Over the cap a request fails and nothing is billed. Standard inference has zero data retention and Cloudflare does not train on the content ([data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)), so these Goobers are not marked 🔍.
+
+| Model | Free-plan eligible | Neurons per M input / output | About tokens/day | URL |
+|---|---|---|---|---|
+| `@cf/zai-org/glm-4.7-flash` (**FLURB**) | yes | 5,500 / 36,400 | 1.8M in / 0.27M out | [model page](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) |
+| `@cf/deepseek-ai/deepseek-v4.1-flash-1017` (**MONSOON**) | yes | 27,273 / 109,091 | 0.37M in / 92K out | [model page](https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1017/) |
+| `@cf/openai/gpt-oss-120b` | yes | 31,818 / 68,182 | 0.31M in / 0.15M out | [model page](https://developers.cloudflare.com/workers-ai/models/gpt-oss-120b/) |
+| `@cf/qwen/qwen3.8-27b` | yes | 40,909 / 290,909 | 0.24M in / 34K out | [model page](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/) |
+| `@cf/deepseek-ai/deepseek-v4-flash-0731` | yes, deprecated 11/20/2026 | 40,000 / 120,000 | 0.25M in / 83K out | [model page](https://developers.cloudflare.com/workers-ai/models/deepseek-v4-flash-0731/) |
+| `@cf/moonshotai/kimi-k2.7-code` | yes, deprecated 11/20/2026 | 86,364 / 363,636 | 0.12M in / 27K out | [model page](https://developers.cloudflare.com/workers-ai/models/kimi-k2.7-code/) |
+
+"Free-plan eligible" means Cloudflare's pricing page prices the model inside the 10,000-Neuron allowance and its model page carries no Workers Paid notice (checked 2026-12-18). Cloudflare's [limits page](https://developers.cloudflare.com/workers-ai/platform/limits/) says some models require Workers Paid but does not name them in the pages we can read, so eligibility is documented per model, not per account: if a model turns out to be paid-only, a Workers Free request fails and nothing is billed.
+
+GLM-4.7-Flash stays FLURB's model: it is about 1.9-16x cheaper per Neuron than the bigger models, so it stretches the shared allowance furthest. MONSOON adds DeepSeek V4.1 Flash (1M context, vision, tools) for when a big context matters more than volume; both Goobers use the same Cloudflare key and the same allowance.
+
+GLM-5.3-Flash is paid on Z.AI; its Cloudflare model page now carries no Workers Paid notice (it is deprecated 11/20/2026), so #40's paid-on-Cloudflare note could not be re-confirmed. NVIDIA lists it only as a trial. Community
 "free GLM-5.3-Flash" gateways (AxForge, Gonka, Runcrate, LLM7, Perch) couldn't be confirmed from their own sites,
 so they stay unverified leads.
 
@@ -241,9 +256,8 @@ leads, not promises; each registry note records its source and what to verify):
   200K TPD. The older community claim of 30 RPM / 1000 RPD (and 14,400 RPD for `llama-3.1-8b-instant`) is
   not in Groq's docs, and `llama-3.1-8b-instant` is Enterprise, not free, per Groq's
   [models page](https://console.groq.com/docs/models).
-- **Cloudflare Workers AI** — `@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
-  `@cf/zai-org/glm-4.7-flash` under the 10k-neurons/day free allocation (the largest `@cf/zai-org/glm-5.x`
-  models are excluded from it).
+- **Cloudflare Workers AI** — the models the #41 list named are compared in the Workers AI table above (#45);
+  `@cf/meta/llama-3.3-70b-instruct-fp8-fast` is still unchecked.
 - **NVIDIA NIM** — `moonshotai/kimi-k2-thinking`, `z-ai/glm4.7`; quotas unpublished and per-model. **Not used as a free tier:** NVIDIA's API Trial Terms limit hosted NIM endpoints to internal testing/evaluation, not production ([NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) §1.2, §1.4), and the Qwen3-Coder-480B and DeepSeek V4 free endpoints show "Deprecated" on build.nvidia.com. NVIDIA's Help Center FAQ states up to 40 RPM for most models with no daily cap stated — that is a trial rate limit, not a free tier, so no Goober runs on nvidia-nim (issue #44).
 - **OVHcloud AI Endpoints** — `gpt-oss-120b`, `Meta-Llama-3_3-70B-Instruct` in the anonymous 2 RPM/IP
   sandbox; keyed access is paid.

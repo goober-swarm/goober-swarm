@@ -389,8 +389,10 @@ class CuratedExpansion(unittest.TestCase):
         # "qwen/qwen3.8-27b") are no longer candidates: the groq/-prefixed models
         # "groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b", "groq/qwen/qwen3.8-27b"
         # are now verified FREE_LIMITED — covered by test_registry.test_groq_goobers_free_plan.
+        # #45: "@cf/openai/gpt-oss-120b" is no longer a candidate either: Cloudflare's own model page and
+        # pricing table verified it (context, tools, zero retention, Neuron cost); see test_registry.
         reg = REG.Registry(Path(tempfile.mkdtemp()) / "registry.json")
-        for mid in ("glm-4.7-flash", "@cf/openai/gpt-oss-120b",
+        for mid in ("glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                     "moonshotai/kimi-k2-thinking", "gemini-flash-latest", "command-a"):
             m = reg.models.get(mid)
             self.assertIsNotNone(m, mid)

@@ -167,6 +167,49 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual((names["GLORP"].provider_id, names["GLORP"].requires_env, names["GLORP"].key_only),
                          ("openrouter", "OPENROUTER_API_KEY", True))
 
+    def test_cloudflare_free_allowance_models(self):
+        """#45: one shared 10,000-Neuron allowance; Neuron costs come from Cloudflare's pricing page."""
+        cf = self.reg.providers["cloudflare-workers-ai"]
+        self.assertIn("shared by every model", cf.notes)
+        self.assertIn("10,000 Neurons/day", cf.notes)
+        self.assertIn("data-usage", cf.retention)
+        costs = {
+            "cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash": ("5,500", "36,400"),
+            "cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017": ("27,273", "109,091"),
+            "@cf/openai/gpt-oss-120b": ("31,818", "68,182"),
+            "@cf/qwen/qwen3.8-27b": ("40,909", "290,909"),
+            "@cf/deepseek-ai/deepseek-v4-flash-0731": ("40,000", "120,000"),
+            "@cf/moonshotai/kimi-k2.7-code": ("86,364", "363,636"),
+        }
+        for mid, (inp, out) in costs.items():
+            m = self.reg.models[mid]
+            self.assertEqual((m.classification, m.verified), (R.FREE_LIMITED, True), mid)
+            self.assertFalse(m.logs_prompts, mid)    # zero data retention, no training
+            for text in (inp, out, "Neurons"):
+                self.assertIn(text, m.note, mid)
+        for mid in ("@cf/deepseek-ai/deepseek-v4-flash-0731", "@cf/moonshotai/kimi-k2.7-code"):
+            self.assertIn("DEPRECATED", self.reg.models[mid].note)
+        glm = self.reg.models["cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash"]
+        big = self.reg.models["cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017"]
+        self.assertEqual((glm.context, big.context), (131_072, 1_048_576))
+        self.assertIn("SHARED", glm.note)
+        self.assertIn("SHARES", big.note)
+
+    def test_monsoon_shares_flurbs_allowance(self):
+        """#45: MONSOON runs DeepSeek V4.1 Flash on FLURB's key and the same 10,000 Neurons."""
+        names = {c.name: c for c in A.ROSTER}
+        c = names["MONSOON"]
+        self.assertEqual((c.model, c.provider_id, c.requires_env, c.account_env, c.key_only, c.tier, c.role,
+                          c.runtime_id, c.fallbacks, c.logs_prompts),
+                         ("cloudflare-workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+                          "cloudflare-workers-ai", "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID", True,
+                          "free tier", "atlas", "opencode", [], False))
+        for text in ("Shares", "10,000 Neurons", "27,273", "109,091"):
+            self.assertIn(text, c.tier_note)
+        self.assertEqual(names["FLURB"].requires_env, c.requires_env)
+        self.assertIn("SHARED", names["FLURB"].tier_note)
+        self.assertEqual(len([x for x in A.ROSTER if x.provider_id == "cloudflare-workers-ai"]), 2)
+
     def test_groq_goobers_free_plan(self):
         """#43: FROB/GROMP/QUORB run only Groq's free-plan models, slim, with their own key."""
         names = {c.name: c for c in A.ROSTER}
