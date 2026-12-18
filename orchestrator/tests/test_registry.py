@@ -286,6 +286,20 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual(self.reg.models["google/gemma-4-31b-it"].context, 0)  # unpublished: not guessed
         self.assertEqual(len([c for c in A.ROSTER if c.provider_id == "google-ai-studio"]), 2)
 
+    def test_gemini_key_is_aliased_for_opencode(self):
+        mgr = A.AgentManager.__new__(A.AgentManager)
+        lumi = A.AgentState(next(c for c in A.ROSTER if c.name == "LUMI"))
+        mgr.read_env_file = lambda: {"GEMINI_API_KEY": "gemini-test"}
+        env = mgr._opencode_env(lumi)
+        self.assertEqual(env["GOOGLE_GENERATIVE_AI_API_KEY"], "gemini-test")
+
+        mgr.read_env_file = lambda: {
+            "GEMINI_API_KEY": "gemini-test",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "google-test",
+        }
+        env = mgr._opencode_env(lumi)
+        self.assertEqual(env["GOOGLE_GENERATIVE_AI_API_KEY"], "google-test")
+
     def test_account_and_key_are_both_required_and_saved(self):
         """#40: FLURB's key panel takes ACCOUNT_ID:TOKEN; it is routable only with both values."""
         mgr = A.AgentManager.__new__(A.AgentManager)
