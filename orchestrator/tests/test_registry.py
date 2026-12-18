@@ -93,12 +93,34 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertTrue(p.docs_url.startswith("https://docs.ovhcloud.com/"))
         self.assertEqual((p.verified, p.classification), (False, R.UNKNOWN))
 
-    def test_mistral_free_status_is_marked_disputed(self):
-        """#19: a note with Mistral's pricing link; routing unchanged."""
+    def test_mistral_is_paid_not_free(self):
+        """#46: Mistral's docs settle the dispute — no free API tier; Free mode covers Vibe usage only."""
         p = self.reg.providers["mistral"]
-        self.assertIn("DISPUTED", p.notes)
-        self.assertIn("https://mistral.ai/pricing", p.notes)
-        self.assertEqual((p.classification, p.verified), (R.FREE_LIMITED, True))
+        self.assertEqual((p.classification, p.verified), (R.PAID, True))
+        self.assertNotIn(p.classification, self.reg.routable_classifications())
+        self.assertNotIn("DISPUTED", p.notes)
+        self.assertNotIn("Experiment", p.notes)
+        for text in ("https://docs.mistral.ai/admin/billing-usage/subscriptions", "includes only Vibe usage",
+                     "pay-as-you-go", "https://mistral.ai/pricing", "https://docs.mistral.ai/inference/pricing"):
+            self.assertIn(text, p.notes, p.notes)
+        m = self.reg.models["codestral-latest"]
+        self.assertEqual((m.classification, m.verified), (R.UNKNOWN, False))
+        self.assertIn("NOT A FREE MODEL", m.note)
+        self.assertNotIn(m.classification, self.reg.routable_classifications())
+
+    def test_blorp_is_paid_not_free_experiment(self):
+        """#46: BLORP no longer claims Mistral's free 'Experiment' plan — there is none for the API."""
+        names = {c.name: c for c in A.ROSTER}
+        c = names["BLORP"]
+        self.assertEqual(c.provider_id, "mistral")
+        self.assertEqual(c.tier, "paid")
+        self.assertTrue(c.logs_prompts)
+        for text in ("paid", "pay-as-you-go", "Vibe", "https://docs.mistral.ai/admin/billing-usage/subscriptions"):
+            self.assertIn(text, c.tier_note, c.tier_note)
+        self.assertNotIn("Experiment", c.tier_note)
+        self.assertNotIn("Experiment", c.auth_hint)
+        self.assertFalse([c for c in A.ROSTER if c.provider_id == "mistral"
+                          and c.tier in ("free", "free tier")])
 
     def test_nvidia_nim_is_not_a_free_tier(self):
         """#44: NIM hosted endpoints are a trial (not production/free tier); prompts may improve NVIDIA models."""

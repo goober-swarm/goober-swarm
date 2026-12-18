@@ -136,10 +136,19 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
     _p("kilo", "Kilo CLI", protocol="cli", auth="login:kilo", classification=FREE_RECURRING, verified=True,
        notes="Kilo's free models need no login; a Kilo account adds its paid models."),
     _p("mistral", "Mistral", protocol="openai", auth="env:MISTRAL_API_KEY",
-       classification=FREE_LIMITED, verified=True,
-       notes="Free 'Experiment' plan key (console.mistral.ai). DISPUTED (#19): contributor reports say the API is no "
-             "longer free, and https://mistral.ai/pricing names a 'Free' plan (limited Vibe access), not 'Experiment'. "
-             "Check https://mistral.ai/pricing and https://docs.mistral.ai/ before relying on it (BLORP uses it)."),
+       classification=PAID, verified=True, docs_url="https://docs.mistral.ai/inference/pricing",
+       retention="Mistral may use input and output for training unless you opt out (Vibe free mode and Studio Free mode; "
+                 "pay-as-you-go customers retain control): https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models. "
+                 "Zero data retention is available on pay-as-you-go for supported stateless API calls, separate from training opt-out: "
+                 "https://docs.mistral.ai/admin/monitor-comply/zero-data-retention",
+       notes="PAID, not a free tier (#46, checked against Mistral's own docs 2026-12-18). Mistral's plans (https://docs.mistral.ai/admin/billing-usage/subscriptions): "
+             "Free mode is the default for new accounts but \"includes only Vibe usage\" — API usage needs a Pro/Team plan with its included "
+             "monthly API allowance, or pay-as-you-go prepaid credits; beyond it, requests fail unless pay-as-you-go is enabled "
+             "(https://docs.mistral.ai/admin/billing-usage/billing). API models are priced per million tokens "
+             "(https://docs.mistral.ai/inference/pricing). https://mistral.ai/pricing's Free plan is Vibe only (limited messages, web "
+             "searches, coding sessions) — not free API access. The #41 claim of $10/month recurring developer credits (phone verification) "
+             "for codestral-latest/devstral-small-latest is not in Mistral's docs: no recurring free API allowance exists. codestral-latest "
+             "is not on Mistral's current pricing page and stays unverified — never route it as free."),
     _p("xai", "xAI Grok", protocol="cli", auth="env:XAI_API_KEY", classification=FREE_LIMITED, verified=True,
        notes="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more."),
     _p("atlassian-rovo", "Atlassian Rovo Dev", protocol="cli", auth="key:ROVO_DEV_TOKEN",
@@ -379,7 +388,10 @@ CURATED_MODELS: List[ModelRecord] = [
              "context length is not published on those pages, so it stays unknown (0). "
              "Free-tier content may be used to improve Google products (https://ai.google.dev/gemini-api/terms)."),
     _m("codestral-latest", "mistral",
-       note="CANDIDATE (issue links): Mistral free Experiment plan ~1 RPS / 500K TPM; codestral is the dedicated code model; verify at docs.mistral.ai."),
+       note="UNVERIFIED — NOT A FREE MODEL (#46): absent from Mistral's current API pricing page "
+             "(https://docs.mistral.ai/inference/pricing). Mistral has no free API allowance: Free mode covers Vibe usage only and "
+             "API usage is paid (Pro/Team monthly allowance or pay-as-you-go prepaid credits — https://docs.mistral.ai/admin/billing-usage/subscriptions). "
+             "Kept UNKNOWN/unverified on purpose; never routed as free. If codestral returns, verify it against Mistral's own docs first."),
     _m("command-a", "cohere",
        note="CANDIDATE (issue links): Cohere TRIAL key (1000 calls/month, NON-COMMERCIAL) - a trial is NOT a free tier (2.3); verify at docs.cohere.com."),
     _m("kilo/kilo-auto/free", "kilo", classification=FREE_RECURRING, verified=True, note="Kilo's free auto model"),

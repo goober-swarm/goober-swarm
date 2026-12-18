@@ -380,10 +380,16 @@ ROSTER = [
     # waits for an approval nobody can give, and ends with "Stopped: turn_limit". `*` covers all tools and MCP.
     AgentConfig("BLORP", "Mistral Vibe",
                 ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"], ["vibe", "--setup"],
-                "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
+                "Fast Mistral/Devstral coding", tier="paid", logs_prompts=True,
+                tier_note="Mistral API usage is paid: Pro/Team plans include monthly API usage, otherwise prepaid pay-as-you-go credits. "
+                          "Free mode is Vibe chat only — there is no free API tier (https://docs.mistral.ai/admin/billing-usage/subscriptions, "
+                          "https://docs.mistral.ai/inference/pricing)",
                 runtime_id="vibe", provider_id="mistral", role="spark",
                 key_env="MISTRAL_API_KEY", key_only=True,
-                auth_hint="Paste a Mistral API key (free 'Experiment' plan at console.mistral.ai)."),
+                auth_hint="Paste a Mistral API key (console.mistral.ai). Mistral's Free mode is Vibe-only; API usage is billed "
+                          "(Pro/Team monthly allowance or prepaid credits). Mistral may use input and output for training unless you "
+                          "opt out, so don't send secrets to BLORP: "
+                          "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models"),
     AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
                 runtime_id="grok", provider_id="xai", role="sage",
                 key_env="XAI_API_KEY",
