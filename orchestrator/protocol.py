@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser, selfdev, spans, task_sandbox, verify, websearch
+import browser, repo_memory, selfdev, spans, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -1320,7 +1320,7 @@ class SwarmOrchestrator:
                     "  integrate, fix, or @SPLIT a follow-up part with exactly what is missing.\n"
                     "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
                     "  and every part has reported back.\n"
-                    + tags_help("lead", m.goal) + self.ledger_text(task)
+                    + tags_help("lead", m.goal) + self.memory_text(task) + self.ledger_text(task)
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
@@ -1467,6 +1467,7 @@ class SwarmOrchestrator:
         t = {"id": tid, "goal": goal, "lead": lead, "status": "RUNNING", "steps": 0, "result": "", "created_at": time.time(),
              "opened_at": time.time(), "opened_steps": 0, "leads": [lead] if lead else [],
              "subtasks": [], "active": [], "finished_at": None, "kind": kind, "files": [], **extra}
+        t.setdefault("repo", repo_memory.repo_key(self.ws_main.active_repo, self.ws_main.root))
         self.tasks[tid] = t
         self._save(t)
         return t
@@ -1754,6 +1755,9 @@ class SwarmOrchestrator:
                     try:
                         if self.ws_main.remove_task_worktree(wt): self._task_ws.pop(wt, None)
                     except Exception: traceback.print_exc()
+                if t.get("repo"):   # plan 20: what it decided and found outlives the task
+                    try: repo_memory.remember(self.ws_main.root, t["repo"], t)
+                    except Exception: traceback.print_exc()
                 for cb in self.on_finish:
                     try: cb(t)
                     except Exception: traceback.print_exc()
@@ -1891,6 +1895,12 @@ class SwarmOrchestrator:
         led.append({"by": by, "kind": kind, "text": text, "at": round(time.time())})
         del led[:-LEDGER_MAX]
         return f"[NOTE OK] Added to the task ledger ({kind})."
+
+    def memory_text(self, task: Optional[dict]) -> str:
+        """Cross-task memory for this task's repo (plan 20)."""
+        repo = (task or {}).get("repo")
+        try: return repo_memory.text(self.ws_main.root, repo) if repo else ""
+        except Exception: return ""
 
     @staticmethod
     def ledger_text(task: Optional[dict]) -> str:
