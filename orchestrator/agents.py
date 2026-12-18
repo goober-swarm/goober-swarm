@@ -859,11 +859,19 @@ class AgentManager:
                     env[k.strip()] = v.strip()
         return env
 
+    def _opencode_env(self, a: AgentState) -> dict:
+        env = {**self._load_env(), **(getattr(a, "turn_env", None) or {})}
+        if not env.get("GOOGLE_GENERATIVE_AI_API_KEY") and env.get("GEMINI_API_KEY"):
+            env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
+        return env
+
     def _load_env(self, interactive: bool = False) -> dict:
         local_bin = str(Path.home() / ".local" / "bin")
         path = os.environ.get("PATH", "")
         env = {**os.environ, **self.read_env_file(),
                "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1"}
+        if not env.get("GOOGLE_GENERATIVE_AI_API_KEY") and env.get("GEMINI_API_KEY"):
+            env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
         if interactive:
             env.update({"NO_BROWSER": "true", "BROWSER": "echo"})  # print OAuth URLs instead of trying to open a browser
         return env
