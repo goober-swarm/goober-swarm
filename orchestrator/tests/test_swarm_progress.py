@@ -191,6 +191,28 @@ class WorktreeTests(unittest.TestCase):
         self.assertIn("only on Goober Swarm", self.ws.issue_comment("5", "hi"))
         self.assertIn("@GIT:ISSUE:number", self.ws.issue_view("abc"))
 
+    def test_issue_create_preserves_multiline_markdown_in_argv(self):
+        _git("remote", "add", "origin", "https://github.com/goober-swarm/goober-swarm.git", cwd=self.repo)
+        body = "## Summary\n\n- first item\n- second item\n"
+        with mock.patch.object(self.ws, "_gh", return_value=(0, "https://github.com/goober-swarm/goober-swarm/issues/123")) as gh:
+            res = self.ws.issue_create("  Better issue formatting  ", body)
+        self.assertEqual(gh.call_args.args[0], ["issue", "create", "--repo", "goober-swarm/goober-swarm",
+                                                "--title", "Better issue formatting", "--body", body])
+        self.assertIn("https://github.com/goober-swarm/goober-swarm/issues/123", res)
+
+    def test_issue_create_refuses_non_swarm_repos(self):
+        with mock.patch.object(self.ws, "_gh") as gh:
+            res = self.ws.issue_create("Title", "Body")
+        self.assertIn("only create issues on Goober Swarm", res)
+        gh.assert_not_called()
+
+    def test_create_issue_tool_mapping_preserves_markdown_newlines(self):
+        import goober_tools
+        title = "Better issue formatting"
+        body = "## Summary\n\n- first item\n- second item"
+        self.assertEqual(goober_tools.to_command("git", {"action": "create_issue", "arg": title + "|" + body}),
+                         ("cmd", "GIT", "CREATE_ISSUE:" + title + "|" + body))
+
 
 class ShipBeforeDoneTests(unittest.IsolatedAsyncioTestCase):
     async def test_done_with_unpushed_work_is_held_then_committed(self):
