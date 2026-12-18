@@ -37,6 +37,14 @@ class TestKiloAgent(unittest.TestCase):
         agent = json.loads(self.kilo.read_text())["agent"]["goober"]
         self.assertEqual(agent["permission"]["bash"], "deny")
 
+    def test_slim_agent_keeps_only_the_swarms_mcp_tools(self):
+        """Groq Goobers run the slim agent: `"*": False` alone also switched off the goober MCP tools (#116)."""
+        A.ensure_slim_agent()
+        slim = json.loads(self.oc.read_text())["agent"][A.SLIM_AGENT]
+        self.assertEqual(slim["tools"], {"*": False, "goober_*": True})
+        self.assertNotIn("@READ", slim["prompt"])
+        self.assertIn("goober_read", slim["prompt"])
+
     def test_existing_kilo_settings_are_kept_and_comments_left_alone(self):
         self.kilo.parent.mkdir(parents=True)
         self.kilo.write_text(json.dumps({"$schema": "x", "model": "mine"}))
