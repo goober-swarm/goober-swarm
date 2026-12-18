@@ -55,14 +55,32 @@ class WorkspaceManager:
     # ---------- one worktree per task: tasks running at once never share a checkout ----------
     TASKS_DIR = "goober-tasks"
 
-    def task_worktree(self, task_id: str) -> Tuple[str, str]:
+    def task_worktree(self, task_id: str, branch: str = "") -> Tuple[str, str]:
         """A git worktree of the active repo for one task, on its own branch goober/<task id>, from origin's default
-        branch when there is one (else the current commit). Returns (path, '') or ('', why not)."""
+        branch when there is one (else the current commit). With `branch` (an existing pull request's goober/ branch):
+        on that branch as it is on origin. Returns (path, '') or ('', why not)."""
         repo = self.active_repo
         if repo == self.root or not (repo / ".git").exists(): return "", "no active git repo"
-        branch = selfdev.task_branch(task_id)
-        dest = self.root / self.TASKS_DIR / branch.split("/", 1)[1]
+        dest = self.root / self.TASKS_DIR / selfdev.task_branch(task_id).split("/", 1)[1]
         if (dest / ".git").exists(): return str(dest), ""
+        if branch:
+            if not branch.startswith("goober/"): return "", f"{branch} is not a goober/ branch"
+            rc, out = self._git(["fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], cwd=repo,
+                                timeout=120)
+            if rc != 0: return "", out[-300:]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            self._git(["worktree", "prune"], cwd=repo)
+            if self._git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo)[0] == 0:
+                # -f: the branch may still be checked out where the pull request was made; catch up with origin
+                rc, out = self._git(["worktree", "add", "-f", str(dest), branch], cwd=repo)
+                if rc != 0: return "", out[-300:]
+                self._git(["merge", "--ff-only", f"origin/{branch}"], cwd=dest)
+            else:
+                rc, out = self._git(["worktree", "add", "-b", branch, str(dest), f"origin/{branch}"], cwd=repo)
+                if rc != 0: return "", out[-300:]
+            self._identity(dest)
+            return str(dest), ""
+        branch = selfdev.task_branch(task_id)
         base = "HEAD"
         if self._git(["remote", "get-url", "origin"], cwd=repo)[0] == 0:
             _, head = self._git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=repo)
@@ -107,6 +125,17 @@ class WorkspaceManager:
         _, url = self._git(["remote", "get-url", "origin"])
         m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip())
         return m.group(1) if m else ""
+
+    def pr_branch(self, number: str) -> str:
+        """The goober/ head branch of an open pull request of Goober Swarm itself, or ''."""
+        if not self._is_self() or not str(number).isdigit(): return ""
+        rc, out = self._gh(["pr", "view", str(number), "--repo", selfdev.SELF_REPO, "--json",
+                            "headRefName,state,isCrossRepository"], timeout=60)
+        if rc != 0: return ""
+        try: d = json.loads(out)
+        except ValueError: return ""
+        head = d.get("headRefName") or ""
+        return head if d.get("state") == "OPEN" and not d.get("isCrossRepository") and head.startswith("goober/") else ""
 
     def issue_view(self, number: str) -> str:
         """@GIT:ISSUE:n: an issue of the active repo, with its comments."""
@@ -444,7 +473,7 @@ class WorkspaceManager:
         self._identity(self.active_repo)
         if self._is_self():
             return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id,
-                                      pr=self._self_pr)
+                                      pr=self._self_pr, branch=branch)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
         rc, current = self._git(["branch", "--show-current"])

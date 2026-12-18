@@ -162,6 +162,27 @@ class GatedPush(unittest.TestCase):
         self.assertTrue(self.origin_has("goober/task-new"))
         self.assertEqual(self.prs[-1][0], "goober/task-new")
 
+    def test_a_task_carrying_on_a_pull_request_updates_that_branch(self):
+        """#108: a Goober asked to fix a PR's conflicts could only reach a new branch of its own."""
+        import git_fs
+        (self.work / "a.txt").write_text("a")
+        self.push("a", task="task-old")                            # the pull request's branch, still checked out
+        ws = git_fs.WorkspaceManager(str(self.root))
+        ws.active_repo = self.work
+        path, why = ws.task_worktree("task-fix", branch="goober/task-old")
+        self.assertTrue(path, why)
+        wt = Path(path)
+        self.assertEqual(must(wt, "branch", "--show-current").strip(), "goober/task-old")
+        self.assertTrue((wt / "a.txt").exists())
+        (wt / "fix.txt").write_text("fix")
+        res = SD.gated_push(lambda a: git(wt, *a), wt, "fix", "task-fix", gate=self.gate, state_dir=self.state,
+                            pr=self.pr, branch="goober/task-old")
+        self.assertIn("[GIT OK]", res)
+        self.assertEqual(self.origin_head("goober/task-old"), must(wt, "rev-parse", "HEAD").strip())
+        self.assertFalse(self.origin_has("goober/task-fix"))
+        self.assertEqual(self.prs[-1][0], "goober/task-old")
+        self.assertEqual(ws.task_worktree("task-x", branch="main")[0], "")   # only goober/ branches
+
     def test_a_branch_moved_on_github_is_not_a_stale_push(self):
         (self.work / "a.txt").write_text("a")
         self.push("a")
