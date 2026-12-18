@@ -33,6 +33,7 @@ from policy import check, approve, manifest, all_manifests
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
+PR_URL_RE = re.compile(r"github\.com/" + re.escape(selfdev.SELF_REPO) + r"/pull/(\d+)", re.I)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access|"
                           # HONK, task-1797000074838, after a dozen working @READs: "I am not able to submit or receive
@@ -1293,6 +1294,10 @@ class SwarmOrchestrator:
             return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
         if name == task["lead"]:
             files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
+            if task.get("branch"):
+                files += (f"You are on {task['branch']}, the branch of the pull request in the goal; @GIT:COMMIT updates "
+                          "that pull request. To fix its merge conflicts: @GIT:SYNC (rebases onto origin/main), @EDIT "
+                          "the conflicted files, @GIT:SYNC again, then @GIT:COMMIT.\n")
             team = [n for n, x in self.agents.agents.items() if n != name and self._usable(x)
                     and n not in self._not_for(task)]
             team_line = (f"Teammates who can take parts now: {len(team)} ({', '.join(team[:12])}{', ...' if len(team) > 12 else ''}).\n"
@@ -1510,13 +1515,21 @@ class SwarmOrchestrator:
         if t.get("kind") != "work" or t.get("root") or (again and not t.get("worktree")): return   # (again: reopened;
         # a task from before worktrees keeps working where its files are)
         if t.get("worktree") and Path(t["worktree"]).is_dir(): return
-        try: path, why = await asyncio.to_thread(self.ws_main.task_worktree, t["id"])
+        pr = PR_URL_RE.search(t.get("goal") or "")
+        if pr and not t.get("branch"):   # carry on an open pull request of the swarm itself: work on its branch
+            try: t["branch"] = await asyncio.to_thread(self.ws_main.pr_branch, pr.group(1))
+            except Exception: t["branch"] = ""
+        try: path, why = await asyncio.to_thread(self.ws_main.task_worktree, t["id"], t.get("branch") or "")
         except Exception as e: path, why = "", str(e)
         if path:
             t["worktree"] = path
             self._save(t)
-            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on its own branch {selfdev.task_branch(t['id'])} "
-                                                          "(a separate checkout, so other tasks don't get in the way).", t["id"])
+            if t.get("branch"):
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on pull request #{pr.group(1)}'s own branch "
+                             f"{t['branch']}: @GIT:COMMIT updates that pull request.", t["id"])
+            else:
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on its own branch {selfdev.task_branch(t['id'])} "
+                                                              "(a separate checkout, so other tasks don't get in the way).", t["id"])
         elif why != "no active git repo":
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⚠ No separate checkout for this task ({why[:200]}); it works "
                                                           "in the shared one.", t["id"])
@@ -2769,7 +2782,7 @@ class SwarmOrchestrator:
     # ---------- every finished work task reaches a branch and a pull request ----------
     async def _ship(self, task: Optional[dict], tid: str, msg: str) -> str:
         """@GIT:COMMIT (or the orchestrator for a lead that forgot): commit, gate, push, open the pull request."""
-        res = await asyncio.to_thread(self.ws.git_commit_and_push, msg, "", tid or "")
+        res = await asyncio.to_thread(self.ws.git_commit_and_push, msg, (task or {}).get("branch") or "", tid or "")
         if task is not None and res.startswith("[GIT OK]"):
             task["pushed"] = self.ws.head()
             if url := re.search(r"https://github\.com/\S+/pull/\d+", res): task["pr"] = url.group(0)

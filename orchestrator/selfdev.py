@@ -177,7 +177,7 @@ def task_branch(task_id: str) -> str:
 
 def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, task_id: str = "",
                gate: Callable = run_gate, state_dir: Path = None,
-               pr: Optional[Callable[[str, str], Tuple[bool, str]]] = None) -> str:
+               pr: Optional[Callable[[str, str], Tuple[bool, str]]] = None, branch: str = "") -> str:
     """Commit everything on the task's branch, rebase onto origin/main, gate the exact commit, push the branch and
     open a pull request. Never pushes main. `git(args)` runs git in `repo` and returns (rc, output); `pr(branch,
     title)` opens or finds the pull request and returns (ok, url or error). Returns a [GIT OK]/[GIT ERROR] report."""
@@ -187,7 +187,10 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
         return "[GIT ERROR] Not on a branch (detached HEAD): `git checkout main`, then @GIT:COMMIT again."
     # a task always pushes its own branch: the shared checkout sat on an old task's branch, whose pull request was
     # merged long ago, and tasks for #54 and #55 pushed there ("Head sha can't be blank", stale pushes, no new PR)
-    branch = task_branch(task_id) if task_id else (current if current.startswith("goober/") else task_branch(""))
+    # `branch`: a task that carries on an existing pull request pushes that PR's goober/ branch (#108: a Goober asked
+    # to fix a PR's conflicts could only reach a new branch of its own)
+    if not branch.startswith("goober/"):
+        branch = task_branch(task_id) if task_id else (current if current.startswith("goober/") else task_branch(""))
     if branch in PROTECTED: return "[GIT ERROR] Refusing to push main: Goobers push only their own goober/ branch."
     if current != branch:   # on main (or a stray branch): move the work, committed or not, onto the task's branch
         rc, _ = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"])
