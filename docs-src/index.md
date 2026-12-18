@@ -44,3 +44,4 @@ every time. `GOOBER_REBUILD_OS=1 ./vm.sh build` rebuilds both. The steps, in ord
 - [The Goobers](goobers.html): who's who, and how to sign each one in.
 - [MCP server](mcp.html): drive the swarm from Claude or any MCP client.
 - [Self-development](development.html#selfdev): let the swarm work on Goober Swarm itself.
+- [Use cases](use-cases.html): what the built-in tools can and cannot do for marketing, design, docs, email and scheduling.

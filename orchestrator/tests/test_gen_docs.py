@@ -37,7 +37,7 @@ class DocsGenerator(unittest.TestCase):
         out = self.site / "docs"
         pages = sorted(p.name for p in out.glob("*.html"))
         self.assertGreaterEqual(len(pages), 11)          # one page per entry in gen_docs.PAGES
-        for expected in ("index.html", "providers.html", "goobers.html", "development.html"):
+        for expected in ("index.html", "providers.html", "goobers.html", "development.html", "use-cases.html"):
             self.assertIn(expected, pages)
         sys.path.insert(0, str(ROOT / "orchestrator"))
         import agents                                    # noqa: E402
