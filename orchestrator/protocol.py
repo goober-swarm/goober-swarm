@@ -591,6 +591,7 @@ class SwarmOrchestrator:
             if t["status"] == "RUNNING" or (t["status"] == "PAUSED" and t.get("restart_resume")):
                 self._resume.append(t["id"])   # (restart_resume: a second restart came before the first one resumed it)
                 if t["status"] == "RUNNING": t["lead_was_busy"] = t["lead"] in (t.get("active") or [])
+                if t["status"] == "RUNNING": t["paused_at"] = time.time()
                 t["status"], t["active"], t["restart_resume"] = "PAUSED", [], True
                 for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
                     if s["status"] in ("queued", "running"): s["status"], s["result"], s["resend"] = "queued", "", True
@@ -1709,15 +1710,19 @@ class SwarmOrchestrator:
         t.pop("restart_resume", None)   # the user decides now
         t.pop("stalled_at", None)
         if t["status"] == "RUNNING":
-            t["status"] = "PAUSED"
+            t["status"], t["paused_at"] = "PAUSED", time.time()
             self._save(t)
             for name, tids in list(self.inflight.items()):
                 if tid in tids: self._stop_agent(name)
             self.log_msg("ORCHESTRATOR", "USER", "PAUSED", "Task paused.", tid)
         elif t["status"] == "PAUSED" or t.get("kind") == "chat":
+            now = time.time()
             t["status"], t["finished_at"] = "RUNNING", None
             if t.pop("budget_paused", None):   # paused by a circuit breaker (#117): a person's ▶ is a fresh budget
-                t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
+                t["opened_at"], t["opened_steps"], t["leads"] = now, t.get("steps", 0), t["lead"] and [t["lead"]] or []
+                t.pop("paused_at", None)
+            elif (paused_at := t.pop("paused_at", None)) is not None:
+                t["opened_at"] = t.get("opened_at", t.get("created_at", now)) + max(0, now - paused_at)
             self._save(t)
             self.log_msg("ORCHESTRATOR", "USER", "RESUMED", "Task resumed.", tid)
             if t.get("kind") == "chat": self._start_chat(tid)
@@ -1983,7 +1988,7 @@ class SwarmOrchestrator:
             self._finish(task["id"], "BLOCKED", why)
             return True
         if why := self._over_limit(task):
-            task["status"], task["active"], task["budget_paused"] = "PAUSED", [], why
+            task["status"], task["active"], task["budget_paused"], task["paused_at"] = "PAUSED", [], why, time.time()
             self._save(task)
             for name, tids in list(self.inflight.items()):
                 if task["id"] in tids: self._stop_agent(name)
@@ -2022,7 +2027,7 @@ class SwarmOrchestrator:
     def _stall(self, task: dict, m: Msg, why: str):
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
         free then (the failed list is forgotten after half an hour)."""
-        task["status"], task["active"] = "PAUSED", []
+        task["status"], task["active"], task["paused_at"] = "PAUSED", [], time.time()
         if self.reporter: self._file_issue(self.reporter.stall(why))
         if len(task.get("failed", {})) > 6: task.pop("failed")   # most have failed: give everyone another chance
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
@@ -2750,7 +2755,7 @@ class SwarmOrchestrator:
                                f"You take over as LEAD from {target}, who stopped answering in UCP-1 tags. Check the current "
                                f"state (@READ, @DIFF) and continue the goal. Subtasks so far: {self._subs_summary(task)}.")
                     if not await self._reroute(cont, task, "kept answering without UCP-1 tags"):
-                        task["status"], task["active"] = "PAUSED", []
+                        task["status"], task["active"], task["paused_at"] = "PAUSED", [], time.time()
                         self._save(task)
                         self.log_msg("ORCHESTRATOR", "USER", "PAUSED",
                                      f"Paused: {target} keeps answering without UCP-1 tags and no other Goober is free to lead. "

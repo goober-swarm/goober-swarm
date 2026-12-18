@@ -66,6 +66,32 @@ class ClaimCheckTests(unittest.TestCase):
 
 
 class InTheLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_paused_time_does_not_count_against_the_time_budget(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            paused_at = time.time() - (P.TASK_LIMITS["minutes"] + 10) * 60
+            t.update(status="PAUSED", paused_at=paused_at, opened_at=paused_at - 30)
+            self.assertIn("minutes", O._over_limit(t))
+
+            await h.swarm.toggle_task(tid)
+
+            self.assertEqual(t["status"], "RUNNING")
+            self.assertEqual(O._over_limit(t), "")
+
+    async def test_stalled_time_does_not_count_against_the_time_budget_on_retry(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            stalled_at = time.time() - (P.TASK_LIMITS["minutes"] + 10) * 60
+            t.update(status="PAUSED", paused_at=stalled_at, stalled_at=stalled_at, opened_at=stalled_at - 30)
+            self.assertIn("minutes", O._over_limit(t))
+
+            await h.swarm._retry_stalled(now=time.time())
+
+            self.assertEqual(t["status"], "RUNNING")
+            self.assertEqual(O._over_limit(t), "")
+
     async def test_turn_past_the_budget_pauses_and_play_gives_a_fresh_one(self):
         async with Harness(scripts={"BLOOP": ["@READ:a.py", "@READ:a.py"]}) as h:
             tid = h.task(limits={"turns": 2})
