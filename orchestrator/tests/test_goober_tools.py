@@ -1,5 +1,7 @@
 """#116: the swarm's tools as tool calls. A call with the turn's token runs through the same handlers as the tags."""
+import asyncio
 import unittest
+from pathlib import Path
 
 from harness import Harness, P
 import goober_tools as G  # noqa: E402  (harness puts orchestrator/ on the path)
@@ -74,6 +76,32 @@ class InTheTurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(t["status"], "DONE")
             self.assertIn("changed the greeting", t["result"])
             self.assertEqual(tt.turns, {})        # the token died with the turn
+
+    async def test_tool_calls_work_in_the_tasks_own_checkout(self):
+        """The MCP server calls in from outside the turn's context; a smoke test read the shared clone's old main."""
+        import contextvars, subprocess
+        async with Harness() as h:
+            tt = h.swarm.turn_tools = G.TurnTools(h.swarm)
+            h.swarm.settings["review"] = False
+            h.agents.agents["BLOOP"].config.oc_session = True
+            for args in (["add", "-A"], ["commit", "-qm", "base"]):
+                subprocess.run(["git", *args], cwd=h.repo, check=True, capture_output=True)
+            tid = h.task()
+            path, why = h.swarm.ws_main.task_worktree(tid)
+            self.assertTrue(path, why)
+            h.swarm.tasks[tid]["worktree"] = path
+            seen = {}
+
+            async def run_raw(name, prompt, timeout=0, oneshot=False, images=(), cwd=None, extra_env=None, **kw):
+                auth = f"Bearer {extra_env['GOOBER_TURN_TOKEN']}"
+                call = tt.call(auth, "edit", {"path": "a.py", "search": "print('hi')", "replace": "print('bye')"})
+                seen["edit"] = await asyncio.get_running_loop().create_task(call, context=contextvars.Context())
+                return "OK", "All set."
+            h.agents.run_raw = run_raw
+            await h.handle(tid, "BLOOP", "change the greeting")
+            self.assertTrue(seen["edit"].startswith("[FS OK]"), seen["edit"])
+            self.assertEqual((Path(path) / "a.py").read_text(), "print('bye')\n")
+            self.assertEqual((h.repo / "a.py").read_text(), "print('hi')\n")   # the shared checkout is untouched
 
     async def test_a_failed_turn_drops_its_done(self):
         async with Harness(names=("BLOOP",)) as h:

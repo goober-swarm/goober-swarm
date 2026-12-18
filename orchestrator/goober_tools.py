@@ -129,8 +129,15 @@ class TurnTools:
             return ("Recorded: it is applied when your turn ends. End your turn now." if tool in ("done", "blocked", "wait", "ask")
                     else "Recorded: it is applied when your turn ends.")
         before = len(ctx.fb)
-        if kind == "cmd": await self.swarm.run_tool(ctx, "cmd", cmd, body or "")
-        else: await self.swarm.run_tool(ctx, kind, cmd, body)
+        # The call arrives through the MCP server, outside the turn's context: point the workspace at the task's own
+        # checkout, as the turn does for tags (else reads, runs and edits hit the shared clone on main)
+        import protocol
+        token = protocol.TASK_WS.set(self.swarm.task_ws(task))
+        try:
+            if kind == "cmd": await self.swarm.run_tool(ctx, "cmd", cmd, body or "")
+            else: await self.swarm.run_tool(ctx, kind, cmd, body)
+        finally:
+            protocol.TASK_WS.reset(token)
         ctx.log.append(as_tag(kind, cmd, body if kind == "cmd" else None))
         out: List[str] = ctx.fb[before:]
         del ctx.fb[before:]   # the Goober got these as the tool's result: they don't go back as next turn's feedback
