@@ -210,6 +210,21 @@ checked 2026-12-17: `qwen/qwen3-coder-480b-a35b-instruct` is Deprecated (API dep
 `deepseek-ai/deepseek-v4.1` and `mistralai/devstral-24b` are 404; `nvidia/nemotron-3-ultra-550b-a55b` (1M context),
 `minimaxai/minimax-m3.1-flash` and `moonshotai/kimi-k3_1-pro` (1M context, agentic coding) are live Free Endpoint prototypes.
 Verdict: no Goober; `nvidia-nim` stays an unverified `UNKNOWN` candidate with the terms and prompt-use note in the registry.
+**Google AI Studio (#42).** The [pricing page](https://ai.google.dev/gemini-api/docs/pricing) lists a Free tier
+where Gemma 4 and Gemini 2.5 Flash-Lite input/output are free of charge. Google no longer publishes fixed
+RPM/TPM/RPD numbers for them: the [rate-limits page](https://ai.google.dev/gemini-api/docs/rate-limits) says limits
+are per project and shown in AI Studio, so #41's figures (Gemma 4: 30 RPM, 14,400 RPD; Flash-Lite: 15 RPM,
+1,000 RPD) are community claims, not documented quotas.
+
+| Model | Free tier | Published RPM / RPD | Free-tier prompts | Docs URL |
+|---|---|---|---|---|
+| Gemma 4 31B (`gemma-4-31b-it`) | free of charge; no paid tier listed | none published (AI Studio shows per-project limits) | may be used to improve Google products | https://ai.google.dev/gemini-api/docs/pricing and https://ai.google.dev/gemini-api/docs/rate-limits |
+| Gemini 2.5 Flash-Lite (`gemini-2.5-flash-lite`) | free of charge | none published (AI Studio shows per-project limits) | may be used to improve Google products | https://ai.google.dev/gemini-api/docs/pricing and https://ai.google.dev/gemini-api/docs/rate-limits |
+
+**LUMI** (forge) runs Gemma 4 31B and **GLINT** (spark) runs Gemini 2.5 Flash-Lite, both through OpenCode with a
+`GEMINI_API_KEY`. Because the free tier may use prompts to improve Google products
+([terms](https://ai.google.dev/gemini-api/terms)), both are marked `logs_prompts=True` and get scrubbed prompts.
+Gemma 4 26B A4B is also hosted on the Gemini API, but it is not routed: only the 31B's free status was checked.
 
 🔍 marks models that are free for a limited time or say they retain prompts. Those Goobers get scrubbed prompts and
 are kept off help tasks, like the earlier stealth models. None of the new Goobers has run a live turn yet: the first
