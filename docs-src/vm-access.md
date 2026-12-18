@@ -3,11 +3,30 @@
 The swarm runs in a QEMU/KVM virtual machine on your computer. Since #36 it has no passwords: you log in with an SSH
 key that `vm.sh` makes for you, and neither the orchestrator nor any Goober can become root.
 
-## The VM is volatile {#volatile}
+## What a rebuild keeps {#volatile}
 
-Treat everything inside the VM as temporary. `./vm.sh rebuild` and `./vm.sh reset-state` start a fresh disk, and so
-does any recovery below. **Work is only saved once it is committed and pushed somewhere outside the VM** (GitHub, your
-own remote). CLI logins live in the VM too: after a fresh disk, sign the Goobers in again.
+The VM has two disks. The **session disk** (`images/session-overlay.qcow2`) sits on the base image and holds the
+system; `./vm.sh rebuild` throws it away with the old image. The **data disk** (`images/data.qcow2`, #171) holds the
+swarm's state, and a rebuild keeps it:
+
+- `/home/aiuser`: every Goober's sign-in, the web app password, Settings (with the run allow list), the task database
+  and the workspace clones, so tasks in progress and unpushed work carry on after a rebuild;
+- `/var/lib/goober-link`: the swarm's Gooberverse ID;
+- `/var/lib/goober-task`: the sandbox runner's state.
+
+At boot, `goober-persist.service` mounts the data disk and puts those folders in place before the swarm starts. Files the
+image ships in the home folder (CLI configs, `~/.local/bin`) are updated when the new image's copy is newer.
+
+| Command | Session disk | Data disk |
+|---|---|---|
+| `./vm.sh rebuild` | new | kept |
+| `./vm.sh backup` | - | copied to `images/state-backups/<time>/` (VM running; holds logins: keep it private) |
+| `./vm.sh reset-state` | new | **wiped** (sign in again) |
+
+**A VM from before the data disk** keeps its state on the session disk. Its first `./vm.sh rebuild` backs it up over
+SSH first, builds the data disk from that backup, and only then starts the new image, so nothing is lost. The
+Gooberverse ID is in that backup only on a `GOOBER_DEV_ADMIN=1` build (it is root-only); otherwise friends see a new
+swarm ID once. Pushing work somewhere outside the VM is still the only real backup.
 
 ## Signing in to the web app {#web-login}
 
@@ -21,7 +40,7 @@ works everywhere, and a login lasts 30 days. Settings → Swarm password changes
 ./vm.sh ssh -t 'cd /mnt/orchestrator && python3 auth_cli.py reset-password'
 ```
 
-A fresh VM disk (rebuild, reset-state) also starts without a password.
+`./vm.sh reset-state` also starts without a password (a rebuild keeps it).
 
 **Token leaked?** Scripts and MCP clients use a bearer token (`auth_cli.py show-token` shows it). If it ended up somewhere
 it shouldn't, make a new one. The old token stops working and every browser login ends; your password stays the same:
@@ -109,5 +128,5 @@ only, so another program or user on your own computer would need the key to use 
 
 Older images have the password `aiuser` and passwordless sudo. There is nothing to migrate in place: push any work you
 want to keep, then `./vm.sh rebuild` (answer `y`, or set `GOOBER_YES=1`). The rebuild makes the key, builds the new
-image and starts a fresh disk. Sign the Goobers in again afterwards. `vm.sh rebuild` no longer stacks the old session
+image and starts a fresh session disk; the swarm's state moves to the data disk ([above](#volatile)). `vm.sh rebuild` no longer stacks the old session
 disk on the new base image: the old disk's blocks belong to the old image and would corrupt the new one.

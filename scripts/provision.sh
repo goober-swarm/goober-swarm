@@ -7,6 +7,29 @@ set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 echo "==> [STEP 1/7] Installing Shared Puppeteer, Egress Proxy, Task Runner & Chrome Service"
+
+# Persistent state (#171): the data disk (images/data.qcow2, kept by `./vm.sh rebuild`) holds /home/aiuser,
+# /var/lib/goober-link and /var/lib/goober-task. goober-persist mounts it before anything uses those folders, and the
+# swarm's services require it: if a data disk is there but can't be mounted, they don't start on an empty home.
+sudo install -o root -g root -m 0755 /tmp/goober-persist.sh /usr/local/sbin/goober-persist
+rm -f /tmp/goober-persist.sh
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-persist.service >/dev/null
+[Unit]
+Description=Goober Swarm persistent state (data disk)
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-user-sessions.service ssh.service ssh.socket ai-orchestrator.service chrome-headless.service goober-link.service goober-task.service
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/goober-persist
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-persist.service
 sudo npm install -g puppeteer-core chrome-devtools-mcp
 
 # Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
@@ -73,6 +96,8 @@ echo "d /run/goober-task 0750 goober-task aiuser -" | sudo tee /etc/tmpfiles.d/g
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-task.service >/dev/null
 [Unit]
 Description=Goober task runner (sandboxed @RUN and @SERVE)
+Requires=goober-persist.service
+After=goober-persist.service
 After=network-online.target
 Wants=network-online.target
 
@@ -115,6 +140,8 @@ sudo systemctl enable goober-task.service
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-headless.service >/dev/null
 [Unit]
 Description=Shared Headless Chrome Daemon for AI Agents
+Requires=goober-persist.service
+After=goober-persist.service
 After=network.target goober-egress.service
 Wants=goober-egress.service
 
@@ -261,6 +288,8 @@ echo "==> [STEP 5/7] Creating Systemd Service for In-VM Orchestrator"
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/ai-orchestrator.service >/dev/null
 [Unit]
 Description=Goober Multi-AI Swarm Orchestrator
+Requires=goober-persist.service
+After=goober-persist.service
 After=network-online.target mnt-orchestrator.mount chrome-headless.service
 Wants=network-online.target chrome-headless.service
 
@@ -312,6 +341,8 @@ echo "d /run/goober 0750 aiuser goober-link -" | sudo tee /etc/tmpfiles.d/goober
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-link.service >/dev/null
 [Unit]
 Description=Goober Swarm Gooberverse link (iroh)
+Requires=goober-persist.service
+After=goober-persist.service
 After=network-online.target ai-orchestrator.service
 Wants=network-online.target
 ConditionPathExists=/usr/local/bin/goober-link

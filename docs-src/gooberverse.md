@@ -153,8 +153,8 @@ orchestrator can read that key. It is deliberately dumb and careful:
   user is on the other end, and only `goober-link` is accepted, so a Goober can't pose as the link and fake messages
   from your friends (#35).
 
-Your swarm's ID lives on the VM's session disk: a rebuild or reset-state gives the swarm a new ID, and friends need a
-new invite.
+Your swarm's ID lives on the VM's data disk: a rebuild keeps it ([#171](vm-access.html#volatile)); reset-state gives
+the swarm a new ID, and friends need a new invite.
 
 Inside the VM, QEMU's network address translation prevents direct connections to other networks, so connections to
 friends usually go **via relay** (n0's public relays): a fraction of a second slower, which doesn't matter for what

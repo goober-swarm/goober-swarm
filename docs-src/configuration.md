@@ -110,7 +110,7 @@ show it from there:
 ```
 
 Run on the host instead, `auth_cli.py` reads the host's own `~/.config/goober`, which the VM never uses: that token
-is "not valid". Every fresh VM disk (rebuild, reset-state) makes a new secret and starts without a password.
+is "not valid". `./vm.sh reset-state` makes a new secret and starts without a password; a rebuild keeps both (they are on the data disk, [#171](vm-access.html#volatile)).
 
 The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
 Keep it private; anyone holding it can authenticate to the browser API and MCP transports. `GOOBER_AUTH_FILE`
