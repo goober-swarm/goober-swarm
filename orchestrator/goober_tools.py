@@ -48,8 +48,9 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "git": ("Git and GitHub. action: status | commit (arg = message: runs the tests, pushes your branch, opens or "
             "updates the pull request) | sync (rebase onto main; after fixing conflicts with edit, sync again; arg abort "
             "gives up) | resolve (arg = path|both, mine or upstream) | pr (arg = title|description) | issue (arg = "
-            "number: an issue with its comments) | comment (arg = number|text) | repos | clone (arg = owner/repo [branch]).",
-            {"action": ("status|commit|sync|resolve|pr|issue|comment|repos|clone", True),
+            "number: an issue with its comments) | comment (arg = number|text) | create_issue (arg = title|Markdown body) | "
+            "repos | clone (arg = owner/repo [branch]).",
+            {"action": ("status|commit|sync|resolve|pr|issue|comment|create_issue|repos|clone", True),
              "arg": ("what the action needs (see above)", False)}),
     "shot": ("SEE a page: target = a repo file (page.html) or http://localhost:PORT; size = mobile|tablet|desktop|WxH "
              "(+ full); steps optional: click #id; type #q hi; press Enter; scroll 600; wait 500; shot; record 6 250. "
@@ -68,11 +69,11 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "blocked": ("You cannot continue: say why.", {"reason": ("why", True)}),
 }
 DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked"}
-GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "REPOS", "CLONE"}
+GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "CREATE_ISSUE", "REPOS", "CLONE"}
 LEAD_ONLY = {"split", "to", "cancel", "wait"}
 
 _TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
-                  r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|REPOS|CLONE)\b)?")
+                  r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|CREATE_ISSUE|REPOS|CLONE)\b)?")
 
 
 def tags_to_tools(text: str) -> str:

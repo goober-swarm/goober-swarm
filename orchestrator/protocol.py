@@ -245,7 +245,8 @@ TAG_LINES = [
             "    @GIT:SYNC:ABORT)  or\n"
             "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)  or\n"
             "    @GIT:ISSUE:47  (a GitHub issue of this repo, with its comments)  or\n"
-            "    @GIT:COMMENT:47|text  (comment on an issue or pull request of Goober Swarm itself)"),
+            "    @GIT:COMMENT:47|text  (comment on an issue or pull request of Goober Swarm itself)  or\n"
+            "    @GIT:CREATE_ISSUE:title|body  (create a Goober Swarm issue; body is literal Markdown)"),
     ("all", "  @NOTE:kind|text        add to the task's shared ledger, which every teammate sees: kind = finding,\n"
             "                        decision, interface (names/formats parts share), blocker or progress (the lead's\n"
             "                        running note of what is done and what is left; a new lead starts from it)"),
@@ -2490,9 +2491,12 @@ class SwarmOrchestrator:
             elif sub_cmd.strip().upper() == "COMMENT":
                 num, _, text = rest.partition("|")
                 res = await asyncio.to_thread(self.ws.issue_comment, num, text)
+            elif sub_cmd.strip().upper() == "CREATE_ISSUE":
+                title, _, body = rest.partition("|")
+                res = await asyncio.to_thread(self.ws.issue_create, title, body)
             else:
                 fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
-                          "ISSUE:number, COMMENT:number|text, CLONE:owner/repo or REPOS."); return
+                          "ISSUE:number, COMMENT:number|text, CREATE_ISSUE:title|body, CLONE:owner/repo or REPOS."); return
             self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
             fb.append(res)
         elif cmd == "CANCEL":

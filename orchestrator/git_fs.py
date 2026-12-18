@@ -169,6 +169,17 @@ class WorkspaceManager:
         url = re.search(r"https://github\.com/\S+", out)
         return f"[GIT OK] Commented on #{n}: {url.group(0) if url else 'posted'}"
 
+    def issue_create(self, title: str, body: str) -> str:
+        """Create an issue on Goober Swarm itself, preserving literal Markdown and newlines."""
+        if not title.strip() or not body.strip(): return "[GIT ERROR] @GIT:CREATE_ISSUE:title|body"
+        if not self._is_self():
+            return "[GIT ERROR] Goobers only create issues on Goober Swarm itself. For another repo, ask the user to create it."
+        rc, out = self._gh(["issue", "create", "--repo", selfdev.SELF_REPO, "--title", title.strip()[:200],
+                            "--body", body], timeout=90)
+        if rc != 0: return f"[GIT ERROR] gh issue create: {out[-400:]}"
+        url = re.search(r"https://github\.com/\S+/issues/\d+", out)
+        return f"[GIT OK] Created issue: {url.group(0) if url else out.strip()[-200:]}"
+
     def repos(self) -> List[dict]:
         """Git repos in the workspace (top level), newest first."""
         out = []
