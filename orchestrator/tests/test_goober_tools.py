@@ -184,6 +184,24 @@ class InTheTurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((Path(path) / "a.py").read_text(), "print('bye')\n")
             self.assertEqual((h.repo / "a.py").read_text(), "print('hi')\n")   # the shared checkout is untouched
 
+    async def test_a_tool_call_counts_as_activity(self):
+        """Its CLI prints nothing until the step ends: the tool calls are what show the Goober is working."""
+        async with Harness() as h:
+            tt = h.swarm.turn_tools = G.TurnTools(h.swarm)
+            h.agents.agents["BLOOP"].config.oc_session = True
+            tid = h.task()
+            seen = {}
+
+            async def run_raw(name, prompt, timeout=0, oneshot=False, images=(), cwd=None, extra_env=None, **kw):
+                a = h.agents.agents["BLOOP"]
+                a.last_activity = 0.0
+                await tt.call(f"Bearer {extra_env['GOOBER_TURN_TOKEN']}", "read", {"path": "a.py"})
+                seen["activity"] = a.last_activity
+                return "OK", "All set."
+            h.agents.run_raw = run_raw
+            await h.handle(tid, "BLOOP", "look")
+            self.assertGreater(seen["activity"], 0)
+
     async def test_a_failed_turn_drops_its_done(self):
         async with Harness(names=("BLOOP",)) as h:
             tt = h.swarm.turn_tools = G.TurnTools(h.swarm)

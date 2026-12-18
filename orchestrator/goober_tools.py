@@ -9,9 +9,11 @@ Looking and changing tools (read, search, diff, run, edit, write, fetch, web) ru
 result. Tools that end, route or wait (done, blocked, split, to, cancel, wait, ask) are recorded and applied when
 the turn ends, like the tags; a turn that fails or times out drops them, as salvage drops @DONE.
 """
+import asyncio
 import os
 import re
 import secrets
+import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 TOOLS_PORT = int(os.environ.get("GOOBER_TOOLS_PORT", "5764"))   # 127.0.0.1 only: the Goobers' CLIs run on this machine
@@ -168,9 +170,25 @@ class TurnTools:
             if secrets.compare_digest(known, token.strip()): return ctx
         return None
 
+    def _alive(self, ctx):
+        """A tool call is the Goober at work: its CLI prints nothing until the step ends, so without this a turn busy
+        calling tools looked quiet and was cut off after the idle limit (GROMP, #113, 2026-12-18)."""
+        try:
+            a = self.swarm.agents.get(ctx.m.target)
+            if a is not None: a.last_activity = time.time()
+        except Exception:
+            pass
+
     async def call(self, auth: str, tool: str, args: dict) -> str:
         ctx = self.ctx_for(auth)
         if ctx is None: return "[TOOL ERROR] No turn is running for this token (it ended, or the token is wrong)."
+        self._alive(ctx)
+        try:
+            return await self._call(ctx, tool, args)
+        finally:
+            self._alive(ctx)
+
+    async def _call(self, ctx, tool: str, args: dict) -> str:
         try: kind, cmd, body = to_command(tool, args)
         except ValueError as e: return f"[TOOL ERROR] {e}"
         task = ctx.task
@@ -186,10 +204,17 @@ class TurnTools:
         # checkout, as the turn does for tags (else reads, runs and edits hit the shared clone on main)
         import protocol
         token = protocol.TASK_WS.set(self.swarm.task_ws(task))
+
+        async def beat():   # a long tool (a test run) keeps the turn alive while it runs
+            while True:
+                await asyncio.sleep(20)
+                self._alive(ctx)
+        ticker = asyncio.ensure_future(beat())
         try:
             if kind == "cmd": await self.swarm.run_tool(ctx, "cmd", cmd, body or "")
             else: await self.swarm.run_tool(ctx, kind, cmd, body)
         finally:
+            ticker.cancel()
             protocol.TASK_WS.reset(token)
         ctx.log.append(as_tag(kind, cmd, body if kind == "cmd" else None))
         out: List[str] = ctx.fb[before:]
