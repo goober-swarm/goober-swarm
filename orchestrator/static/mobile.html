@@ -69,6 +69,16 @@
   .g p { margin:0; white-space:pre-wrap; }
   .g.line { padding:4px 12px; }
   .g.line p { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* thinking activity: a visible "what I'm doing right now" summary, full tool lines collapsed inside */
+  details.thinking { align-self:flex-start; max-width:96%; font-size:13px; color:#cfcdc6; background:#2d2c2a;
+           border-left:3px solid #d97757; border-radius:4px 14px 14px 4px; padding:6px 12px; overflow-wrap:anywhere; }
+  details.thinking summary { cursor:pointer; list-style:none; display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+  details.thinking summary::-webkit-details-marker { display:none; }
+  details.thinking summary::before { content:'💭'; flex-shrink:0; }
+  details.thinking[open] summary::before { content:'🔎'; }
+  details.thinking summary b { font-weight:600; }
+  details.thinking summary .hd { color:#a3a29c; font-size:12px; }
+  details.thinking .g { max-width:100%; margin-top:6px; background:none; border-left-width:2px; }
   .hidden { align-self:center; border:0; background:none; color:#8a8984; font-size:13px; padding:2px 10px; }
   .typing { align-self:flex-start; display:flex; align-items:center; gap:8px; color:#a3a29c; font-size:14px; padding:0 4px; }
   .typing img { width:20px; height:20px; margin-right:-12px; border-radius:50%; background:#262624; }
@@ -289,6 +299,9 @@ function openTask(tid) { sel = tid; thread = {tid, msgs:[], since:0, busy:false}
 // a command to approve, a screenshot, a failure), or marks progress on a part of the work. The rest is the Goobers
 // talking among themselves: hidden unless the 💬 toggle is on.
 const FAIL = ['BLOCKED', 'FAILED', 'STALLED', 'ERROR', 'MAX_STEPS'];
+// Tool-activity events (the "📖 read … / 🔎 search …" lines). Issue #147: fold a run of
+// these into one collapsible "thinking now" block instead of one line per event.
+const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF', 'RUN', 'BID'];
 function kindOf(m, t) {
   const me = m.sender === 'USER' || m.sender === 'MCP_CLIENT', k = m.kind;
   if (me) return k === 'RUN' ? 'line' : (k === 'SUBTASK' ? 'ms' : 'me');
@@ -334,10 +347,29 @@ function milestone(m) {
   return `<div class="ms">${face(n)}<span>${esc(txt)}</span></div>`;
 }
 function chatterLine(m) {
-  const sys = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF', 'RUN', 'BID'].includes(m.kind);
+  const sys = ACT.includes(m.kind);
   const to = m.target && m.target !== 'USER' ? ` → ${esc(m.target)}` : '';
   return `<div class="g ${sys ? 'line' : ''}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${face(m.sender)}<b>${esc(m.sender)}</b>${to} · ${esc(m.kind.toLowerCase())}</div>${
     sys ? `<p>${esc(firstLine(m.body))}</p>` : long(m.body, 500)}</div>`;
+}
+// "What I'm doing right now" for a run of activity events: built only from the existing
+// event fields (kind, sender, target, body) so no new backend shape is needed.
+function thinkingSummary(group) {
+  const last = group[group.length - 1];
+  const who = last.sender === 'ORCHESTRATOR' ? 'The swarm' : last.sender;
+  const verb = {WRITE:'writing', READ:'reading', GIT:'running git', REROUTE:'rerouting', SYSTEM:'system',
+                TALENT:'picking talents', FETCH:'fetching', SEARCH:'searching', DIFF:'checking the diff',
+                RUN:'running', BID:'bidding'}[last.kind] || last.kind.toLowerCase();
+  const count = {}, order = [];
+  for (const m of group) { if (!count[m.kind]) order.push(m.kind); count[m.kind] = (count[m.kind] || 0) + 1; }
+  const tally = order.slice(0, 3).map(k => `${count[k]} ${k.toLowerCase()}`).join(', ');
+  return `<b>${esc(who)}</b> · thinking: ${esc(verb)} ${esc(firstLine(last.body))}`
+    + `<span class="hd">· ${group.length} action${group.length > 1 ? 's' : ''}${order.length ? ': ' + esc(tally) : ''}</span>`;
+}
+// Collapsed by default: the summary stays visible, full activity detail is inside.
+function thinkingGroup(group) {
+  if (!group.length) return '';
+  return `<details class="g thinking"><summary>${thinkingSummary(group)}</summary>${group.map(chatterLine).join('')}</details>`;
 }
 
 function renderChat() {
@@ -360,14 +392,20 @@ function renderChat() {
   const grew = logKey && logKey.split('|')[0] === String(sel);
   logKey = key;
 
-  let html = '', hidden = 0;
-  const flush = () => { if (hidden) html += `<button class="hidden" onclick="setChatter(true)">· ${hidden} Goober message${hidden > 1 ? 's' : ''} ·</button>`; hidden = 0; };
+  let html = '', hidden = 0, think = [];
+  const hiddenBtn = n => `<button class="hidden" onclick="setChatter(true)">· ${n} Goober message${n > 1 ? 's' : ''} ·</button>`;
+  const flush = () => {
+    if (hidden) html += hiddenBtn(hidden);
+    if (think.length) html += thinkingGroup(think);
+    hidden = 0; think = [];
+  };
   for (const m of msgs) {
     const kind = kindOf(m, t);
     if (kind === 'me') { flush(); html += m.kind === 'SHOT' ? swarmBubble(m, t) : `<div class="b me">${long(m.body, 1500)}</div>`; }
     else if (kind === 'sw') { flush(); html += swarmBubble(m, t); }
     else if (kind === 'ms') { flush(); html += chatter && m.kind !== 'SUBTASK' ? chatterLine(m) : milestone(m); }
-    else if (chatter) html += chatterLine(m);
+    else if (ACT.includes(m.kind)) { if (hidden) { html += hiddenBtn(hidden); hidden = 0; } think.push(m); }
+    else if (chatter) { flush(); html += chatterLine(m); }
     else hidden++;
   }
   flush();
@@ -379,6 +417,8 @@ function renderChat() {
 
   const box = $('log'), keep = box.scrollTop;
   box.innerHTML = html;
+  // 💬 on: expand thinking details. Default (off) stays collapsed — issue #147.
+  if (chatter) for (const d of box.querySelectorAll('details.thinking')) d.open = true;
   for (const img of box.querySelectorAll('img')) img.addEventListener('load', () => { if (stick) box.scrollTop = box.scrollHeight; }, {once:true});
   if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if (grew) $('newpill').style.display = 'block'; }

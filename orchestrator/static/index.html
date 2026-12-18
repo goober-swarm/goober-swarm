@@ -263,6 +263,11 @@
   .cm.user { align-self:flex-end; background:#0f2d52; border-color:var(--accent); }
   .cm.sys { align-self:flex-start; background:none; border:none; color:var(--muted); font-size:11px; padding:0 4px; max-width:100%; text-align:left; }
   .cm.sys.fail { color:var(--warn-text); }
+  .cm.thinking { display:block; width:100%; }
+  .cm.thinking > summary { cursor:pointer; color:var(--muted); }
+  .cm.thinking > summary:hover { color:var(--text-2); }
+  .cm.thinking[open] > summary { margin-bottom:3px; }
+  .cm.thinking .cm.sys, .cm.thinking .cm.run, .cm.thinking .cm.bid { padding-left:10px; }
   .cm.ok { border-color:var(--primary); } .cm.bad { border-color:var(--danger); }
   .cm details summary { cursor:pointer; color:var(--link); font-size:11px; }
   .chatbar { display:flex; gap:6px; align-items:stretch; flex-shrink:0; }
@@ -2013,6 +2018,32 @@ function bubble0(m) {
   return `<div class="cm ${cls}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} → ${who(m.target)} · ${label} · ${time}</div>${body}</div>`;
 }
 
+// Contiguous tool/activity lines fold into one collapsed "thinking" block (issue #147), like the mobile view:
+// the summary stays visible, the full lines are one click away, and everything else renders as before.
+const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF', 'RUN', 'BID'];
+const isActivity = m => ACT.includes(m.kind) && m.sender !== 'USER' && m.sender !== 'MCP_CLIENT';
+function thinkingActivity(group) {
+  const last = group[group.length - 1];
+  const tally = {};
+  for (const m of group) tally[m.kind] = (tally[m.kind] || 0) + 1;
+  const kinds = Object.entries(tally).map(([k, n]) => n > 1 ? `${k.toLowerCase()} ×${n}` : k.toLowerCase()).join(', ');
+  let line = String(last.body || '').split('\n')[0];
+  if (line.length > 120) line = line.slice(0, 120) + '…';
+  return `<details class="cm sys thinking"><summary>thinking: ${esc(line)} · ${group.length} actions: ${esc(kinds)}</summary>${group.map(bubble).join('')}</details>`;
+}
+function bubbles(msgs) {
+  let html = '';
+  for (let i = 0; i < msgs.length;) {
+    if (!isActivity(msgs[i])) { html += bubble(msgs[i++]); continue; }
+    let j = i;
+    while (j < msgs.length && isActivity(msgs[j])) j++;
+    const group = msgs.slice(i, j);
+    html += group.length > 1 ? thinkingActivity(group) : bubble(group[0]);
+    i = j;
+  }
+  return html;
+}
+
 // Stick to the bottom until the user scrolls away; a pill offers the way back.
 let stick = true, thread = {tid:null, msgs:[], since:0, busy:false};
 const nearBottom = b => b.scrollHeight - b.scrollTop - b.clientHeight < 40;
@@ -2057,7 +2088,7 @@ function renderChat(d, fromThread) {
   const keep = box.scrollTop;
   quietUntil = Date.now() + 150;
   copyStore = [];
-  box.innerHTML = msgs.length ? msgs.map(bubble).join('') : '<div class="empty">No messages yet.</div>';
+  box.innerHTML = msgs.length ? bubbles(msgs) : '<div class="empty">No messages yet.</div>';
   for (const img of box.querySelectorAll('img'))  // screenshots load after layout: keep the bottom pinned
     img.addEventListener('load', () => { if (stick) { quietUntil = Date.now() + 150; box.scrollTop = box.scrollHeight; } }, {once:true});
   if (stick) box.scrollTop = box.scrollHeight;

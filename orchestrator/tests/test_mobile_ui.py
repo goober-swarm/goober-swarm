@@ -23,6 +23,13 @@ class MobileUIContract(unittest.TestCase):
             self.assertIn(endpoint, self.html)
         self.assertIn("X-CSRF-Token", self.html)
 
+    def test_thinking_activity_is_collapsible_in_both_views(self):
+        desktop = (ROOT / "static" / "index.html").read_text()
+        self.assertIn("function thinkingActivity(", desktop)
+        self.assertIn('<details class="cm sys thinking">', desktop)
+        self.assertIn("function thinkingGroup(", self.html)
+        self.assertIn('<details class="g thinking">', self.html)
+
     def test_phone_friendly(self):
         self.assertIn('name="viewport"', self.html)
         self.assertIn("safe-area-inset-bottom", self.html)
