@@ -111,5 +111,36 @@ class ConsultTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError): G.to_command("consult", {"name": "SPLAT"})
 
 
+class ToolChoiceNoneTests(unittest.IsolatedAsyncioTestCase):
+    """#168: Groq refuses a tool call made on OpenCode's last, tools-off step."""
+    ERR = '{"name": "UnknownError", "data": {"message": "Tool choice is none, but model called a tool"}}'
+
+    async def test_after_tool_calls_the_turn_ends_and_the_goober_carries_on(self):
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            tt = tool_goobers(h, "BLOOP", "SPLAT")
+            tid = h.task(lead="BLOOP")
+
+            async def run_raw(name, prompt, timeout=0, oneshot=False, images=(), cwd=None, extra_env=None, **kw):
+                await tt.call(f"Bearer {extra_env['GOOBER_TURN_TOKEN']}", "write", {"path": "n.py", "content": "x = 1"})
+                return "ERROR", self.ERR
+            h.agents.run_raw = run_raw
+            await h.handle(tid, "BLOOP", "add n.py")
+            self.assertTrue((h.ws.active_repo / "n.py").exists())
+            self.assertEqual(h.queued("SPLAT"), [])
+            (m,) = h.queued("BLOOP")
+            self.assertIn("[TURN] Your turn ended", m.body)
+
+    async def test_without_tool_calls_it_is_still_a_failure(self):
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            tool_goobers(h, "BLOOP", "SPLAT")
+            tid = h.task(lead="BLOOP")
+
+            async def run_raw(name, prompt, timeout=0, oneshot=False, images=(), cwd=None, extra_env=None, **kw):
+                return "ERROR", self.ERR
+            h.agents.run_raw = run_raw
+            await h.handle(tid, "BLOOP", "add n.py")
+            self.assertEqual(len(h.queued("SPLAT")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

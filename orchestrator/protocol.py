@@ -195,6 +195,7 @@ SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)  
 TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
                "lead_changes": 10,    # times the lead role was handed to another Goober
                "minutes": 240}        # wall-clock minutes, paused time included
+TOOL_CHOICE_NONE = "Tool choice is none, but model called a tool"   # Groq gpt-oss (#168)
 CONSULTS_PER_TASK = 12    # goober_consult questions to teammates in one task
 CONSULT_TIMEOUT = 120     # seconds a teammate gets to answer one
 REVIEW_ROUNDS = 2         # reviews that don't approve before a task may finish marked "not approved" (#103)
@@ -2720,6 +2721,11 @@ class SwarmOrchestrator:
             elif not task or task["status"] == "RUNNING": await self._post(m)  # swarm off, or collateral: redo later
             return
         ok = verdict == "OK"
+        if not ok and tctx is not None and tctx.log and TOOL_CHOICE_NONE in (reply or ""):
+            # #168: on its last step OpenCode turns tools off (tool_choice none), Groq's gpt-oss calls one anyway and
+            # Groq refuses the request. The turn's tool calls already ran: it ended, it didn't fail. Carry on, fresh.
+            self.agents.reset_context(target, "Groq refused a tool call made with tools off; starting fresh.")
+            verdict, ok, reply = "OK", True, ""
         if self.tracer:
             self.tracer.span(tid, "turn", t0, span_id=turn_span, agent=target, role="lead" if is_lead else "part",
                              sub=m.sub, verdict=verdict, tokens=getattr(a, "last_tokens", 0) or 0,
