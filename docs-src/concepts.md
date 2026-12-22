@@ -165,6 +165,12 @@ registers it in memory; the log records what the swarm attempted; it is not a se
 
 ## Rerouting {#rerouting}
 
+Goobers work only through the `goober` MCP server's tool calls (`goober_read`, `goober_edit`, `goober_git`, ...);
+`@` tags written as text in a reply do nothing, and the Goober is told so. Goobers also reach each other through
+the orchestrator: `goober_consult` asks a teammate a quick question (a second opinion, a check of a plan) and the
+answer comes back as the tool's result in the same turn. The teammate answers in a short turn with no tools, and
+a task allows 12 such questions.
+
 A Goober on a free tier with per-minute limits (Groq, OpenRouter `:free`, AI Studio, Workers AI) is paced inside its
 turn: each tool call is another request to its model, so the swarm holds a tool result back until the provider's
 minute has room, and cuts very large results short. If a turn is still cut off, the steps it already took are passed

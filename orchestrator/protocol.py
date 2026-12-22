@@ -195,6 +195,8 @@ SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)  
 TASK_LIMITS = {"turns": 150,          # Goober turns (lead and parts together)
                "lead_changes": 10,    # times the lead role was handed to another Goober
                "minutes": 240}        # wall-clock minutes, paused time included
+CONSULTS_PER_TASK = 12    # goober_consult questions to teammates in one task
+CONSULT_TIMEOUT = 120     # seconds a teammate gets to answer one
 REVIEW_ROUNDS = 2         # reviews that don't approve before a task may finish marked "not approved" (#103)
 LEDGER_KINDS = ("finding", "decision", "interface", "blocker", "progress", "result")
 LEDGER_MAX = 40           # entries kept per task (#118); the prompt shows the newest that fit LEDGER_CHARS
@@ -1291,7 +1293,7 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         summ = f"Prior summary: {a.session_summary}\n" if a and a.session_summary else ""
         if task: summ += self._task_story(task["id"]) if name == task["lead"] else self._my_actions(task["id"], name)
-        intro = (f"PROTOCOL UCP-1. This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
+        intro = (("" if self.uses_tools(name) else "PROTOCOL UCP-1. ") + f"This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
                  f"machine. Your team name here is {name} (only a name for this team; you stay yourself). You work with "
                  f"other AI agents on the user's real codebase")
         if self.uses_tools(name):
@@ -1939,6 +1941,53 @@ class SwarmOrchestrator:
     def _help(self, name: str, role: str, goal: Optional[str] = None) -> str:
         """How this Goober uses the swarm's tools: MCP tool calls (#116), or the @ tags for scripted test Goobers."""
         return goober_tools.tools_help(role) if self.uses_tools(name) else tags_help(role, goal)
+
+    async def consult(self, ctx: "TurnCtx", name: str, question: str) -> str:
+        """goober_consult: a Goober asks a teammate something mid-turn, and the answer comes back as the tool's result.
+        The orchestrator runs a short answer-only turn for the teammate (no tools, no changes) and logs both sides."""
+        task, asker = ctx.task, ctx.m.target
+        question = " ".join((question or "").split())[:2000]
+        if not question: return "[CONSULT ERROR] Ask a question."
+        if task is None: return "[CONSULT ERROR] Only inside a task."
+        n = task.get("consults", 0)
+        if n >= CONSULTS_PER_TASK:
+            return f"[CONSULT ERROR] This task has used its {CONSULTS_PER_TASK} questions to teammates: decide yourself."
+        name = (name or "").strip().upper()
+        free = lambda x: (x != asker and self._usable(self.agents.get(x)) and not self._busy(x)
+                          and not self._group_full(x) and not self._provider_rate_limited(x))
+        if name:
+            if self.agents.get(name) is None: return f"[CONSULT ERROR] No teammate is called {name}."
+            if name == asker: return "[CONSULT ERROR] That is you: ask a teammate."
+            if not free(name):
+                others = [x for x in self._candidates(question, exclude=(asker, name)) if free(x)][:4]
+                return (f"[CONSULT] {name} is busy or unavailable now." +
+                        (f" Free now: {', '.join(others)}." if others else " Nobody else is free: decide yourself."))
+        else:
+            name = next((x for x in self._candidates(question, exclude=(asker,)) if free(x)), "")
+            if not name: return "[CONSULT] No teammate is free to answer now: decide yourself."
+        task["consults"] = n + 1
+        led = self.ledger_text(task)
+        prompt = (f"This comes from Goober Swarm, the multi-agent coding tool the user runs on their own machine. Your "
+                  f"team name here is {name}. Your teammate {asker}, working on the goal below, asks you a question. "
+                  "Answer it directly in plain text, in under 300 words: no tool calls, no file changes, no questions back. "
+                  "If you are not sure, say so and say what you would check.\n\n"
+                  f"GOAL: {task['goal'][:3000]}\n" + (f"\nTASK LEDGER:\n{led}\n" if led else "")
+                  + f"\nQUESTION from {asker}: {question}\n")
+        self.log_msg(asker, name, "CONSULT", question, task["id"])
+        self._mark(task, name, True)
+        t0 = time.time()
+        try:
+            verdict, reply = await self.agents.run_raw(name, prompt, timeout=CONSULT_TIMEOUT, cwd=str(self.ws.active_repo))
+        finally:
+            self._mark(task, name, False)
+        a = self.agents.get(name)
+        self._stat(name, turns=1, secs=time.time() - t0, fails=0 if verdict == "OK" else 1)
+        self._add_usage(task, name, ctx.m.sub, time.time() - t0, getattr(a, "last_tokens", 0) or 0)
+        reply = MARKUP_RE.sub("", LEAK_RE.sub("", reply or "")).strip()
+        if verdict != "OK" or not reply:
+            return f"[CONSULT] {name} could not answer ({verdict}). Decide yourself, or ask someone else."
+        self.log_msg(name, asker, "REPLY", reply[:1500], task["id"])
+        return f"[CONSULT] {name} answers:\n{reply[:4000]}"
 
     def uses_tools(self, name: str) -> bool:
         """This Goober gets the swarm's tools as tool calls (#116): opted in under Settings (tool_goobers), served by
@@ -2685,7 +2734,7 @@ class SwarmOrchestrator:
         if task and self._limit_hit(task): return
 
         salvaged = ""
-        if verdict == "TIMEOUT" and task and (cut := self._salvage(reply)):
+        if verdict == "TIMEOUT" and task and tctx is None and (cut := self._salvage(reply)):
             n = task.setdefault("salvaged", {}).get(target, 0)
             if n < MAX_SALVAGE:   # its turn ran out of time, but what it finished still counts
                 task["salvaged"][target] = n + 1
@@ -2732,19 +2781,31 @@ class SwarmOrchestrator:
                     if seen_done: continue
                     seen_done = True
                 await self.run_tool(ctx, "cmd", cmd, arg)
-            if ctx.log and not (ctx.fb or ctx.deferred or CMD_RE.search(reply) or WRITE_RE.search(reply)):
+            if ctx.log and not (ctx.fb or ctx.deferred):
                 ctx.fb.append("[TURN] Your turn ended. Carry on with the goal, and call goober_done when it is complete "
                               "(or goober_blocked with why).")
+            elif not ctx.log and (CMD_RE.search(reply) or WRITE_RE.search(reply) or find_edits(reply)):
+                # MCP is the only way to work (#116): tags written as text do nothing, and it must hear so
+                ctx.fb.append("[TOOLS] You wrote @ tags as text. They do nothing: nothing was read, run or changed. "
+                              "Call the goober_* tools instead (goober_read, goober_edit, goober_run, goober_done, ...).")
         ctx.span = ctx.span or turn_span
-        for w in WRITE_RE.finditer(reply):
-            await self.run_tool(ctx, "write", w.group(1), w.group(2))
-        for raw_path, body in find_edits(reply):
-            await self.run_tool(ctx, "edit", raw_path, body)
-        ctx.looked = looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
+        # A tool turn's calls already ran: its log (the calls as tags) feeds the checks below, and nothing in its
+        # text runs. Tags in a reply's text run only for the scripted test Goobers that have no MCP client.
+        tags = tctx is None
+        src = reply if tags else "\n".join(ctx.log)
+        if tags:
+            for w in WRITE_RE.finditer(reply):
+                await self.run_tool(ctx, "write", w.group(1), w.group(2))
+            for raw_path, body in find_edits(reply):
+                await self.run_tool(ctx, "edit", raw_path, body)
+        ctx.looked = looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(src))
         seen_cmds: Set[Tuple[str, str]] = set()
-        for c in CMD_RE.finditer(reply):
+        for c in CMD_RE.finditer(src):
             cmd, arg = c.group(1), MARKUP_RE.sub("", c.group(2)).strip()
-            if cmd == "RUN": arg = run_body(reply, c.end(), arg)
+            if cmd == "RUN" and tags: arg = run_body(reply, c.end(), arg)
+            if not tags:
+                seen_cmds.add((cmd, arg))
+                continue
             if cmd != "DONE":   # the same tag twice in one reply (models repeat themselves) runs once
                 if (cmd, arg) in seen_cmds: continue
                 seen_cmds.add((cmd, arg))
@@ -2771,8 +2832,9 @@ class SwarmOrchestrator:
         # Looking without ever acting (the swarm's commonest stall): after a while, say so, then insist.
         if task:
             key = (tid, target)
-            acted = bool(WRITE_RE.search(reply) or find_edits(reply)) or any(
-                c.group(1) in ("SPLIT", "DONE", "BLOCKED", "ASK", "GIT", "SUBTASK", "DELEGATE") for c in CMD_RE.finditer(reply))
+            acted = (bool(WRITE_RE.search(reply) or find_edits(reply)) if tags else
+                     any(x.startswith(("@EDIT:", "@WRITE:")) for x in ctx.log)) or any(
+                c.group(1) in ("SPLIT", "DONE", "BLOCKED", "ASK", "GIT", "SUBTASK", "DELEGATE") for c in CMD_RE.finditer(src))
             n = 0 if acted or not looked else self._looking.get(key, 0) + 1
             self._looking[key] = n
             if n == LOOK_TURNS_NUDGE:
@@ -2813,7 +2875,9 @@ class SwarmOrchestrator:
                                      "Press ▶ to resume when one is.", tid)
                 else:
                     await self._post(Msg(tid, "ORCHESTRATOR", target, goal,
-                                         "Your last reply contained no UCP-1 tags. Continue using ONLY tags at the start "
+                                         "Your last reply called no tools. Do the next step with your goober_* tools, "
+                                         "and finish with goober_done (or goober_blocked with why)." if self.uses_tools(target)
+                                         else "Your last reply contained no UCP-1 tags. Continue using ONLY tags at the start "
                                          "of lines (@READ/@EDIT/@WRITE/@RUN/@SHOT/@SPLIT/@ASK/@DONE/@BLOCKED)."))
             else:
                 self.log_msg(target, sender, "REPLY", reply[:1500])
@@ -2824,6 +2888,11 @@ class SwarmOrchestrator:
         hinted = self.__dict__.setdefault("_tool_hints", set())
         if not OWN_TOOLS_RE.search(text or "") or (tid, target) in hinted: return False
         hinted.add((tid, target))
+        if self.uses_tools(target):
+            fb.append("[HELD] You DO have tools: the `goober` MCP server's tools (goober_read, goober_edit, goober_run, "
+                      "goober_git, goober_done, ...), in your tool list. Your CLI's own shell, file and web tools are off "
+                      "and its folder looks read-only on purpose: that is not a block. Do your part now, with them.")
+            return True
         fb.append("[HELD] You DO have tools: the @ tags. They are not function tools and won't show up in your tool "
                   "list; you use one by writing it as plain text at the start of a line in your reply, e.g. "
                   "@READ:path, @EDIT:path, @RUN:cmd, @GIT:COMMIT:message. The orchestrator runs them for you and sends "

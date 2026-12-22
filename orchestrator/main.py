@@ -130,9 +130,9 @@ _mcp_server: Optional[uvicorn.Server] = None
 # ---------------- Goober tools (#116): the swarm's @ tags as MCP tools, for the Goobers' own CLIs ----------------
 # Bound to 127.0.0.1. Each call must carry the bearer token of a turn that is running now (goober_tools.TurnTools),
 # which the swarm puts in that turn's CLI environment; anything else gets an error, never a tool run.
-gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is. They do what the "
-                                          "@ tags do: read, search, diff, run, edit, write, fetch, web, split, to, "
-                                          "cancel, wait, ask, note, done, blocked.")
+gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is: "
+                                          "read, search, diff, run, edit, write, fetch, web, git, shot, "
+                                          "show, serve, split, to, cancel, wait, consult, ask, note, done, blocked.")
 
 
 async def _gcall(ctx: Context, tool: str, **args) -> str:
@@ -222,6 +222,11 @@ async def gt_serve(command: str, port: str, ctx: Context) -> str:
 @gtools.tool(name="note", description=goober_tools.TOOLS["note"][0])
 async def gt_note(kind: str, text: str, ctx: Context) -> str:
     return await _gcall(ctx, "note", kind=kind, text=text)
+
+
+@gtools.tool(name="consult", description=goober_tools.TOOLS["consult"][0])
+async def gt_consult(question: str, ctx: Context, name: str = "") -> str:
+    return await _gcall(ctx, "consult", question=question, name=name)
 
 
 @gtools.tool(name="ask", description=goober_tools.TOOLS["ask"][0])
