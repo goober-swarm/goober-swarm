@@ -2,8 +2,8 @@
 
 What counts: a Goober whose turns keep going quiet or failing (THRESHOLD in WINDOW seconds), and tasks that keep
 pausing because no Goober could take over. One signature is filed once a week at most, MAX_PER_DAY issues in all per
-day, and never twice while an issue with the same title is open. Issues get the `goober:triage` label, never
-`goober:ready`: a person (or the coordinator) reads them first and relabels the ones worth working on.
+day, and never twice while an issue with the same title is open. Issues get the `goober` umbrella label and GitHub's default native Status `Backlog`; they are never auto-ready.
+A person reads them first and sets Status `Todo` only when an issue is ready for autonomous engineering work.
 
 Privacy: an issue says which Goober, which model, how often and the orchestrator's own one-line reason. It never
 carries a task's goal, messages or files, which can be the user's private work. Off with GOOBER_SELF_ISSUES=0.
@@ -15,14 +15,14 @@ from typing import Callable, Dict, List, Optional
 
 import selfdev
 
-LABEL = "goober:triage"
+LABEL = "goober"
 THRESHOLD = 5            # failures of one kind before an issue is drafted
 STALL_THRESHOLD = 3      # task pauses before an issue is drafted
 WINDOW = 86400           # seconds those are counted over
 REFILE_AFTER = 7 * 86400
 MAX_PER_DAY = 2
 FOOTER = ("\n\n---\n_Filed automatically by Goober Swarm from its own failures (#98). Triage: relabel "
-          "`goober:ready` to let the swarm work on it, or close it._")
+          "native Status `Todo` to let the swarm work on it, or close it._")
 KINDS = {"TIMEOUT": "keeps going quiet", "ERROR": "keeps failing"}
 
 
@@ -96,7 +96,7 @@ class FailureReporter:
             for i in found:
                 if isinstance(i, dict) and i.get("title") == draft["title"]: return i.get("html_url", "")
         self.gh.api("POST", f"repos/{self.repo}/labels",
-                    {"name": LABEL, "color": "fbca04", "description": "Filed by the swarm; a person triages it"})
+                    {"name": LABEL, "color": "fbca04", "description": "Engineering issue filed by the swarm; awaiting human triage"})
         ok, out = self.gh.api("POST", f"repos/{self.repo}/issues",
                               {"title": draft["title"], "body": draft["body"], "labels": [LABEL]})
         if not ok or not isinstance(out, dict):
