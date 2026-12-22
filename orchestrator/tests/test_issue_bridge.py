@@ -243,7 +243,8 @@ class Bridge(unittest.TestCase):
     def test_finished_without_push_is_blocked(self):
         self.ready(5); self.tick()
         self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
-        self.assertEqual(self.tick(), "finished #5 as Backlog")
+        result = self.tick()
+        self.assertEqual(result, "finished #5 as Backlog", self.b.state["last_error"])
         self.assertIn("without a commit", self.gh.posted("/comments")[-1][2]["body"])
 
     def test_pushes_of_other_tasks_do_not_close_this_one(self):
