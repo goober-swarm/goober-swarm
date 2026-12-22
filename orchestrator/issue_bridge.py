@@ -1,17 +1,12 @@
-"""Issue -> task bridge: the swarm picks up its own backlog (issue #14, H3/H6/H7).
+"""Issue -> task bridge. Native GitHub Status is the workflow source of truth.
 
-A maintainer labels an issue `goober:ready`; the bridge turns it into a swarm task (free Goobers only), comments
-the result and the pushed commit(s) back, and moves the label to `goober:done` or `goober:blocked`. After each
-gated push (selfdev ledger) it watches the commit's CI run; a red run is reverted with `git revert` (a new commit,
-never a force-push) and the issue is marked blocked. A reviewer task then reads each landed change. Commits that
-reached `main` without the gate (a person, or an ungated push) are watched too, but never reverted automatically:
-a red one is reported on a single `human-led` triage issue (#38, N1). Events also go to `notify` (Telegram), if set.
-Switching on runs a preflight (#38, N4) and is refused, with the reasons, unless every check passes.
+Only open issues with the `goober` umbrella label and native Status `Todo` are eligible. A recent
+`status_changed` event by a repository writer is required; `prospect` and `human-led` issues are excluded.
+Pickup moves an issue to `In progress`; a branch PR moves it to `In review`; completed main work moves it
+to `Done`; blocked work returns to `Backlog` with the special-purpose `blocked` label.
 
-Safety: disabled by default; one issue at a time; daily cap; per-task time limit; kill switch (disable) stops
-picking up work and cancels the running bridge task. Only issues labelled by someone with write access count;
-`human-led` issues are never taken. Config: ~/.config/goober/issue_bridge.json. Nothing here stores credentials:
-GitHub access is the VM's signed-in `gh`.
+The bridge is disabled by default and has a preflight, one-task limit, daily cap, task time limit and kill switch.
+GitHub access is the VM's signed-in `gh`; credentials are never stored here.
 """
 import asyncio, json, os, subprocess, time
 from pathlib import Path
@@ -19,7 +14,10 @@ from typing import Callable, List, Optional, Tuple
 
 import selfdev
 
-READY, PROGRESS, DONE, BLOCKED, HUMAN = "goober:ready", "goober:in-progress", "goober:done", "goober:blocked", "human-led"
+GOOBER, PROSPECT, HUMAN = "goober", "prospect", "human-led"
+READY, PROGRESS, REVIEW, DONE, BACKLOG = "Todo", "In progress", "In review", "Done", "Backlog"
+BLOCKED_LABEL = "blocked"
+WORKFLOW_STATUSES = (BACKLOG, READY, PROGRESS, REVIEW, DONE, "Not planned")
 WRITERS = ("admin", "maintain", "write")
 CONFIG_DIR = Path(os.environ.get("GOOBER_BRIDGE_DIR", str(Path.home() / ".config" / "goober")))
 DEFAULTS = {"enabled": False, "poll_seconds": 300, "max_tasks_per_day": 3,
@@ -102,6 +100,12 @@ class IssueBridge:
         push = bool(ok and isinstance(repo, dict) and (repo.get("permissions") or {}).get("push"))
         out.append({"name": "push access", "ok": push, "detail": f"can push to {self.repo}" if push else
                     f"the signed-in account cannot push to {self.repo} (labels, comments and pushes need it)"})
+        ok, statuses = self.gh.api("GET", f"repos/{self.repo}/planning-statuses")
+        names = {x.get("name") for x in statuses} if ok and isinstance(statuses, list) else set()
+        status_ok = set(WORKFLOW_STATUSES).issubset(names)
+        out.append({"name": "native issue Status API", "ok": status_ok,
+                    "detail": "native Status API is available" if status_ok else
+                    "native Status API unavailable or missing required statuses; enable GitHub issue statuses/preview"})
         if self.checks:
             try: out += self.checks()
             except Exception as e: out.append({"name": "checks", "ok": False, "detail": f"{type(e).__name__}: {e}"[:200]})
@@ -157,21 +161,41 @@ class IssueBridge:
     async def _comment(self, n: int, text: str):
         await self._api("POST", f"repos/{self.repo}/issues/{n}/comments", {"body": text + FOOTER})
 
-    async def _relabel(self, n: int, remove: List[str], add: List[str]):
-        r = self.repo
-        for lb in remove:
-            await self._api("DELETE", f"repos/{r}/issues/{n}/labels/{lb.replace(':', '%3A')}")
-        if add: await self._api("POST", f"repos/{r}/issues/{n}/labels", {"labels": add})
+    @staticmethod
+    def _status_name(issue: dict) -> str:
+        status = issue.get("status") if isinstance(issue, dict) else None
+        return status.get("name", "") if isinstance(status, dict) else ""
 
-    async def _labelled_by_writer(self, n: int) -> bool:
-        """The most recent `goober:ready` label was added by someone with write access to the repo."""
+    async def _set_status(self, n: int, status: str, blocked: bool = False):
+        """Set native Status, read it back, and maintain the one special blocked marker."""
+        if status not in WORKFLOW_STATUSES and status not in ("Not planned", "Duplicate"):
+            raise ValueError(f"unsupported native issue Status: {status}")
+        path = f"repos/{self.repo}/issues/{n}"
+        ok, result = await self._api("PATCH", path, {"status": status})
+        if not ok or not isinstance(result, dict) or self._status_name(result) != status:
+            raise RuntimeError(f"GitHub did not confirm Status {status} for issue #{n}: {str(result)[:200]}")
+        ok, current = await self._api("GET", path)
+        if not ok or not isinstance(current, dict) or self._status_name(current) != status:
+            raise RuntimeError(f"Status read-back failed for issue #{n}; expected {status}: {str(current)[:200]}")
+        labels = {(x or {}).get("name") for x in current.get("labels") or []}
+        if blocked and BLOCKED_LABEL not in labels:
+            ok, result = await self._api("POST", f"{path}/labels", {"labels": [BLOCKED_LABEL]})
+            if not ok: raise RuntimeError(f"could not add blocked marker to issue #{n}: {str(result)[:200]}")
+        elif not blocked and BLOCKED_LABEL in labels:
+            ok, result = await self._api("DELETE", f"{path}/labels/{BLOCKED_LABEL}")
+            if not ok: raise RuntimeError(f"could not remove stale blocked marker from issue #{n}: {str(result)[:200]}")
+
+    async def _status_changed_by_writer(self, n: int) -> bool:
+        """Only a writer's latest native Status change to Todo authorizes autonomous pickup."""
         r = self.repo
-        ok, events = await self._api("GET", f"repos/{r}/issues/{n}/events?per_page=100")
+        ok, events = await self._api("GET", f"repos/{r}/issues/{n}/timeline?per_page=100")
         if not ok or not isinstance(events, list): return False
-        who = ""
-        for e in events:
-            if isinstance(e, dict) and e.get("event") == "labeled" and (e.get("label") or {}).get("name") == READY:
-                who = (e.get("actor") or {}).get("login", "")
+        changes = [e for e in events if isinstance(e, dict) and e.get("event") == "status_changed"]
+        if not changes: return False
+        latest = max(changes, key=lambda e: str(e.get("created_at") or ""))
+        changed = latest.get("status") or ((latest.get("changes") or {}).get("status") or {}).get("to") or {}
+        if not isinstance(changed, dict) or changed.get("name") != READY: return False
+        who = (latest.get("actor") or {}).get("login", "")
         if not who: return False
         ok, perm = await self._api("GET", f"repos/{r}/collaborators/{who}/permission")
         return ok and isinstance(perm, dict) and perm.get("permission") in WRITERS
@@ -184,9 +208,9 @@ class IssueBridge:
             if self.state["day"] != _today(): self.state["day"], self.state["started_today"] = _today(), 0
             while self.state["unclaim"]:            # issues whose task the kill switch stopped
                 n = self.state["unclaim"].pop(0)
-                await self._relabel(n, [PROGRESS], [BLOCKED])
+                await self._set_status(n, BACKLOG, blocked=True)
                 await self._comment(n, "Stopped: the issue bridge was switched off while this was in progress. "
-                                       "Anything already pushed stays on `main`. Re-label `goober:ready` to retry.")
+                                       "Anything already pushed stays on `main`. Remove the `blocked` marker and set native Status to `Todo` to retry.")
             if not self.config["enabled"]: return "disabled"
             await self.watch_ci()
             if self.state["active"]: return await self._check_active()
@@ -215,26 +239,32 @@ class IssueBridge:
     async def _pick_up(self) -> str:
         if self.state["started_today"] >= self.config["max_tasks_per_day"]: return "daily cap reached"
         r = self.repo
-        ok, issues = await self._api("GET", f"repos/{r}/issues?state=open&labels={READY}&sort=created&direction=asc"
-                                            f"&per_page=30")
-        if not ok:
+        ok, issues = await self._api("GET", f"repos/{r}/issues?state=open&labels={GOOBER}&sort=created&direction=asc"
+                                            f"&per_page=100")
+        if not ok or not isinstance(issues, list):
             self.state["last_error"] = str(issues)[:200]
             return "github error"
-        for issue in issues if isinstance(issues, list) else []:
+        for issue in issues:
             names = {(lb or {}).get("name") for lb in issue.get("labels") or []}
-            if "pull_request" in issue or HUMAN in names or PROGRESS in names: continue
-            if not await self._labelled_by_writer(issue["number"]): continue
+            if ("pull_request" in issue or GOOBER not in names or PROSPECT in names or HUMAN in names
+                    or self._status_name(issue) != READY):
+                continue
+            if not await self._status_changed_by_writer(issue["number"]): continue
             return await self._start(issue)
         return "nothing ready"
 
     async def _start(self, issue: dict) -> str:
         n = issue["number"]
-        tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
-                                             limits={"turns": 80})   # one issue = a small change (#117)
+        await self._set_status(n, PROGRESS)
+        try:
+            tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
+                                                 limits={"turns": 80})   # one issue = a small change (#117)
+        except Exception:
+            await self._set_status(n, READY)
+            raise
         self.state["active"] = {"issue": n, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
         self.state["started_today"] += 1
         self._log("started", issue=n, task=tid)
-        await self._relabel(n, [READY], [PROGRESS])
         await self._comment(n, f"Picked up by the swarm as `{tid}` (free Goobers only). Its work goes through the "
                                f"pre-push test gate to a `goober/` branch and a pull request; I'll link it here.")
         await self._say(f"picked up #{n} ({issue.get('title', '')[:80]}) as {tid}.")
@@ -256,33 +286,34 @@ class IssueBridge:
         status, result = (t or {}).get("status", "GONE"), ((t or {}).get("result") or "").strip()[:3000]
         if prs := [e for e in pushes if _on_branch(e)]:
             links = sorted({e.get("pr") or e.get("branch") for e in prs})
-            return await self._close(DONE, f"Pull request for review: {', '.join(links)} (its commits passed the "
-                                           f"pre-push gate; a person merges it).\n\n**Result ({status}):**\n"
-                                           f"{result or '(no summary)'}")
+            return await self._close(REVIEW, f"Pull request for review: {', '.join(links)} (its commits passed the "
+                                             f"pre-push gate; a person reviews and merges it).\n\n**Result ({status}):**\n"
+                                             f"{result or '(no summary)'}")
         if pushes:
             shas = ", ".join(f"`{c[:10]}`" for e in pushes for c in e.get("commits", []))
             for e in pushes: self._watch(e, a["issue"])
             return await self._close(DONE, f"Landed on `main`: {shas} (passed the pre-push gate). CI is being "
-                                           f"watched; a red run is reverted automatically.\n\n**Result ({status}):**\n"
+                                           f"watched; a red run is reverted automatically.\n\n**Result ({status}):\n"
                                            f"{result or '(no summary)'}",
                                      review=[c for e in pushes for c in e.get("commits") or [e["head"]]])
-        return await self._close(BLOCKED, f"The task ended **{status}** without a commit pushed for review (no pull request).\n\n"
-                                          f"{result or '(no summary)'}")
+        return await self._close(BACKLOG, f"The task ended **{status}** without a commit pushed for review (no pull request).\n\n"
+                                          f"{result or '(no summary)'}", blocked=True)
 
-    async def _close(self, label: str, text: str, review: List[str] = ()) -> str:
-        a, self.state["active"] = self.state["active"], None
+    async def _close(self, status: str, text: str, review: List[str] = (), blocked: bool = False) -> str:
+        a = self.state["active"]
         n = a["issue"]
-        self._log("finished", issue=n, task=a["task"], outcome=label)
-        await self._relabel(n, [PROGRESS], [label])
+        await self._set_status(n, status, blocked=blocked)
+        self.state["active"] = None
+        self._log("finished", issue=n, task=a["task"], outcome=status)
         await self._comment(n, text)
-        await self._say(f"#{n} finished: {label}.")
+        await self._say(f"#{n} finished: {status}.")
         if review and self.config["review"]:
             await self.swarm.submit_task(
                 f"Review the change(s) {', '.join(s[:10] for s in review)} just pushed to main of {self.repo} "
                 f"for issue #{n}. Read the diff (`git show`) in the workspace clone. Do NOT change or push anything. "
                 f"Report real problems only (bugs, missing tests, security, AGENTS.md violations), each with file and "
                 f"line, or say it looks right.", free_only=True, source=f"review #{n}", review_issue=n)
-        return f"closed #{n} as {label}"
+        return f"finished #{n} as {status}"
 
     def _stop_active(self, why: str):
         a = self.state.get("active")
@@ -368,7 +399,7 @@ class IssueBridge:
             msg += " Auto-revert is off: a person needs to fix or revert it."
         self._log("red", sha=sha[:12], issue=n, gated=gated)
         if n:
-            await self._relabel(n, [DONE, PROGRESS], [BLOCKED])
+            await self._set_status(n, BACKLOG, blocked=True)
             await self._comment(n, msg)
         if "[REVERT OK]" not in msg: await self._triage(msg)     # still red: people need to know
         await self._say(msg + (f" (#{n})" if n else ""))
@@ -381,7 +412,7 @@ class IssueBridge:
             if not ok or not isinstance(iss, dict) or iss.get("state") != "open": n = 0
         if not n:
             ok, iss = await self._api("POST", f"repos/{r}/issues", {"title": TRIAGE_TITLE, "body": TRIAGE_BODY + FOOTER,
-                                                                  "labels": [HUMAN]})
+                                                                  "labels": [GOOBER, HUMAN]})
             n = iss.get("number", 0) if ok and isinstance(iss, dict) else 0
             self.state["triage"] = n
         if n: await self._comment(n, text)
