@@ -65,6 +65,9 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "
              "blocker or progress (the lead's running note of what is done and left).",
              {"kind": ("finding|decision|interface|blocker|progress", True), "text": ("the note", True)}),
+    "consult": ("Ask a teammate a quick question (a second opinion, how something works, a check of your plan); their "
+                "answer comes back as this tool's result. Leave name out to let the swarm pick who knows best.",
+                {"question": ("the question, self-contained", True), "name": ("teammate name (optional)", False)}),
     "ask": ("Ask the user something only they can answer.", {"question": ("the question", True)}),
     "done": ("Finish: your work is complete. Say what you did, which files, and what you tested.",
              {"report": ("the report", True)}),
@@ -92,7 +95,7 @@ def tools_help(role: str) -> str:
     lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items() if role == "lead" or n not in LEAD_ONLY]
     return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
             "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
-            "read/search/diff/run/edit/write/git/fetch/web/shot answer straight away; done, blocked, split, to, "
+            "read/search/diff/run/edit/write/git/fetch/web/shot/consult answer straight away; done, blocked, split, to, "
             "cancel, wait and ask apply when your turn ends, so end your turn after them. Do not write @ tags.\n"
             + "\n".join(lines) + "\nFinish with goober_done (or goober_blocked with why).\n")
 
@@ -137,6 +140,8 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "SHOW", a["path"].strip() + (f"|{a['caption'].strip()}" if a.get("caption", "").strip() else "")
     if tool == "serve":
         return "cmd", "SERVE", f"{a['command'].strip()}|{a['port'].strip()}"
+    if tool == "consult":
+        return "consult", a.get("name", "").strip(), a["question"].strip()
     key = {"diff": "path", "run": "command", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""
@@ -225,6 +230,9 @@ class TurnTools:
         task = ctx.task
         if task is not None and task.get("status") != "RUNNING":
             return f"[TOOL ERROR] The task is {task.get('status', '?').lower()}: stop and end your turn."
+        if tool == "consult":   # Goober to Goober, through the orchestrator: answered now, within this turn
+            ctx.log.append(f"@CONSULT:{args.get('name') or ''}|{args.get('question') or ''}"[:300])
+            return await self.swarm.consult(ctx, str(args.get("name") or ""), str(args.get("question") or ""))
         if kind == "cmd" and tool in DEFERRED:
             ctx.deferred.append((cmd, body or ""))
             ctx.log.append(as_tag(kind, cmd, body))
