@@ -3,7 +3,9 @@ docs-src/ and the source code with no network, no services and no website repo c
 The public site repo (goober-swarm.github.io) regenerates its pages from this repo's main,
 so a generator-breaking change here must fail here first, in this repo's own CI.
 Standard library only:  python3 -m unittest discover -s orchestrator/tests -v"""
+import html
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -59,6 +61,40 @@ class DocsGenerator(unittest.TestCase):
         r = self.gen("--check")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("out of date", r.stdout)
+
+    def test_generated_docs_describe_goober_mcp_tools_as_goober_interface(self):
+        """Regression guard for #180: generated docs present goober_* MCP calls as the
+        Goober-facing tool interface, and frame @ tags as the orchestrator's internal
+        UCP-1 tag protocol (internal log / scripted-test format), not as how real
+        Goobers call tools."""
+        r = self.gen()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.site / "docs"
+
+        def text(page):
+            body_html = (out / page).read_text()
+            body = re.search(r"<main>(.*?)</main>", body_html, re.S)
+            body = body.group(1) if body else body_html
+            return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body)))
+
+        protocol = text("protocol.html")
+        concepts = text("concepts.html")
+
+        # A relevant page documents goober_* tool usage (the Goober-facing MCP tools).
+        for tool in ("goober_read", "goober_edit", "goober_git", "goober_done", "goober_blocked"):
+            self.assertIn(tool, concepts)
+
+        # Concepts states Goobers work only through the goober MCP server's tool calls.
+        self.assertIn("goober MCP server's tool calls", concepts)
+
+        # The protocol page names goober_* calls as what Goobers actually use...
+        self.assertIn("goober MCP server's tool calls", protocol)
+        self.assertIn("goober_read", protocol)
+        # ...and frames @ tags as the orchestrator's internal log format and the
+        # scripted-test format only, not as what a real Goober writes.
+        self.assertIn("internal log format", protocol)
+        self.assertIn("no longer written by Goobers", protocol)
+        self.assertIn("scripted test Goobers", protocol)
 
 
 if __name__ == "__main__":
