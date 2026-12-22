@@ -206,6 +206,8 @@ LEDGER_MAX = 40           # entries kept per task (#118); the prompt shows the n
 LEDGER_CHARS = 3500
 HANDOFF_WINDOW = 8        # the last this-many leads (each a handoff)…
 HANDOFF_MIN_UNIQUE = 3    # …among fewer than this many Goobers is ping-pong: the lead bounces between two
+MAX_PART_HANDOFFS = 2     # a helper hands its part on at most this many times (#181): a part can't bounce
+HANDOFF_LOG_CHARS = 2000  # this much of the handing turn's tool log goes into the part's new context
 CLAIM_RE = re.compile(r"\b(?:all\s+)?(?:unit\s+)?tests?\s+(?:now\s+|all\s+)?(?:pass(?:es|ed|ing)?|green|succeed)|"
                       r"\bsuite\s+(?:now\s+)?(?:pass(?:es|ed)?|is\s+green)|\bCI\s+(?:passed|passes|is\s+green)", re.I)
 LOOK_TURNS_NUDGE = 8     # turns in a row of only looking (read/search/run…) before a Goober is told to act
@@ -1255,7 +1257,7 @@ class SwarmOrchestrator:
         return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in rest + shown) + (
             f" (and {more} earlier finished)" if more > 0 else "")
 
-    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT", "CANCEL")
+    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT", "CANCEL", "HANDOFF")
 
     def _my_actions(self, tid: str, name: str, limit: int = 14) -> str:
         """What this Goober already did in this task. CLIs without a persistent session start every turn from scratch;
@@ -2627,6 +2629,57 @@ class SwarmOrchestrator:
                     return
             new_subs.append(sid)
             ctx.routed = True
+        elif cmd == "HANDOFF":
+            # A helper hands its current part to a teammate (#181): the part moves with its reason and this turn's
+            # tool log. Deferred like @TO, so it runs once the turn is over; the lead gets a one-line notice.
+            if not task:
+                fb.append("[HANDOFF] Only inside a task."); return
+            if not is_helper:
+                fb.append("[ROUTER] The lead hands work out with @TO/@SPLIT: it does not hand off its own task."); return
+            if not m.sub:
+                fb.append("[HANDOFF] Hand off the part you are doing (a turn without a part has nothing to hand off)."); return
+            s = self._sub(task, m.sub)
+            if not s or s.get("status") not in OPEN or s.get("to") != target:
+                fb.append(f"[HANDOFF] Part {m.sub} is not yours to hand off any more."); return
+            peer, sep, reason = arg.partition("|")
+            reason = " ".join(reason.split())[:500]
+            if not sep or not reason:
+                fb.append("[HANDOFF] Use name|reason (leave name empty for the best free teammate)."); return
+            n = s.get("handoffs", 0)
+            if n >= MAX_PART_HANDOFFS:
+                fb.append(f"[HANDOFF] Refused: {m.sub} was already handed off {n} times (at most {MAX_PART_HANDOFFS}): "
+                          "finish it yourself, or say @BLOCKED with why.")
+                return
+            peer = peer.strip().upper().lstrip("@")
+            free = lambda x: (self._usable(self.agents.get(x)) and not self._busy(x)
+                              and not self._group_full(x) and not self._provider_rate_limited(x))
+            if peer:
+                if peer == target:
+                    fb.append("[HANDOFF] That is you: name a teammate."); return
+                if not self.agents.get(peer):
+                    fb.append(f"[HANDOFF] Unknown teammate '{peer}'."); return
+                if not self._usable(self.agents.get(peer)) or peer in self._not_for(task):
+                    fb.append(f"[HANDOFF] {peer} cannot take it right now: pick another teammate."); return
+                alt = peer
+            else:   # the best free teammate, never the one handing it off or the lead (it already coordinates)
+                ex = (target, task.get("lead") or "") + self._not_for(task) + tuple(task.get("failed", {}))
+                alt = next((x for x in self._candidates(s["msg"], exclude=ex, n=4) if free(x)), "")
+                if not alt:
+                    fb.append("[HANDOFF] No teammate is free to take it: finish the part, or say @BLOCKED with why.")
+                    return
+            log = "\n".join(ctx.log)
+            if len(log) > HANDOFF_LOG_CHARS: log = "…" + log[-HANDOFF_LOG_CHARS:]
+            s["handoffs"] = n + 1
+            self._set_sub(task, m.sub, "running", to=alt)
+            body = (f"{s['msg']}\n\n[HANDOFF] {target} handed you this part at the end of its turn, because: {reason}\n"
+                    f"What it did in that turn (its tool calls, in order):\n{log or '(none)'}")
+            notice = f"HANDOFF: {target} handed {m.sub} to {alt}: {reason[:200]}"
+            self.log_msg(target, task["lead"] or "ALL", "HANDOFF", notice, tid)
+            await self._post(Msg(tid, "ORCHESTRATOR", alt, goal, body, m.sub))
+            if task["lead"] and task["lead"] != alt:
+                await self._post(Msg(tid, "ORCHESTRATOR", task["lead"], goal,
+                                     notice + " The part keeps running with its new owner.", ""))
+            ctx.routed = True
         elif cmd == "DONE" and re.match(r"\s*`*@[A-Z]+", arg):
             # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
             fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
@@ -2817,7 +2870,8 @@ class SwarmOrchestrator:
             ctx.fb[:0] = [salvaged] if salvaged else []
             ctx.reply = "\n".join(ctx.log) + "\n" + reply
             seen_done = False
-            for cmd, arg in ctx.deferred:
+            # A handoff is the last thing a turn does: it moves the part on, so a @DONE in the same turn runs first.
+            for cmd, arg in sorted(ctx.deferred, key=lambda c: c[0] == "HANDOFF"):
                 if salvaged and cmd in ("DONE", "BLOCKED", "ASK", "WAIT"): continue   # never from a cut-off turn
                 if cmd == "DONE":
                     if seen_done: continue

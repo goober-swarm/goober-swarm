@@ -56,6 +56,22 @@ class TurnToolsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ctx.deferred, [("DONE", "ok")])
             self.assertEqual(h.swarm.tasks[tid]["status"], "RUNNING")
 
+    async def test_handoff_is_deferred(self):
+        async with Harness(names=("BLOOP", "SPLAT", "CHONK"),
+                           scripts={"BLOOP": ["@TO:SPLAT|do s1"]}) as h:
+            tid = h.task()
+            await h.handle(tid, "BLOOP", "split work")
+            sub = h.swarm.tasks[tid]["subtasks"][0]
+            msg = h.queued("SPLAT")[0]
+            ctx = P.TurnCtx(msg, h.swarm.tasks[tid], False, True, "")
+            tt = G.TurnTools(h.swarm)
+            token = tt.open(ctx)
+
+            self.assertIn("Recorded", await tt.call(f"Bearer {token}", "handoff",
+                                                       {"name": "CHONK", "reason": "needs vision"}))
+            self.assertEqual(ctx.deferred, [("HANDOFF", "CHONK|needs vision")])
+            self.assertEqual(sub["to"], "SPLAT")
+
 
 class McpOnlyTests(unittest.IsolatedAsyncioTestCase):
     """MCP is the only way Goobers work (the person's call, 2026-12-18): no tag wording reaches an MCP Goober."""

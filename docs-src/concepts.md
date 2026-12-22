@@ -176,7 +176,7 @@ the reason and everything the helper did this turn (its tool-call log) to a team
 free one when `name` is left out. `reason` is required. Like `goober_to`, it is deferred: recorded now and applied
 when the turn ends, and dropped if the turn runs out of time or fails. The lead gets a one-line notice, and a part
 takes at most 2 handoffs, so work can't bounce from Goober to Goober — after that the helper finishes it with
-`@DONE` or `@BLOCKED`.
+`goober_done` or `goober_blocked`.
 
 A Goober on a free tier with per-minute limits (Groq, OpenRouter `:free`, AI Studio, Workers AI) is paced inside its
 turn: each tool call is another request to its model, so the swarm holds a tool result back until the provider's
