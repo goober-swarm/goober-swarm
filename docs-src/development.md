@@ -83,10 +83,10 @@ review:
    Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
    carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
    is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.
-2. **Work intake: issue bridge migration required** (`orchestrator/issue_bridge.py`, *off by default*). The intended convention is an open `goober` issue with native Status `Ready`, never a `prospect` or `human-led` issue. The current bridge implementation still uses legacy lifecycle labels; issue #219 tracks the native Status API migration. Do not treat the new workflow as operational in the bridge until #219 is implemented and tested. The target behavior is free-only intake, native Status transitions, issue comments with results/commits, and reviewer feedback.
+2. **Work intake: issue bridge migration required** (`orchestrator/issue_bridge.py`, *off by default*). The intended convention is an open `goober` issue with native Status `Todo`, never a `prospect` or `human-led` issue. The current bridge implementation still uses native Status throughout: only `goober` + `Todo` is eligible; `prospect` and `human-led` are excluded. Pickup sets `In progress`, a branch PR sets `In review`, completion sets `Done`, and blocked/error returns to `Backlog` with the special-purpose `blocked` marker. The bridge fails closed if native Status cannot be read or verified after a write.
 3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every commit on `main`,
    gated or not. A red gated push is reverted with new commits made in a fresh clone (and gated like any push), and
-   its issue is marked `goober:blocked`. A red commit that did not go through the gate (a person's, or an ungated
+   its issue moves to native Status `Backlog` with the special-purpose `blocked` marker. A red commit that did not go through the gate (a person's, or an ungated
    push) is never reverted automatically: it is reported on one open `human-led` issue, *CI is red on main*, which
    the bridge opens if none is open. Commits that start no run (docs-only) are dropped after `ci_wait_minutes`.
 4. **Before switching on: the preflight.** Turning the bridge on is refused, with the reasons, unless every check
@@ -97,9 +97,9 @@ review:
 
 5. **Self-filed issues** (`orchestrator/failure_issues.py`, on unless `GOOBER_SELF_ISSUES=0`). When a Goober's turns
    keep going quiet or failing (5 times in 24 hours), or tasks keep pausing because nobody could take over (3 times),
-   the swarm opens an issue on this repo labelled `goober:triage`: which Goober, which model, how often and the
+   the swarm opens an issue on this repo labelled `goober` and assigned native Status `Backlog`: which Goober, which model, how often and the
    orchestrator's reason, never a task's goal or files. At most 2 a day, one per pattern a week, none while one with
-   the same title is open. A person reviews the failure and, if it is actionable engineering work, creates or classifies it as `goober` and sets native Status `Ready` after #219 is implemented.
+   the same title is open. Self-filed issues use the `goober` umbrella and default to native Status `Backlog`; they are never auto-ready. A person reviews the failure and sets Status `Todo` only when actionable engineering work is ready.
 
 The bridge panel (⚙ Settings → Self-development) also lists the last 20 bridge events, with links to their issues.
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in ⚙ Settings, and the
@@ -108,7 +108,7 @@ API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/se
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Intended: take eligible `goober` issues with native Status `Ready` and watch CI. Native Status support is pending #219; until then the bridge still expects legacy labels. Setting it to `false` is the kill switch. |
+| `enabled` | `false` | Intended: take eligible `goober` issues with native Status `Todo` and watch CI. Native Status support is pending #219; until then the bridge still expects legacy labels. Setting it to `false` is the kill switch. |
 | `max_tasks_per_day` | 3 | Issues started per UTC day (0–20). |
 | `max_task_minutes` | 120 | A task running longer is cancelled and its issue blocked (10–480). |
 | `poll_seconds` | 300 | How often the bridge looks (60–3600). |
@@ -129,5 +129,5 @@ is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep
    (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.
-3. Use the *Goober task* issue form. Set native Status `Ready` only after review. The bridge still uses legacy lifecycle labels until #219 is complete; do not assume the new Status workflow is wired into autonomous intake yet. Security-critical work is `human-led`.
+3. Use the *Goober task* issue form. Set native Status `Todo` only after review. The bridge uses native Status and has no lifecycle-label fallback. If the Status API is unavailable, preflight refuses to enable it. Security-critical work is `human-led`.
 4. Press *Run checks* in the bridge panel, fix what fails, then switch the bridge on and watch the first few issues.
