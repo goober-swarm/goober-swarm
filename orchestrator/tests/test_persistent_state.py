@@ -84,7 +84,12 @@ class TestVmSh(unittest.TestCase):
         drive = self.func("data_drive")
         self.assertIn("virtio-blk-pci,drive=goober-data,serial=goober-data", drive)
         self.assertNotRegex(drive, r"-drive [^\n]*serial=")   # newer QEMU refuses serial= on -drive
-        self.assertIn('"${data_args[@]}"', self.func("cmd_up"))
+        up = self.func("cmd_up")
+        self.assertIn('"${data_args[@]}"', up)
+        # the system disk boots first, whatever QEMU's device order (the BIOS once tried the data disk and stopped)
+        self.assertIn("-device virtio-blk-pci,drive=system,bootindex=0", up)
+        self.assertLess(up.index("drive=system,bootindex=0"), up.index('"${data_args[@]}"'))
+        self.assertNotIn("bootindex=", self.func("data_drive"))
 
     def test_reset_state_wipes_both(self):
         self.assertIn('rm -f "$STATE_IMG" "$DATA_IMG"', self.func("cmd_reset_state"))

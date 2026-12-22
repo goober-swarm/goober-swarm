@@ -132,7 +132,7 @@ cmd_init_state() {
 
 data_drive() {  # the -drive arguments for the data disk, when there is one
   # The serial (it names the disk /dev/disk/by-id/virtio-goober-data in the VM) belongs on -device: newer QEMU
-  # refuses serial= on -drive.
+  # refuses serial= on -drive. The system disk boots first (bootindex 0) so the BIOS never tries this one ("No bootable device").
   [[ -f "$DATA_IMG" ]] && printf '%s\n' \
     -drive "file=$DATA_IMG,format=qcow2,if=none,id=goober-data,discard=unmap" \
     -device "virtio-blk-pci,drive=goober-data,serial=goober-data"
@@ -155,7 +155,7 @@ cmd_up() {
   echo "[*] Starting AI Orchestrator VM (display: $display)..."
   # The source tree is shared read-only: the swarm runs it (and hot-reloads it) but a Goober's own CLI tools,
   # which run as aiuser, must not be able to change the running orchestrator (a stray test file landed there once).
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     "${data_args[@]}"     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
+  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=none,id=system     -device virtio-blk-pci,drive=system,bootindex=0     "${data_args[@]}"     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
   if [[ "$display" == "none" ]]; then
