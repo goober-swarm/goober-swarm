@@ -50,7 +50,9 @@ class FakeGH:
             issue["state"] = "closed" if body["status"] in ("Done", "Not planned", "Duplicate") else "open"
             return True, issue
         if method == "GET" and "/issues/" in path and path.split("/issues/")[-1].isdigit():
-            return True, self._issue(int(path.split("/issues/")[-1]))
+            n = int(path.split("/issues/")[-1])
+            if n in self.open_issues: return True, {"state": self.open_issues[n]}
+            return True, self._issue(n)
         if method == "POST" and "/issues/" in path and path.endswith("/labels"):
             n = int(path.split("/issues/")[1].split("/")[0])
             issue = self._issue(n)
@@ -184,7 +186,7 @@ class Bridge(unittest.TestCase):
                        self.dir / "ledger")
         self.red("a" * 40)
         self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
-        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
+        self.assertEqual(self.tick(), "finished #5 as In review")
         self.assertIn("pull/9", self.gh.posted("/comments")[-1][2]["body"])
         self.tick()
         self.assertEqual(self.reverted, [])
@@ -201,7 +203,7 @@ class Bridge(unittest.TestCase):
     def test_finished_without_push_is_blocked(self):
         self.ready(5); self.tick()
         self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
-        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
+        self.assertEqual(self.tick(), "finished #5 as Backlog")
         self.assertIn("without a commit", self.gh.posted("/comments")[-1][2]["body"])
 
     def test_pushes_of_other_tasks_do_not_close_this_one(self):
@@ -209,7 +211,7 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "b" * 40, "commits": ["b" * 40], "task": "task-99"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE")
-        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
+        self.assertEqual(self.tick(), "finished #5 as Backlog")
 
     def watched(self, sha="c" * 40, issue_n=7, since=None):
         self.b.state["seen_heads"].append(sha)
@@ -311,7 +313,7 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40], "task": "task-1"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE")
-        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
+        self.assertEqual(self.tick(), "finished #5 as Backlog")
         self.assertEqual([(w["sha"], w["issue"], w["direct"]) for w in self.b.state["watch"]], [("e" * 40, 5, False)])
 
     def test_only_commits_since_switch_on_are_read(self):
@@ -390,7 +392,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.swarm.cancelled, ["task-1"])
         self.assertIsNone(self.b.state["active"])
         self.assertEqual(self.tick(), "disabled")
-        self.assertTrue(any(c[2] == {"labels": ["legacy-lifecycle-label"]} for c in self.gh.posted("/issues/5/labels")))
+        self.assertTrue(any(c[2] == {"labels": ["blocked"]} for c in self.gh.posted("/issues/5/labels")))
         self.assertIn("switched off", self.gh.posted("/issues/5/comments")[-1][2]["body"])
         self.assertEqual(self.b.state["unclaim"], [])
 
