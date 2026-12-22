@@ -23,6 +23,7 @@ class FakeGH:
         self.commits, self.open_issues, self.fail = [], {}, False
         self.login, self.push = "maint", True
         self.wrong_status_readback = False
+        self.repo_labels = {"goober", "prospect", "human-led"}
         self.statuses = [{"name": n} for n in IB.WORKFLOW_STATUSES] + [{"name": "Duplicate"}]
 
     def _issue(self, n):
@@ -36,6 +37,8 @@ class FakeGH:
         if self.fail: raise RuntimeError("boom")
         self.calls.append((method, path, body))
         if method == "GET" and path.endswith("/planning-statuses"): return True, self.statuses
+        if method == "GET" and path.endswith("/labels/blocked"):
+            return (True, {"name": "blocked"}) if "blocked" in self.repo_labels else (False, "404")
         if method == "GET" and "/issues?" in path: return True, self.issues
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
@@ -55,9 +58,13 @@ class FakeGH:
             if self.wrong_status_readback:
                 issue = dict(issue, status={"name": "Todo"})
             return True, issue
+        if method == "POST" and path == f"repos/{REPO}/labels":
+            self.repo_labels.add(body["name"])
+            return True, {"name": body["name"]}
         if method == "POST" and "/issues/" in path and path.endswith("/labels"):
             n = int(path.split("/issues/")[1].split("/")[0])
             issue = self._issue(n)
+            self.repo_labels.update(body.get("labels", []))
             issue["labels"] = list(issue.get("labels") or []) + [{"name": x} for x in body.get("labels", [])]
             return True, issue
         if method == "DELETE" and "/labels/" in path:
