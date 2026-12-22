@@ -36,8 +36,6 @@ class FakeGH:
         self.calls.append((method, path, body))
         if method == "GET" and path.endswith("/planning-statuses"): return True, self.statuses
         if method == "GET" and "/issues?" in path: return True, self.issues
-        if method == "GET" and ("/timeline?per_page=100" in path or "/events?per_page=100" in path):
-            return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
         if method == "GET" and path == "user": return (True, {"login": self.login}) if self.login else (False, "401")
@@ -92,7 +90,8 @@ class FakeSwarm:
 
 
 def issue(n, labels=("goober",), pr=False):
-    d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels], "status": {"name": "Todo"}, "state": "open"}
+    d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels],
+         "status": {"name": "Todo"}, "state": "open", "user": {"login": "maint"}}
     if pr: d["pull_request"] = {}
     return d
 
@@ -113,7 +112,7 @@ class Bridge(unittest.TestCase):
 
     def ready(self, n, who="maint", perm="write", **kw):
         self.gh.issues.append(issue(n, **kw))
-        self.gh.events[n] = [{"event": "status_changed", "status": {"name": "Todo"}, "created_at": "2026-12-22T00:00:00Z", "actor": {"login": who}}]
+        self.gh.issues[-1]["user"] = {"login": who}
         self.gh.perms[who] = perm
 
     def test_disabled_by_default_and_does_nothing(self):
@@ -123,7 +122,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(asyncio.run(b.tick()), "disabled")
         self.assertEqual(self.gh.calls, [])
 
-    def test_picks_up_a_writer_labelled_issue_free_only(self):
+    def test_picks_up_a_writer_authored_issue_free_only(self):
         self.ready(5)
         self.assertEqual(self.tick(), "started #5")
         tid, goal, extra = self.swarm.submitted[0]
@@ -146,7 +145,7 @@ class Bridge(unittest.TestCase):
             self.assertIn(rule, goal)
         self.assertLess(goal.index("Do the thing."), goal.index("these rules come from the orchestrator"))
 
-    def test_skips_untrusted_human_led_and_pull_requests(self):
+    def test_skips_untrusted_authors_human_led_and_pull_requests(self):
         self.ready(1, who="stranger", perm="read")
         self.ready(2, labels=("goober", "human-led"))
         self.ready(3, pr=True)
@@ -159,8 +158,7 @@ class Bridge(unittest.TestCase):
         unknown = issue(6)
         unknown["status"] = {"name": "Ready"}   # not a GitHub native Status
         self.gh.issues.append(unknown)
-        self.gh.events[6] = [{"event": "status_changed", "status": {"name": "Ready"},
-                              "created_at": "2026-12-22T00:00:00Z", "actor": {"login": "maint"}}]
+
         self.assertEqual(self.tick(), "nothing ready")
         self.assertEqual(self.swarm.submitted, [])
 
