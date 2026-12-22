@@ -179,6 +179,14 @@ class IssueBridge:
             raise RuntimeError(f"Status read-back failed for issue #{n}; expected {status}: {str(current)[:200]}")
         labels = {(x or {}).get("name") for x in current.get("labels") or []}
         if blocked and BLOCKED_LABEL not in labels:
+            label_path = f"repos/{self.repo}/labels/{BLOCKED_LABEL}"
+            ok, label = await self._api("GET", label_path)
+            if not ok:
+                ok, label = await self._api("POST", f"repos/{self.repo}/labels", {
+                    "name": BLOCKED_LABEL, "color": "d73a4a",
+                    "description": "Work is blocked; native Status remains Backlog"})
+            if not ok or not isinstance(label, dict) or label.get("name") != BLOCKED_LABEL:
+                raise RuntimeError(f"could not ensure blocked marker label: {str(label)[:200]}")
             ok, result = await self._api("POST", f"{path}/labels", {"labels": [BLOCKED_LABEL]})
             if not ok: raise RuntimeError(f"could not add blocked marker to issue #{n}: {str(result)[:200]}")
         elif not blocked and BLOCKED_LABEL in labels:
