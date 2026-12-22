@@ -14,6 +14,8 @@ import os
 import re
 import secrets
 import time
+
+import pacing
 from typing import Callable, Dict, List, Optional, Tuple
 
 TOOLS_PORT = int(os.environ.get("GOOBER_TOOLS_PORT", "5764"))   # 127.0.0.1 only: the Goobers' CLIs run on this machine
@@ -153,10 +155,15 @@ class TurnTools:
     def __init__(self, swarm):
         self.swarm = swarm
         self.turns: Dict[str, object] = {}
+        self.pacer = pacing.Pacer()
+        self.sleep = asyncio.sleep
 
-    def open(self, ctx) -> str:
+    def open(self, ctx, model: str = "", prompt_chars: int = 0) -> str:
+        """A turn starts: its first model request carries the prompt (#174 paces the ones after it)."""
         token = secrets.token_urlsafe(32)
         ctx.deferred, ctx.log = [], []
+        ctx.pace_model, ctx.pace_tokens = model, pacing.tokens(prompt_chars)
+        self.pacer.note(model, ctx.pace_tokens)
         self.turns[token] = ctx
         return token
 
@@ -185,9 +192,32 @@ class TurnTools:
         if ctx is None: return "[TOOL ERROR] No turn is running for this token (it ended, or the token is wrong)."
         self._alive(ctx)
         try:
-            return await self._call(ctx, tool, args)
+            out = self._capped(ctx, await self._call(ctx, tool, args))
+            await self._pace(ctx, out)
+            return out
         finally:
             self._alive(ctx)
+
+    @staticmethod
+    def _capped(ctx, out: str) -> str:
+        """A big result (a whole-repo listing, a long file) fills a free tier's tokens per minute by itself."""
+        cap = pacing.result_cap(getattr(ctx, "pace_model", ""))
+        if len(out) <= cap: return out
+        return (out[:cap] + f"\n[… cut: {len(out) - cap} more characters. Ask for less: a line range with read, a "
+                            "narrower search pattern or glob.]")
+
+    async def _pace(self, ctx, out: str):
+        """The result we return now makes the CLI send its next request, with everything so far: hold it back until
+        the provider's per-minute window has room (#174), keeping the turn alive meanwhile."""
+        model = getattr(ctx, "pace_model", "")
+        ctx.pace_tokens = getattr(ctx, "pace_tokens", 0) + pacing.tokens(len(out)) + 50
+        wait = self.pacer.wait(model, ctx.pace_tokens)
+        while wait > 0:
+            step = min(wait, 15.0)
+            await self.sleep(step)
+            self._alive(ctx)
+            wait -= step
+        self.pacer.note(model, ctx.pace_tokens)
 
     async def _call(self, ctx, tool: str, args: dict) -> str:
         try: kind, cmd, body = to_command(tool, args)

@@ -165,6 +165,11 @@ registers it in memory; the log records what the swarm attempted; it is not a se
 
 ## Rerouting {#rerouting}
 
+A Goober on a free tier with per-minute limits (Groq, OpenRouter `:free`, AI Studio, Workers AI) is paced inside its
+turn: each tool call is another request to its model, so the swarm holds a tool result back until the provider's
+minute has room, and cuts very large results short. If a turn is still cut off, the steps it already took are passed
+on, so the next Goober builds on them.
+
 If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready
 Goober, never to one that already failed the same task in the last half hour (up to 6 hand-offs per message). If
 nobody can take the lead's message, the task **pauses** instead of failing. It tries again by itself after 15 minutes, up to 3 times, with every

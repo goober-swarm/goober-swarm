@@ -2654,8 +2654,8 @@ class SwarmOrchestrator:
         tctx, token, turn_span = None, "", spans.new_id()
         if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
             tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span)
-            token = self.turn_tools.open(tctx)
             prompt = goober_tools.tags_to_tools(prompt)   # MCP is the only way it works: no tag wording left
+            token = self.turn_tools.open(tctx, model=self.agents.model_for(a), prompt_chars=len(prompt))
         try:
             verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
                                                        images=m.images if self.sees(target) else (),
@@ -2700,6 +2700,14 @@ class SwarmOrchestrator:
 
         if not ok:
             self.log_msg(target, "ORCHESTRATOR", "BLOCKED", self.why(target, verdict, reply, 180, self.agents.model_for(a)), tid)
+            if tctx is not None and tctx.log:   # its tool calls already ran (edits are in the repo): say so (#174)
+                done = [x for x in tctx.log if not x.startswith(("@DONE", "@BLOCKED", "@ASK", "@WAIT"))][-25:]
+                if done:
+                    m = Msg(m.tid, m.sender, m.target, m.goal,
+                            f"[EARLIER ATTEMPT] {target} was cut off ({verdict}) after these steps, which already ran "
+                            "(changes are in the repo; diff shows them): " + "; ".join(x[:120] for x in done)
+                            + ". Build on them; don't redo them.\n" + re.sub(r"^\[EARLIER ATTEMPT\][^\n]*\n", "", m.body),
+                            m.sub, m.attempts, m.images)
             if await self._reroute(m, task, f"returned {verdict}"): return
             if task and not m.sub: return self._stall(task, m, f"{target} returned {verdict}")
             self._set_sub(task, m.sub, "blocked", f"{target} returned {verdict}")
