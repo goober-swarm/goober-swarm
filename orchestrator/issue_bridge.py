@@ -255,12 +255,12 @@ class IssueBridge:
 
     async def _start(self, issue: dict) -> str:
         n = issue["number"]
-        await self._set_status(n, PROGRESS)
+        tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
+                                             limits={"turns": 80})   # one issue = a small change (#117)
         try:
-            tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
-                                                 limits={"turns": 80})   # one issue = a small change (#117)
+            await self._set_status(n, PROGRESS)
         except Exception:
-            await self._set_status(n, READY)
+            self.swarm.cancel_task(tid)
             raise
         self.state["active"] = {"issue": n, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
         self.state["started_today"] += 1
