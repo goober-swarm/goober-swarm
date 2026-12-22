@@ -24,8 +24,7 @@ Goober Swarm is developed partly by Goober Swarm. Whether you're a person or a G
   exact command with a trivial prompt (the CLIs are signed in inside the VM) and put what came back in your report.
   Goobers don't: AGENTS.md rules out live provider probes, so they say the check is left for a person. A flag
   that appears in `--help` can still reject the value you give it.
-- **Work comes from tasks and issues.** A task the person gives in the app is the goal. The issue bridge also takes
-  open issues labelled `goober:ready` by a maintainer; the issue body is the goal.
+- **Work comes from tasks and issues.** A task the person gives in the app is the goal. GitHub issues use exactly one umbrella label: `goober` (engineering/product) or `prospect` (provider research). Native GitHub Status is the only workflow state: Backlog (default), Ready, In progress, In review, Done, Blocked. The issue bridge may take only open `goober` issues with Status `Ready`, never `prospect` or `human-led`. Labels are not status markers; never create lifecycle or colon-separated labels.
 - **Report on the issue.** One issue per piece of work. When you push, comment on the issue with what changed, the
   pull request link and commit SHA(s), the test and CI evidence, known limits and the next step.
 - **Some work stays with people.** Issues labelled `human-led` (sandboxing, browser egress, daemon identity, VM and
