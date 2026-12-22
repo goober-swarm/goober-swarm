@@ -22,31 +22,56 @@ class FakeGH:
         self.calls, self.issues, self.events, self.perms, self.runs = [], [], {}, {}, {}
         self.commits, self.open_issues, self.fail = [], {}, False
         self.login, self.push = "maint", True
+        self.statuses = [{"name": n} for n in IB.WORKFLOW_STATUSES] + [{"name": "Duplicate"}]
+
+    def _issue(self, n):
+        found = next((x for x in self.issues if x["number"] == n), None)
+        if found is None:
+            found = {"number": n, "state": "open", "status": {"name": "Backlog"}, "labels": []}
+            self.issues.append(found)
+        return found
 
     def api(self, method, path, body=None):
         if self.fail: raise RuntimeError("boom")
         self.calls.append((method, path, body))
+        if method == "GET" and path.endswith("/planning-statuses"): return True, self.statuses
         if method == "GET" and "/issues?" in path: return True, self.issues
-        if method == "GET" and path.endswith("/events?per_page=100"):
+        if method == "GET" and "/timeline?per_page=100" in path:
             return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
         if method == "GET" and path == "user": return (True, {"login": self.login}) if self.login else (False, "401")
         if method == "GET" and path == f"repos/{REPO}": return True, {"permissions": {"push": self.push}}
         if method == "GET" and "/commits?sha=main&since=" in path: return True, self.commits
+        if method == "PATCH" and "/issues/" in path:
+            n = int(path.split("/issues/")[1].split("/")[0])
+            issue = self._issue(n)
+            issue["status"] = {"name": body["status"]}
+            issue["state"] = "closed" if body["status"] in ("Done", "Not planned", "Duplicate") else "open"
+            return True, issue
+        if method == "GET" and "/issues/" in path and path.split("/issues/")[-1].isdigit():
+            return True, self._issue(int(path.split("/issues/")[-1]))
+        if method == "POST" and "/issues/" in path and path.endswith("/labels"):
+            n = int(path.split("/issues/")[1].split("/")[0])
+            issue = self._issue(n)
+            issue["labels"] = list(issue.get("labels") or []) + [{"name": x} for x in body.get("labels", [])]
+            return True, issue
+        if method == "DELETE" and "/labels/" in path:
+            n = int(path.split("/issues/")[1].split("/")[0])
+            label = path.rsplit("/", 1)[-1]
+            issue = self._issue(n)
+            issue["labels"] = [x for x in issue.get("labels", []) if x.get("name") != label]
+            return True, issue
         if method == "POST" and path.endswith("/issues"):
             n = 100 + len(self.open_issues)
             self.open_issues[n] = "open"
             return True, {"number": n}
-        if method == "GET" and path.split("/issues/")[-1].isdigit():
-            return True, {"state": self.open_issues.get(int(path.split("/issues/")[-1]), "closed")}
         if method == "GET" and "/actions/runs?head_sha=" in path:
             return True, {"workflow_runs": self.runs.get(path.split("head_sha=")[1].split("&")[0], [])}
         return True, {}
 
     def posted(self, kind):
-        return [c for c in self.calls if c[0] in ("POST", "DELETE") and kind in c[1]]
-
+        return [c for c in self.calls if c[0] in ("POST", "DELETE", "PATCH") and kind in c[1]]
 
 class FakeSwarm:
     def __init__(self):
@@ -64,8 +89,8 @@ class FakeSwarm:
         return True
 
 
-def issue(n, labels=("goober:ready",), pr=False):
-    d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels]}
+def issue(n, labels=("goober",), pr=False):
+    d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels], "status": {"name": "Todo"}, "state": "open"}
     if pr: d["pull_request"] = {}
     return d
 
@@ -86,7 +111,7 @@ class Bridge(unittest.TestCase):
 
     def ready(self, n, who="maint", perm="write", **kw):
         self.gh.issues.append(issue(n, **kw))
-        self.gh.events[n] = [{"event": "labeled", "label": {"name": "goober:ready"}, "actor": {"login": who}}]
+        self.gh.events[n] = [{"event": "status_changed", "status": {"name": "Todo"}, "created_at": "2026-12-22T00:00:00Z", "actor": {"login": who}}]
         self.gh.perms[who] = perm
 
     def test_disabled_by_default_and_does_nothing(self):
@@ -105,8 +130,7 @@ class Bridge(unittest.TestCase):
         self.assertIn("@GIT:COMMIT", goal)
         self.assertIn("cannot change them", goal)
         self.assertEqual(self.b.state["active"]["issue"], 5)
-        self.assertTrue(any("goober%3Aready" in c[1] for c in self.gh.posted("/labels")))
-        self.assertTrue(any(c[2] == {"labels": ["goober:in-progress"]} for c in self.gh.posted("/labels")))
+        self.assertTrue(any(c[2] == {"status": "In progress"} for c in self.gh.posted("/issues/5")))
         self.assertEqual(len(self.gh.posted("/comments")), 1)
         self.assertEqual(self.tick(), "working")                     # one at a time
 
@@ -122,7 +146,7 @@ class Bridge(unittest.TestCase):
 
     def test_skips_untrusted_human_led_and_pull_requests(self):
         self.ready(1, who="stranger", perm="read")
-        self.ready(2, labels=("goober:ready", "human-led"))
+        self.ready(2, labels=("goober", "human-led"))
         self.ready(3, pr=True)
         self.gh.issues.append(issue(4)); self.gh.events[4] = []      # nobody we can see added the label
         self.assertEqual(self.tick(), "nothing ready")
@@ -136,7 +160,7 @@ class Bridge(unittest.TestCase):
     def test_time_limit_cancels_and_blocks(self):
         self.ready(5); self.tick()
         self.b.state["active"]["started"] -= 121 * 60
-        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.tick(), "finished #5 as Backlog")
         self.assertEqual(self.swarm.cancelled, ["task-1"])
         self.assertIsNone(self.b.state["active"])
 
@@ -145,8 +169,8 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40], "task": "task-1"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
-        self.assertEqual(self.tick(), "closed #5 as goober:done")
-        self.assertTrue(any(c[2] == {"labels": ["goober:done"]} for c in self.gh.posted("/labels")))
+        self.assertEqual(self.tick(), "finished #5 as Done")
+        self.assertTrue(any(c[2] == {"status": "Done"} for c in self.gh.posted("/issues/5")))
         self.assertIn("aaaaaaaaaa", self.gh.posted("/comments")[-1][2]["body"])
         review = self.swarm.submitted[-1]
         self.assertEqual((review[2]["review_issue"], review[2]["free_only"]), (5, True))
@@ -160,7 +184,7 @@ class Bridge(unittest.TestCase):
                        self.dir / "ledger")
         self.red("a" * 40)
         self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
-        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
         self.assertIn("pull/9", self.gh.posted("/comments")[-1][2]["body"])
         self.tick()
         self.assertEqual(self.reverted, [])
@@ -177,7 +201,7 @@ class Bridge(unittest.TestCase):
     def test_finished_without_push_is_blocked(self):
         self.ready(5); self.tick()
         self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
-        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
         self.assertIn("without a commit", self.gh.posted("/comments")[-1][2]["body"])
 
     def test_pushes_of_other_tasks_do_not_close_this_one(self):
@@ -185,7 +209,7 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "b" * 40, "commits": ["b" * 40], "task": "task-99"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE")
-        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
 
     def watched(self, sha="c" * 40, issue_n=7, since=None):
         self.b.state["seen_heads"].append(sha)
@@ -198,7 +222,7 @@ class Bridge(unittest.TestCase):
         self.tick()
         self.assertEqual(self.reverted, [["c" * 40, "d" * 40]])
         self.assertEqual(self.b.state["watch"], [])
-        self.assertTrue(any(c[2] == {"labels": ["goober:blocked"]} for c in self.gh.posted("/issues/7/labels")))
+        self.assertTrue(any(c[2] == {"labels": ["blocked"]} for c in self.gh.posted("/issues/7/labels")))
         self.assertIn("REVERT OK", self.gh.posted("/issues/7/comments")[-1][2]["body"])
 
     def test_auto_revert_off_only_reports(self):
@@ -242,7 +266,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.reverted, [])
         opened = [c for c in self.gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
         self.assertEqual(len(opened), 1)
-        self.assertEqual(opened[0][2]["labels"], ["human-led"])
+        self.assertEqual(opened[0][2]["labels"], ["goober", "human-led"])
         self.assertIn("not reverted automatically", self.gh.posted("/issues/100/comments")[-1][2]["body"])
         self.gh.commits = [{"sha": "a" * 40}, {"sha": "f" * 40}]       # a second red commit: same triage issue
         self.red("a" * 40)
@@ -287,7 +311,7 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40], "task": "task-1"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE")
-        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertEqual(self.tick(), "closed #5 as legacy-lifecycle-label")
         self.assertEqual([(w["sha"], w["issue"], w["direct"]) for w in self.b.state["watch"]], [("e" * 40, 5, False)])
 
     def test_only_commits_since_switch_on_are_read(self):
@@ -325,7 +349,7 @@ class Bridge(unittest.TestCase):
         self.assertIn("run mode", str(e.exception))
         self.assertFalse(b.config["enabled"])
         self.assertFalse(self.fresh().config["enabled"])               # refused state is not saved as on
-        self.assertEqual([c["ok"] for c in b.status()["preflight"]["checks"]], [True, False, False])
+        self.assertEqual([c["ok"] for c in b.status()["preflight"]["checks"]], [True, False, True, False])
         self.gh.push = True
         b.checks = lambda: [{"name": "run mode", "ok": True, "detail": "off"}]
         self.assertTrue(b.update_config({"enabled": True})["config"]["enabled"])
@@ -366,7 +390,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.swarm.cancelled, ["task-1"])
         self.assertIsNone(self.b.state["active"])
         self.assertEqual(self.tick(), "disabled")
-        self.assertTrue(any(c[2] == {"labels": ["goober:blocked"]} for c in self.gh.posted("/issues/5/labels")))
+        self.assertTrue(any(c[2] == {"labels": ["legacy-lifecycle-label"]} for c in self.gh.posted("/issues/5/labels")))
         self.assertIn("switched off", self.gh.posted("/issues/5/comments")[-1][2]["body"])
         self.assertEqual(self.b.state["unclaim"], [])
 
