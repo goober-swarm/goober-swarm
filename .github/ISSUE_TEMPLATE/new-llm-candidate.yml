@@ -1,0 +1,75 @@
+name: New Goober prospect
+description: Research one provider identity; discovery is not approval or roster promotion.
+title: "[prospect] "
+labels: ["prospect"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per provider, not per model. Put all known model IDs and endpoints for this provider in this record.
+        New issues start with native Status Backlog. Move to In progress while researching, Ready when evidence is checked, In review for a human decision, Blocked when evidence is stale or work cannot proceed, and Done when completed/rejected. Rejected prospects should be closed.
+        Never use lifecycle labels. A prospect is not approved, free, safe, or eligible for the Goober roster merely because it was discovered or vetted. Roster promotion is a separate explicit human decision.
+        Unknown fields must say Unknown. Claims from third-party lists are leads, not evidence.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider name
+      description: Canonical provider or service name.
+    validations:
+      required: true
+  - type: input
+    id: website
+    attributes:
+      label: Official website
+      description: Canonical official domain, or Unknown.
+  - type: textarea
+    id: api
+    attributes:
+      label: API
+      description: Base URL, API type, compatibility, authentication; use Unknown where not established.
+  - type: textarea
+    id: models
+    attributes:
+      label: Models and capabilities
+      description: Model IDs, capabilities, context and maximum output. Multiple models belong in this one provider issue.
+  - type: textarea
+    id: pricing
+    attributes:
+      label: Pricing and free allowance
+      description: Input/output price per million tokens, quota, renewal, expiry, trial/promo status. Unknown if unverified.
+  - type: textarea
+    id: limits
+    attributes:
+      label: Rate limits
+      description: RPM, RPD, TPM, TPD, concurrency and quota reset.
+  - type: textarea
+    id: signup
+    attributes:
+      label: Signup and authentication
+      description: Registration URL, card/phone requirements, API key/OAuth/anonymous access.
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: CLI compatibility and installation
+      description: OpenCode, Kilo, Codex and other clients; relevant installation instructions.
+  - type: textarea
+    id: geography
+    attributes:
+      label: Geography and restrictions
+      description: Availability, regions, commercial-use limits and account restrictions.
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Data policy
+      description: Logging, retention, training use and privacy. Cite official evidence or say Unknown.
+  - type: textarea
+    id: sources
+    attributes:
+      label: Direct evidence sources
+      description: Official API, pricing, quota, terms and privacy URLs. Include last checked date and contradictory/negative evidence.
+      placeholder: "Unknown"
+  - type: textarea
+    id: research_notes
+    attributes:
+      label: Research notes and open questions
+      description: Separate verified facts from unverified leads. Keep negative findings.
