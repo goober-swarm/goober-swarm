@@ -57,6 +57,9 @@ def clean_color(s: str) -> str:
 
 
 CX_ADDR = re.compile(r"[ybndrfg8ejkmcpqxot1uwisza345h769]{52}")
+# Keep invite parsing identical for pasted links and invitations received through the plaza.
+CX_INVITE_RE = re.compile(r"cx\.([ybndrfg8ejkmcpqxot1uwisza345h769]{52})\.([\w-]{8,40})\s*$")
+ENDPOINT_INVITE_RE = re.compile(r"(endpoint[a-z2-7]+)\.([\w-]{8,40})\s*$")
 # Messages that may wait in a friend's CORVAX post box when their swarm is offline (delivered when it's back).
 POSTABLE = {"help", "help_status", "say", "accepted", "bye", "hi", "knock"}
 
@@ -176,7 +179,8 @@ class Verse:
             if frm in self.s["friends"]: return {"t": "refused", "why": "You're already connected."}
             if len(self.s["pinv"]) >= 30: return {"t": "refused", "why": "too many open invites"}
             link = str(body.get("plaza_invite"))[:400]
-            if not re.search(r"endpoint[a-z2-7]+\.[\w-]{8,40}$", link): return {"t": "refused", "why": "bad invite"}
+            if not (CX_INVITE_RE.search(link) or ENDPOINT_INVITE_RE.search(link)):
+                return {"t": "refused", "why": "bad invite"}
             self.s["pinv"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
                                    "link": link, "at": time.time()}
             self._save()
@@ -762,7 +766,7 @@ class Verse:
     async def join(self, link: str) -> str:
         link = link.strip()
         knock = {"t": "knock", "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx")}
-        if m := re.search(r"cx\.([ybndrfg8ejkmcpqxot1uwisza345h769]{52})\.([\w-]{8,40})\s*$", link):
+        if m := CX_INVITE_RE.search(link):
             address, secret = m.groups()       # a CORVAX address: find the swarm behind it (works while it's offline)
             if self.me.get("cx") and address == self.me["cx"]["a"]: raise ValueError("That's your own invite link.")
             r = await self._resolve(address)
@@ -771,7 +775,7 @@ class Verse:
             try: res = await self.send_full(r["id"], {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
             except Exception:
                 self.s["joining"].pop(r["id"], None); self._save(); await self._sync_friends(); raise
-        elif m := re.search(r"(endpoint[a-z2-7]+)\.([\w-]{8,40})\s*$", link):
+        elif m := ENDPOINT_INVITE_RE.search(link):
             ticket, secret = m.groups()
             if self.me["ticket"] and ticket == self.me["ticket"]: raise ValueError("That's your own invite link.")
             res = await self.send_full(ticket, {**knock, "secret": secret})
