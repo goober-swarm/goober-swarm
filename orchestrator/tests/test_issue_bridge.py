@@ -72,13 +72,15 @@ class FakeBoard:
     def __init__(self):
         self.items, self.moves = {}, []
         self.fail_moves = False
+        self.multi_repo = False
 
     def load(self):
         return self.items
 
-    def move(self, number, status):
-        self.moves.append((number, status))
-        item = self.items.get(number)
+    def move(self, number, status, repo=""):
+        self.moves.append((repo, number, status) if self.multi_repo else (number, status))
+        key = (repo.lower(), number) if self.multi_repo else number
+        item = self.items.get(key)
         if self.fail_moves or item is None:
             return False
         item.status = status
@@ -428,6 +430,37 @@ class Bridge(unittest.TestCase):
         self.assertIn("Looks right.", posts[0][2]["body"])
 
 
+    def test_project_bridge_routes_issue_and_task_to_allowlisted_repository(self):
+        from types import SimpleNamespace
+        self.b.config["project_number"] = 3
+        self.b.config["target_repos"] = [REPO, "other/repo"]
+        board = FakeBoard()
+        board.multi_repo = True
+        board.items[("other/repo", 5)] = SimpleNamespace(
+            issue=5, state="OPEN", status="Ready", labels=("goober",), repo="other/repo")
+        self.b.board = board
+        self.gh.issues.append(issue(5, labels=("goober",)))
+        result = asyncio.run(self.b._start(self.gh.issues[-1], owner_label="goober", repo="other/repo"))
+        self.assertEqual(result, "started #5")
+        self.assertEqual(self.b.state["active"]["repo"], "other/repo")
+        self.assertEqual(self.swarm.submitted[-1][2]["repo"], "other/repo")
+        self.assertTrue(any(c[1] == "repos/other/repo/issues/5/comments" for c in self.gh.calls))
+        self.assertIn(("other/repo", 5, "In progress"), board.moves)
+
+    def test_project_bridge_rejects_non_allowlisted_repository(self):
+        self.b.config["project_number"] = 3
+        with self.assertRaises(ValueError):
+            asyncio.run(self.b._start(issue(5), repo="not-allowed/repo"))
+
+    def test_target_repository_allowlist_validation_is_strict(self):
+        with self.assertRaises(ValueError):
+            self.b.update_config({"target_repos": ["not a slug"]})
+        with self.assertRaises(ValueError):
+            self.b.update_config({"target_repos": [REPO, REPO]})
+        with self.assertRaises(ValueError):
+            self.b.update_config({"project_number": 0, "target_repos": [REPO, "other/repo"]})
+
+
 class ProjectMode(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -572,6 +605,9 @@ class Revert(unittest.TestCase):
 
     def test_rejects_non_shas(self):
         self.assertIn("no valid commits", SD.revert_on_main(["--hard"], "x", remote=self.remote, gate=self.ok))
+
+
+
 
 
 if __name__ == "__main__":

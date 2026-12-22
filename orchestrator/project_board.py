@@ -13,18 +13,23 @@ class Item:
     labels: Tuple[str, ...]
     status: str
     updated_at: str
+    repo: str = ""
 
 
 class ProjectBoard:
-    def __init__(self, gh, owner="goober-swarm", number=3, repo="goober-swarm/goober-swarm"):
+    def __init__(self, gh, owner="goober-swarm", number=3, repo="goober-swarm/goober-swarm", repos=None):
         self.gh = gh
         self.owner = owner
         self.number = number
+        # Backwards-compatible single-repository mode; multi-repo mode is always explicit.
+        self.repos = {str(value).strip().lower() for value in (repos if repos is not None else [repo])}
         self.repo = repo
+        self.multi_repo = repos is not None
         self.project_id: Optional[str] = None
+        self.viewer_can_update: Optional[bool] = None
         self.status_field_id: Optional[str] = None
         self.status_options: Dict[str, str] = {}
-        self.items: Dict[int, Item] = {}
+        self.items: Dict[object, Item] = {}
 
     def _graphql(self, query, variables):
         ok, result = self.gh.graphql(query, variables)
@@ -36,12 +41,13 @@ class ProjectBoard:
             raise RuntimeError(result["errors"])
         return result.get("data", result)
 
-    def load(self) -> Dict[int, Item]:
+    def load(self) -> Dict[object, Item]:
         query = """
         query($owner: String!, $number: Int!, $after: String) {
           organization(login: $owner) {
             projectV2(number: $number) {
               id
+              viewerCanUpdate
               fields(first: 100) {
                 nodes {
                   ... on ProjectV2SingleSelectField {
@@ -83,7 +89,7 @@ class ProjectBoard:
         }
         """
         variables = {"owner": self.owner, "number": self.number, "after": None}
-        parsed_items: Dict[int, Item] = {}
+        parsed_items: Dict[object, Item] = {}
         project_id = None
         status_field_id = None
         status_options: Dict[str, str] = {}
@@ -97,6 +103,7 @@ class ProjectBoard:
                 raise RuntimeError(f"GitHub ProjectV2 {self.owner}/{self.number} was not found")
             if first_page:
                 project_id = project.get("id")
+                self.viewer_can_update = project.get("viewerCanUpdate")
                 fields = (project.get("fields") or {}).get("nodes") or []
                 for field in fields:
                     if field.get("name") == "Status" and "options" in field:
@@ -116,9 +123,11 @@ class ProjectBoard:
                 if not isinstance(content, dict) or "number" not in content:
                     continue
                 repository = content.get("repository") or {}
-                if repository.get("nameWithOwner", "").casefold() != self.repo.casefold():
+                repo_name = (repository.get("nameWithOwner") or "").strip().lower()
+                if not repo_name or repo_name not in self.repos:
                     continue
                 number = content["number"]
+                key = (repo_name, number) if self.multi_repo else number
                 selected_status = ""
                 values = (node.get("fieldValues") or {}).get("nodes") or []
                 for field_value in values:
@@ -127,7 +136,7 @@ class ProjectBoard:
                         selected_status = field_value.get("name", "")
                         break
                 labels = (content.get("labels") or {}).get("nodes") or []
-                parsed_items[number] = Item(
+                parsed_items[key] = Item(
                     id=node["id"],
                     issue=number,
                     title=content.get("title", ""),
@@ -136,6 +145,7 @@ class ProjectBoard:
                     labels=tuple(label["name"] for label in labels if label.get("name") is not None),
                     status=selected_status,
                     updated_at=content.get("updatedAt", ""),
+                    repo=repo_name,
                 )
 
             page_info = items_connection.get("pageInfo") or {}
@@ -152,10 +162,11 @@ class ProjectBoard:
         self.items = parsed_items
         return self.items
 
-    def move(self, issue: int, status: str) -> bool:
+    def move(self, issue: int, status: str, repo: str = "") -> bool:
         if self.project_id is None:
             self.load()
-        item = self.items.get(issue)
+        key = (repo.strip().lower(), issue) if self.multi_repo else issue
+        item = self.items.get(key)
         option_id = self.status_options.get(status)
         if item is None or option_id is None or self.project_id is None or self.status_field_id is None:
             return False

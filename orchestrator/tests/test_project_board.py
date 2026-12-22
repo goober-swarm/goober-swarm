@@ -33,6 +33,7 @@ class FakeGH:
         page = variables["after"]
         project = {
             "id": "project-3",
+            "viewerCanUpdate": True,
             "fields": {"nodes": [{
                 "id": "field-status",
                 "name": "Status",
@@ -74,6 +75,7 @@ class ProjectBoardTests(unittest.TestCase):
         self.assertEqual((items[12].status, items[12].labels), ("In progress", ("prospect",)))
         self.assertEqual([call[1]["after"] for call in self.gh.calls], [None, "cursor-1"])
         self.assertEqual(self.board.project_id, "project-3")
+        self.assertTrue(self.board.viewer_can_update)
         self.assertEqual(self.board.status_options["Ready"], "ready-id")
 
     def test_move_updates_cached_status_only_after_successful_mutation(self):
@@ -86,6 +88,41 @@ class ProjectBoardTests(unittest.TestCase):
         calls_before_unknown = len(self.gh.calls)
         self.assertFalse(self.board.move(11, "Unknown"))
         self.assertEqual(len(self.gh.calls), calls_before_unknown)
+
+
+    def test_multi_repository_items_keep_identity_and_status_updates_target_the_right_item(self):
+        class MultiRepoGH(FakeGH):
+            def graphql(self, query, variables):
+                self.calls.append((query, dict(variables)))
+                if "mutation" in query:
+                    return True, {"data": {"updateProjectV2ItemFieldValue": {
+                        "projectV2Item": {"id": self.mutation_item_id}
+                    }}}
+                project = {
+                    "id": "project-3",
+                    "fields": {"nodes": [{
+                        "id": "field-status", "name": "Status",
+                        "options": [{"id": "ready-id", "name": "Ready"},
+                                    {"id": "progress-id", "name": "In progress"}],
+                    }]},
+                    "items": {"nodes": [
+                        {"id": "self-item", "content": self.content(11, repository="goober-swarm/goober-swarm"),
+                         "fieldValues": {"nodes": [{"name": "Ready", "field": {"id": "field-status"}}]}},
+                        {"id": "other-item", "content": self.content(11, repository="other/repo"),
+                         "fieldValues": {"nodes": [{"name": "Ready", "field": {"id": "field-status"}}]}},
+                    ], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+                }
+                return True, {"data": {"organization": {"projectV2": project}}}
+
+        gh = MultiRepoGH()
+        board = project_board.ProjectBoard(gh, repos=["goober-swarm/goober-swarm", "other/repo"])
+        items = board.load()
+        self.assertEqual(set(items), {("goober-swarm/goober-swarm", 11), ("other/repo", 11)})
+        self.assertEqual(items[("other/repo", 11)].repo, "other/repo")
+        gh.mutation_item_id = "other-item"
+        self.assertTrue(board.move(11, "In progress", "other/repo"))
+        self.assertEqual(items[("other/repo", 11)].status, "In progress")
+        self.assertEqual(items[("goober-swarm/goober-swarm", 11)].status, "Ready")
 
 
 if __name__ == "__main__":

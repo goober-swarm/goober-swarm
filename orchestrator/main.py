@@ -37,7 +37,9 @@ swarm.on_finish.append(lambda t: _eval_finished(t))   # (defined below; called o
 swarm.tracer = spans.Tracer()   # spans per turn, tool call and handoff; OTLP export when configured (plan 18)
 swarm.turn_tools = goober_tools.TurnTools(swarm)   # the swarm's tools as tool calls for opted-in Goobers (#116)
 if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
-bridge.checks = lambda: (issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
+bridge.checks = lambda: (issue_bridge.swarm_checks(swarm)
+                         + (selfdev.clone_checks(ws_mgr.root) if selfdev.SELF_REPO in bridge.config["target_repos"] else [])
+                         + git_fs.target_repo_checks(ws_mgr, bridge.config["target_repos"])
                          + selfdev.git_push_checks())
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
@@ -589,6 +591,7 @@ class BridgeConfigReq(BaseModel):
     auto_revert: Optional[bool] = None
     project_owner: Optional[str] = None      # GitHub org/user owning the Project board (default: goober-swarm)
     project_number: Optional[int] = None     # Project board number (default: 3); 0 = legacy label mode
+    target_repos: Optional[List[str]] = None  # Explicit owner/repo allowlist; never inferred from token access
 
 
 @app.get("/api/selfdev/bridge")
@@ -605,7 +608,22 @@ async def api_bridge_config(req: BridgeConfigReq):
     (status read from the Project Status field, not labels). Defaults are `goober-swarm` and `3`; set
       `project_number` to `0` to use legacy `goober:ready` label mode."""
     changes = req.model_dump(exclude_none=True)
-    pf = await asyncio.to_thread(bridge.preflight) if changes.get("enabled") and not bridge.config["enabled"] else None
+    pf = None
+    preflight_requested = changes.get("enabled", bridge.config["enabled"]) and (
+        not bridge.config["enabled"] or any(key in changes for key in ("target_repos", "project_owner", "project_number")))
+    if preflight_requested:
+        # Preflight the candidate board and allowlist, not the old saved settings.
+        previous_config, previous_board = bridge.config, bridge.board
+        candidate = dict(previous_config)
+        candidate.update(changes)
+        bridge.config = candidate
+        bridge.board = issue_bridge.project_board.ProjectBoard(
+            bridge.gh, owner=candidate["project_owner"], number=candidate["project_number"],
+            repo=bridge.repo, repos=candidate["target_repos"])
+        try:
+            pf = await asyncio.to_thread(bridge.preflight)
+        finally:
+            bridge.config, bridge.board = previous_config, previous_board
     try:
         return bridge.update_config(changes, preflight=pf)
     except ValueError as e:
