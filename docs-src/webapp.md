@@ -48,7 +48,8 @@ before anything goes out.
 the options below; further sections cover Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
 JSON** / **Copy AI prompt**, see [MCP](mcp.html)) and the swarm password. Running
 commands can also be switched with `/mode` in the chat. Its other sections: Tailscale, Telegram,
-**🛠 Self-development: issue bridge** (on/off, limits, preflight checks and recent events, see
+**🛠 Self-development: issue bridge** (on/off, the Project #3 queue it reads — Ready work taken, In progress claimed,
+In review reviewed — limits, preflight checks and recent events, see
 [development](development.html)), **⬆ Updates**, AI clients and the password.
 
 - **Choosing who works**: *Bidding* asks candidates to score themselves; *Quick* uses talents and track record only

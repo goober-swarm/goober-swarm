@@ -587,6 +587,8 @@ class BridgeConfigReq(BaseModel):
     ci_wait_minutes: Optional[int] = None
     review: Optional[bool] = None
     auto_revert: Optional[bool] = None
+    project_owner: Optional[str] = None      # GitHub org/user owning the Project board (unset = legacy goober:ready labels)
+    project_number: Optional[int] = None     # Project board number; 0 = legacy label mode
 
 
 @app.get("/api/selfdev/bridge")
@@ -598,7 +600,9 @@ async def api_bridge_status():
 @app.post("/api/selfdev/bridge/config")
 async def api_bridge_config(req: BridgeConfigReq):
     """Change bridge settings. enabled=false is the kill switch: it also cancels the bridge's running task.
-    Switching on runs the preflight first and is refused (422, with the reasons) unless every check passes."""
+    Switching on runs the preflight first and is refused (422, with the reasons) unless every check passes.
+    `project_owner`/`project_number` select the GitHub Project board whose Ready items the bridge takes
+    (status read from the Project field, not labels); unset means legacy `goober:ready` label mode."""
     changes = req.model_dump(exclude_none=True)
     pf = await asyncio.to_thread(bridge.preflight) if changes.get("enabled") and not bridge.config["enabled"] else None
     try:
