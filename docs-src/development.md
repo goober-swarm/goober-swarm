@@ -7,7 +7,7 @@
 | `orchestrator/protocol.py` | the swarm: queues, leads, subtasks, UCP-1, on/off, demos, conversations |
 | `orchestrator/db.py` | SQLite persistence |
 | `orchestrator/git_fs.py` | sandboxed workspace file access and git |
-| `orchestrator/browser.py`, `shot.js` | `@SHOT` / `@FETCH`: the VM's headless Chrome via puppeteer-core |
+| `orchestrator/browser.py`, `shot.js` | `goober_shot` / `goober_fetch`: the VM's headless Chrome via puppeteer-core |
 | `orchestrator/static/index.html` | the web app (single file, no build step) |
 | `scripts/provision-os.sh` | the image's OS layer: apt packages, gh, Tailscale, Node.js, Chrome, uv (reused between builds) |
 | `scripts/provision.sh` | the image's CLI layer: agent CLIs, services, the swarm's root-owned files (rebuilt every build) |
@@ -76,7 +76,7 @@ reviews and merges ([CONTRIBUTING.md](https://github.com/goober-swarm/goober-swa
 [AGENTS.md](https://github.com/goober-swarm/goober-swarm/blob/main/AGENTS.md), issue #14). The safety is in four places, plus your
 review:
 
-1. **Before the push: the gate** (`orchestrator/selfdev.py`). For this repo, `@GIT:COMMIT` and `git_push_changes`
+1. **Before the push: the gate** (`orchestrator/selfdev.py`). For this repo, the `goober_git` tool with arg=commit and `git_push_changes`
    commit, rebase onto `origin/main`, clone the exact commit into a fresh temporary folder and run
    `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
    passing commit is pushed, to the task's `goober/<task id>` branch with a pull request; never to `main`. A failure pushes nothing and hands the output back to the Goober.
@@ -123,7 +123,7 @@ API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/se
 **The running code doesn't change under a task.** The swarm edits its workspace clone (`/home/aiuser/workspace`),
 and the Goobers' file tools can't leave the active repo. The orchestrator runs from the host checkout mounted at
 `/mnt/orchestrator`, which moves only when the operator pulls `main` on the host: do that after the commit's CI run
-is green. One caveat: `@RUN` commands are not sandboxed yet (#33), so keep the bridge to this trusted repo.
+is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep the bridge to this trusted repo.
 
 ### Turning it on {#selfdev-on}
 

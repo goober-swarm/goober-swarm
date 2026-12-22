@@ -1,6 +1,6 @@
 # Repository command sandbox design
 
-**Status: design proposal only.** The current `RestrictedExecutor` is a benchmark/fixture runner, not yet a safe replacement for the general `@RUN` or `@SERVE` paths. Those paths still start shell commands directly as `aiuser`. Do not infer that configuring a sandbox image enables command isolation.
+**Status: design proposal only.** The current `RestrictedExecutor` is a benchmark/fixture runner, not yet a safe replacement for the general `goober_run` or `goober_serve` paths. Those paths still start shell commands directly as `aiuser`. Do not infer that configuring a sandbox image enables command isolation.
 
 ## Security objective
 
@@ -56,7 +56,7 @@ The first implementation should prefer correctness and isolation over speed. Sna
 - Enforce one global concurrency limit and per-task limits. A server consumes a slot and its cgroup for its entire lifetime; stop it on task completion, cancellation, timeout, restart, and orchestrator shutdown. Cleanup must kill the cgroup, wait for it to empty, and remove it.
 - Store server logs outside the sandbox in bounded files, redact before any model-visible return, and never trust log contents as instructions.
 
-## `@RUN` and `@SERVE` integration
+## `goober_run` and `goober_serve` integration
 
 Replace both direct `asyncio.create_subprocess_shell` call sites with one shared execution-service API:
 - `run(request)` returns bounded status, exit code, and sanitized output.
@@ -70,7 +70,7 @@ Do not expose a generic host-shell API to models. The shell is acceptable only i
 
 ## Port and browser interaction
 
-The current browser runs outside the command sandbox and can reach guest loopback services. A server must not gain access to the host network just because the browser needs to view it. Use a narrowly scoped relay from the trusted orchestrator/browser boundary to one allocated server port; never share the network namespace or expose arbitrary host ports. Validate task ownership and server handle on every relay request. Until that relay exists, keep `@SERVE` disabled when the isolated network model cannot support it.
+The current browser runs outside the command sandbox and can reach guest loopback services. A server must not gain access to the host network just because the browser needs to view it. Use a narrowly scoped relay from the trusted orchestrator/browser boundary to one allocated server port; never share the network namespace or expose arbitrary host ports. Validate task ownership and server handle on every relay request. Until that relay exists, keep `goober_serve` disabled when the isolated network model cannot support it.
 
 ## Acceptance tests before rollout
 
@@ -89,8 +89,8 @@ The current browser runs outside the command sandbox and can reach guest loopbac
 
 1. Build the snapshot copier and adversarial tests as a standalone module; do not connect it to execution yet.
 2. Extend the executor through a new explicit API for a pre-created private snapshot, preserving the existing empty-workspace fixture API and tests.
-3. Add a one-shot `@RUN` integration behind a disabled-by-default feature flag; prove fail-closed behavior on a disposable VM.
-4. Add lifecycle-managed `@SERVE` and a port relay only after cgroup ownership, cancellation, restart, and browser access tests pass.
+3. Add a one-shot `goober_run` integration behind a disabled-by-default feature flag; prove fail-closed behavior on a disposable VM.
+4. Add lifecycle-managed `goober_serve` and a port relay only after cgroup ownership, cancellation, restart, and browser access tests pass.
 5. Enable by default only after an independent security review and live disposable-VM validation.
 
 No part of this proposal is implemented by this document.
@@ -98,7 +98,7 @@ No part of this proposal is implemented by this document.
 
 ## Unix identity and privilege boundary
 
-**Status: required architecture, not implemented.** The current VM does not have a separate task execution identity. Provisioning creates `aiuser` with passwordless sudo and a literal default password, enables password authentication, and configures the orchestrator and shared Chrome service to run as `aiuser`. The orchestrator is started from the writable host-backed `/mnt/orchestrator` 9p mount. The general `@RUN` and `@SERVE` paths launch child commands directly from the orchestrator process. Consequently, owner-only permissions on orchestrator files, CLI state, browser data, or a future baseline store do not isolate task code running under that same UID.
+**Status: required architecture, not implemented.** The current VM does not have a separate task execution identity. Provisioning creates `aiuser` with passwordless sudo and a literal default password, enables password authentication, and configures the orchestrator and shared Chrome service to run as `aiuser`. The orchestrator is started from the writable host-backed `/mnt/orchestrator` 9p mount. The general `goober_run` and `goober_serve` command paths launch child commands directly from the orchestrator process. Consequently, owner-only permissions on orchestrator files, CLI state, browser data, or a future baseline store do not isolate task code running under that same UID.
 
 Do not attempt to solve this by changing only the systemd `User=` field or by adding a nominal task account while continuing to expose the live workspace or orchestrator-owned paths. The identity boundary must be designed together with snapshot mounts, cgroup ownership, service sockets, and recovery.
 
@@ -156,4 +156,4 @@ Run these as the actual task UID inside the provisioned disposable VM, not as un
 - No task credentials or operator secrets appear in the task environment, process arguments, logs, output, or snapshot.
 - Provisioning, service restart, task cancellation, host reboot, and operator recovery all work without sharing task and operator identities.
 
-Do not wire snapshot baselines or change `@RUN`/`@SERVE` to use them until these tests pass and the separate command-sandbox integration gates above are met. The current shared-UID runtime remains an explicit blocker; this section is a migration design, not evidence that the identity boundary exists.
+Do not wire snapshot baselines or change `goober_run`/`goober_serve` to use them until these tests pass and the separate command-sandbox integration gates above are met. The current shared-UID runtime remains an explicit blocker; this section is a migration design, not evidence that the identity boundary exists.

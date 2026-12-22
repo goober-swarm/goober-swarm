@@ -12,7 +12,7 @@ The orchestrator and every agent CLI live inside an Ubuntu 24.04 VM that Packer 
 | a browser | the entire UI is the web app on `127.0.0.1:5700`; the AppImage only opens it in `--app` mode |
 
 Everything else — agent CLIs, headless Chrome, git, the workspace, the swarm itself — belongs to the VM. That is
-the right trade: agent `@RUN` commands execute in a disposable sandbox, logins and workspaces survive in an
+the right trade: agent `goober_run` calls execute in a disposable sandbox, logins and workspaces survive in an
 overlay disk, and the host never runs model CLIs directly. It is also exactly what makes non-Linux hosts hard:
 `vm.sh` is a bash script tuned for apt, QEMU/KVM, 9p virtfs and `/dev/kvm`.
 
@@ -45,7 +45,7 @@ hypervisor on the device you are typing on, which is why it is first:
   Honest caveat: most cloud x86 VMs cannot nest KVM, and QEMU without KVM (TCG emulation) turns the 20-60 minute
   build into many hours — use a bare-metal instance, a machine you control, or the VM-less variant below.
 - **the VM-less variant**: `scripts/provision.sh` installs everything the orchestrator needs, so running it on a
-  plain Ubuntu host skips QEMU entirely. That trades away the isolation sandbox — agent `@RUN` would execute on
+  plain Ubuntu host skips QEMU entirely. That trades away the isolation sandbox — agent `goober_run` would execute on
   the host itself — so it is a documented option for people who already trust the machine, never the default.
 
 What is missing is convenience, not capability: the web app always assumes it *is* the swarm. A first-class

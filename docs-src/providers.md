@@ -331,7 +331,7 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 
 ### Current baseline
 
-- `orchestrator/browser.py` and `orchestrator/shot.js` provide rendered-page `@FETCH`, screenshots, a text/layout digest, and a small scripted interaction vocabulary (click, hover, type, key press, scroll, mouse click, wait, screenshot, short frame recording).
+- `orchestrator/browser.py` and `orchestrator/shot.js` provide rendered-page `goober_fetch`, screenshots `goober_shot`, a text/layout digest, and a small scripted interaction vocabulary (click, hover, type, key press, scroll, mouse click, wait, screenshot, short frame recording).
 - The VM provisions a shared headless Chrome and Puppeteer. The existing `chrome-devtools-mcp` registration exposes browser capabilities to selected local CLIs.
 - This is not yet a general-purpose, orchestrator-managed browser session API: there is no consistent tab/session lifecycle, rich accessibility-tree interface, durable task-scoped context, or unified policy/approval layer for consequential actions.
 - **Raw CDP exposure closed in provisioning:** Goober browser tools and CLI integrations connect directly to Chrome at guest loopback `127.0.0.1:9222`. The unnecessary `chrome-cdp-proxy.service` listener on `0.0.0.0:9223` and the QEMU host forward for it have been removed. Provisioning also disables and deletes the legacy proxy unit on existing images. Host-side debugging, when explicitly needed, should use the documented SSH tunnel rather than a guest-wide listener. Raw CDP remains a highly privileged interface and must not be exposed to the tailnet or public network.
@@ -372,11 +372,11 @@ the main target, so browser v2 adds no new remote reach.
 
 ### Web search: the VM's own SearXNG (#97) {#web-search}
 
-`@WEB` asks a private [SearXNG](https://docs.searxng.org/) in the VM first (`goober-searxng.service`,
+The `goober_web` tool asks a private [SearXNG](https://docs.searxng.org/) in the VM first (`goober-searxng.service`,
 `127.0.0.1:8888`, installed by `scripts/install-searxng.sh`). SearXNG sends each query to several engines (Google,
 DuckDuckGo, Brave, Wikipedia and others) and keeps what answers, so one engine's bot check no longer leaves the swarm
-without search; the answer names the engines that answered. When SearXNG is missing, fails or finds nothing, `@WEB`
-falls back to DuckDuckGo's HTML page, paced and paused on its bot check as before. Settings → *SearXNG for @WEB*
+without search; the answer names the engines that answered. When SearXNG is missing, fails or finds nothing, the `goober_web` tool
+falls back to DuckDuckGo's HTML page, paced and paused on its bot check as before. Settings → *SearXNG for gopher_web*
 holds the URL (default `http://127.0.0.1:8888`; empty means DuckDuckGo only).
 
 SearXNG runs as its own `goober-search` user from a root-owned venv in `/opt/goober-searxng`, pinned to one SearXNG
@@ -390,13 +390,13 @@ Every connection the VM's shared Chrome makes goes through one proxy, `orchestra
 (`goober-egress.service`, `127.0.0.1:5763`). It runs as its own `goober-egress` user from a root-owned copy in the
 image (#36), so changing it takes a rebuild. Chrome starts with `--proxy-server` and `--proxy-bypass-list=<-loopback>`,
 so this covers navigations, redirects, subresources, `fetch`/XHR, WebSockets, and everything the CLIs do through
-chrome-devtools-mcp, not only `@FETCH` and `@SHOT`. QUIC is off and WebRTC may not send UDP outside the proxy.
+chrome-devtools-mcp, not only `goober_fetch` and `goober_shot`. QUIC is off and WebRTC may not send UDP outside the proxy.
 
 For each connection the proxy resolves the name once, refuses it if any answer is not a public unicast address
 (private, link-local, CGNAT/tailnet, multicast, reserved, the QEMU host `10.0.2.2`, IPv4-mapped, NAT64, 6to4 and
 Teredo forms), then dials exactly the address it checked. Chrome never resolves names itself, so DNS rebinding has
 nothing to swap. Local dev servers stay reachable on loopback ports 1024 and up, except the orchestrator (5700), MCP
-(5762), the proxy (5763), `@WEB`'s SearXNG (8888) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `@SHOT`'s
+(5762), the proxy (5763), the `goober_web` tool's SearXNG (8888) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `goober_shot`'s
 failed requests. If the proxy is down, Chrome reaches nothing.
 
 Checked: the unit suite (`test_egress.py`: address policy, CONNECT and plain HTTP, rebinding, mixed answers,
@@ -405,7 +405,7 @@ and WebSocket targets: all refused at the proxy, none reached directly.
 
 Known limits: any page may reach loopback dev servers on allowed ports (and other local services on high ports, such
 as a CLI's login callback while it runs). Since #36 the Goobers (`aiuser`) have no sudo and can't stop or change the
-proxy. `@RUN` commands (curl, pip, CLIs) don't go through it: that is #33.
+proxy. `goober_run` commands (curl, pip, CLIs) don't go through it: that is #33.
 
 Check it in the VM after `./vm.sh rebuild` (`./vm.sh ssh`):
 
@@ -442,7 +442,7 @@ Build a first-class browser tool exposed consistently to Goobers and the UI, wit
 3. **Session and policy foundation:** implement task-scoped contexts, lifecycle cleanup, URL/redirect/DNS protections, action limits, artifact handling, and audit events that omit secrets.
 4. **Core interaction tool:** expose inspect/navigate/click/fill/select/press/scroll/wait/screenshot/tab/download operations through a stable Goober tool contract.
 5. **Reliability and approvals:** add integration tests with local fixture pages for stale locators, navigation races, redirects, private-address blocking, download limits, session isolation, and approval-required actions.
-6. **UI and rollout:** show active browser sessions/tabs and action history; make persistent login an explicit user-controlled setup; keep the current `@FETCH`/`@SHOT` commands working during migration.
+6. **UI and rollout:** show active browser sessions/tabs and action history; make persistent login an explicit user-controlled setup; keep the current `goober_fetch`/`goober_shot` commands working during migration.
 
 The feature is complete only when a Goober can independently complete a representative multi-step browser workflow, report what it actually did, recover safely from ordinary page changes, and cannot escape its task's session or permission boundary. A Puppeteer server or MCP server may be the implementation; the user-facing capability and security contract are the requirements.
 
@@ -612,7 +612,7 @@ Where the docs say nothing about a criterion, the table says *not documented*.
 
 **Verdict: maybe.** Headless `run`, JSON output, sessions and env-based provider choice fit how the swarm starts
 runtimes. Before any roster use, a spike must pin down exit codes and parallel-session safety (one
-`GOOSE_PATH_ROOT` per Goober), and `@RUN`-style isolation still has to come from the swarm (B1).
+`GOOSE_PATH_ROOT` per Goober), and `goober_run`-style isolation still has to come from the swarm (B1).
 
 ### Crush (#29): maybe, leaning no
 
@@ -645,5 +645,5 @@ and its server API are documented, after a licence review.
 | Install / auth | `pip install aider-install` then `aider-install`. Keys by env or `--api-key`. Apache-2.0. | [OpenAI-compatible](https://aider.chat/docs/llms/openai-compat.html), [FAQ](https://aider.chat/docs/faq.html) |
 
 **Verdict: maybe.** The one-shot `--message` path and env-based endpoint fit, but there is no output or exit-code
-contract. Its git auto-commits clash with the swarm's own `@GIT` flow and with parallel Goobers in one repo. Use
+contract. Its git auto-commits clash with the swarm's own `goober_git` (with arg=commit) flow and with parallel Goobers in one repo. Use
 it only with `--no-auto-commits` (or one worktree per Goober), after a spike.

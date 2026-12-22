@@ -1,6 +1,6 @@
 # Snapshot harvesting and conflict-safe application
 
-**Status: partial implementation.** The repository now has a private immutable baseline store, identity-bound read-only planner/checker contracts, and immutable task-run binding records. Filesystem application, transaction recovery, and task/runtime lifecycle integration remain unimplemented. The planner, checker, and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
+**Status: partial implementation.** The repository now has a private immutable baseline store, identity-bound read-only planner/checker contracts, and immutable task-run binding records. Filesystem application, transaction recovery, and task/runtime lifecycle integration remain unimplemented. The planner, checker, and standalone copier remain disconnected from `goober_run`, `goober_serve`, and `RestrictedExecutor`.
 
 ## Security boundary
 
@@ -43,7 +43,7 @@ Suggested initial limits should be no greater than the copier's configured limit
 
 `orchestrator/snapshot_harvest.py` now implements the first, read-only milestone. It accepts a caller-supplied baseline and a snapshot root, traverses the snapshot with directory FDs and no-follow opens, recomputes file sizes and SHA-256 digests, enforces the copier's bounded limits, and returns deterministic per-file `add`, `update`, and `delete` proposals. A changed executable bit is also treated as an update. Unsafe paths, excluded names present in the task tree, symlinks, hard links, special files, device crossings, and detected traversal races abort the whole plan.
 
-The planner validates the shape, paths, count, and size bounds of baseline entries, but **does not authenticate their provenance**. The caller must supply an immutable orchestrator-owned baseline bound to a snapshot identity; there is no persistence or snapshot-ID binding implementation yet. The planner does not inspect the live repository, detect workspace conflicts, write files, create directories, or delete anything. Its output is advisory only. The module is not connected to `@RUN`, `@SERVE`, or `RestrictedExecutor`.
+The planner validates the shape, paths, count, and size bounds of baseline entries, but **does not authenticate their provenance**. The caller must supply an immutable orchestrator-owned baseline bound to a snapshot identity; there is no persistence or snapshot-ID binding implementation yet. The planner does not inspect the live repository, detect workspace conflicts, write files, create directories, or delete anything. Its output is advisory only. The module is not connected to `goober_run`, `goober_serve`, or `RestrictedExecutor`.
 
 Unit tests are in `orchestrator/tests/test_snapshot_harvest.py`. They cover deterministic classifications, unchanged trees, executable-bit changes, nested paths, hostile filesystem entries, malformed baseline data, traversal paths, and configured limits. They have not been executed in this environment unless a matching CI run is recorded for the commit.
 
@@ -142,7 +142,7 @@ The first two milestones are implemented as separate pure, read-only components:
 
 ## Current implementation boundary
 
-As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not authenticate/persist baselines, apply changes, or provide transactional rollback. The separate planner and conflict checker are read-only and are not runtime-integrated. `RestrictedExecutor` still requires an empty workspace, and neither `@RUN` nor `@SERVE` is connected to it. These limitations are intentional and remain open.
+As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not authenticate/persist baselines, apply changes, or provide transactional rollback. The separate planner and conflict checker are read-only and are not runtime-integrated. `RestrictedExecutor` still requires an empty workspace, and neither `goober_run` nor `goober_serve` is connected to it. These limitations are intentional and remain open.
 
 
 ## Runtime integration inspection (2026-12-09)
@@ -153,7 +153,7 @@ The task lifecycle was inspected before wiring the execution-generation binding.
 - `SwarmDB` stores task metadata in the SQLite `tasks.meta` JSON column. Its current `META_KEYS` does not include a task-run generation field.
 - On process startup, `SwarmOrchestrator.__init__()` marks previously running tasks paused, re-queues open subtasks, and saves them. There is no generation rotation or binding verification.
 - Worker messages carry task IDs and subtask IDs, but no execution-generation token. The worker dequeues and handles messages based on task status alone.
-- `_handle_msg()` invokes the agent with the active repository as its working directory. The general `@RUN` and `@SERVE` paths also operate on the active repository; neither receives a task-specific snapshot root.
+- `_handle_msg()` invokes the agent with the active repository as its working directory. The general `goober_run` and `goober_serve` command paths also operate on the active repository; neither receives a task-specific snapshot root.
 
 Consequently, attaching `create_task_binding()` here today would require inventing a snapshot/workspace association or silently treating the live repository as a snapshot. Neither is safe. The binding API remains deliberately uncalled.
 
@@ -174,7 +174,7 @@ This inspection changes no runtime behavior. Until the sequence above is impleme
 The baseline store's owner-only directory checks are **not currently a security boundary against task code** in this repository's deployed configuration:
 
 - `scripts/provision.sh` writes `ai-orchestrator.service` with `User=aiuser` and `HOME=/home/aiuser`.
-- The general `@RUN` path uses `asyncio.create_subprocess_shell` in the orchestrator process, without a sandbox, so the command runs with the orchestrator's Unix identity. The general `@SERVE` path also starts commands directly from that process.
+- The general `goober_run` path uses `asyncio.create_subprocess_shell` in the orchestrator process, without a sandbox, so the command runs with the orchestrator's Unix identity. The general `goober_serve` path also starts commands directly from that process.
 - Until #36, `packer/cloud-init/user-data` gave `aiuser` a literal default password, password login and passwordless sudo. #36 removed all three (key-only SSH, no sudo for `aiuser`); the shared orchestrator/task identity below remains until #33.
 
 Therefore a task command running as `aiuser` can access files owned by `aiuser` regardless of mode 0600/0700, including the baseline store and its HMAC key. HMAC verification does not help when the same principal can replace both the record and key. The current store documentation's phrase “inaccessible to task processes” describes a required future property, **not a property the current runtime enforces**.
