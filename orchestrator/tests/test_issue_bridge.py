@@ -36,7 +36,7 @@ class FakeGH:
         self.calls.append((method, path, body))
         if method == "GET" and path.endswith("/planning-statuses"): return True, self.statuses
         if method == "GET" and "/issues?" in path: return True, self.issues
-        if method == "GET" and "/timeline?per_page=100" in path:
+        if method == "GET" and ("/timeline?per_page=100" in path or "/events?per_page=100" in path):
             return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
@@ -193,6 +193,7 @@ class Bridge(unittest.TestCase):
         self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
         self.assertEqual(self.tick(), "finished #5 as Done")
         self.assertTrue(any(c[2] == {"status": "Done"} for c in self.gh.posted("/issues/5")))
+        self.assertEqual(self.gh._issue(5)["state"], "closed")
         self.assertIn("aaaaaaaaaa", self.gh.posted("/comments")[-1][2]["body"])
         review = self.swarm.submitted[-1]
         self.assertEqual((review[2]["review_issue"], review[2]["free_only"]), (5, True))
@@ -207,6 +208,8 @@ class Bridge(unittest.TestCase):
         self.red("a" * 40)
         self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
         self.assertEqual(self.tick(), "finished #5 as In review")
+        self.assertEqual(self.gh._issue(5)["state"], "open")
+        self.assertEqual(self.gh._issue(5)["status"]["name"], "In review")
         self.assertIn("pull/9", self.gh.posted("/comments")[-1][2]["body"])
         self.tick()
         self.assertEqual(self.reverted, [])
