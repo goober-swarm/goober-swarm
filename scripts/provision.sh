@@ -107,6 +107,9 @@ User=goober-task
 Group=goober-task
 ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/task_runner.py --socket /run/goober-task/runner.sock --client aiuser
 Environment="GOOBER_TASK_STATE=/var/lib/goober-task"
+# ProtectSystem=strict makes /run read-only too: the runner's socket folder (made by tmpfiles, goober-task:aiuser 0750)
+# must stay writable, or the runner can't listen and restarts forever.
+ReadWritePaths=/run/goober-task
 Environment="GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/goober-task.service"
 StateDirectory=goober-task
 StateDirectoryMode=0700

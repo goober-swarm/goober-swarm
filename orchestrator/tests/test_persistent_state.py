@@ -56,6 +56,10 @@ class TestImage(unittest.TestCase):
             lines = unit(self.provision, name).splitlines()
             self.assertIn("Requires=goober-persist.service", lines, name)
             self.assertIn("After=goober-persist.service", lines, name)
+        # strict makes /run read-only: the runner must still be able to create its socket there
+        task = unit(self.provision, "goober-task").splitlines()
+        self.assertIn("ProtectSystem=strict", task)
+        self.assertIn("ReadWritePaths=/run/goober-task", task)
         before = unit(self.provision, "goober-persist")
         self.assertIn("systemd-user-sessions.service", before)
 
