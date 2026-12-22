@@ -26,6 +26,10 @@ class ToCommandTests(unittest.TestCase):
         self.assertEqual(P.parse_hunks(body), [("x", "y")])
         self.assertEqual(G.to_command("write", {"path": "n.py", "content": ""}), ("write", "n.py", ""))
 
+    def test_handoff_tool_is_explicitly_for_helpers(self):
+        self.assertIn("HELPER ONLY", G.TOOLS["handoff"][0])
+        self.assertIn("goober_handoff", G.tools_help("lead"))
+
     def test_bad_calls(self):
         with self.assertRaises(ValueError): G.to_command("rm", {})
         with self.assertRaises(ValueError): G.to_command("run", {"command": " "})
