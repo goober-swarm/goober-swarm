@@ -1544,14 +1544,32 @@ class SwarmOrchestrator:
         """A work task on a git repo gets its own worktree and branch (goober/<task id>): tasks running at once used to
         share one checkout, so each one's @GIT:COMMIT took the others' half-done files and a @RUN saw them come and go
         (issues #47, #51 and #55 at once, 2026-12-13)."""
-        if t.get("kind") != "work" or t.get("root") or (again and not t.get("worktree")): return   # (again: reopened;
-        # a task from before worktrees keeps working where its files are)
-        if t.get("worktree") and Path(t["worktree"]).is_dir(): return
+        target_repo = t.get("repo") or ""
+        if t.get("kind") != "work" or t.get("root") or (
+                again and not t.get("worktree") and "/" not in target_repo): return
+        # A persisted worktree is not trusted just because its path still exists: verify its location and origin
+        # against the task's repository identity before allowing the Goober to use it.
+        if t.get("worktree") and Path(t["worktree"]).is_dir():
+            if "/" in target_repo:
+                path = Path(t["worktree"]).resolve()
+                tasks_root = (self.ws_main.root / self.ws_main.TASKS_DIR).resolve()
+                pinned = WorkspaceManager(str(self.ws_main.root), repo=str(path), expected_repo=target_repo)
+                if path.parent != tasks_root or pinned._slug().lower() != target_repo.lower():
+                    self.log_msg("ORCHESTRATOR", "USER", "SYSTEM",
+                                 f"⚠ Existing task workspace does not match allowlisted repository {target_repo}; task blocked.", t["id"])
+                    self._finish(t["id"], "BLOCKED", "Existing task workspace failed repository identity validation.")
+                return
+            return
         pr = PR_URL_RE.search(t.get("goal") or "")
         if pr and not t.get("branch"):   # carry on an open pull request of the swarm itself: work on its branch
             try: t["branch"] = await asyncio.to_thread(self.ws_main.pr_branch, pr.group(1))
             except Exception: t["branch"] = ""
-        try: path, why = await asyncio.to_thread(self.ws_main.task_worktree, t["id"], t.get("branch") or "")
+        try:
+            target_repo = t.get("repo") or ""
+            if "/" in target_repo:
+                path, why = await asyncio.to_thread(self.ws_main.task_worktree_for, target_repo, t["id"], t.get("branch") or "")
+            else:
+                path, why = await asyncio.to_thread(self.ws_main.task_worktree, t["id"], t.get("branch") or "")
         except Exception as e: path, why = "", str(e)
         if path:
             t["worktree"] = path
@@ -1563,8 +1581,9 @@ class SwarmOrchestrator:
                 self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on its own branch {selfdev.task_branch(t['id'])} "
                                                               "(a separate checkout, so other tasks don't get in the way).", t["id"])
         elif why != "no active git repo":
-            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⚠ No separate checkout for this task ({why[:200]}); it works "
-                                                          "in the shared one.", t["id"])
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⚠ No separate checkout for this task ({why[:200]}). "
+                                                          "The task is blocked from running in another repository's checkout.", t["id"])
+            self._finish(t["id"], "BLOCKED", f"Could not provision isolated repository workspace: {why[:300]}")
 
     async def _elect_lead(self, tid: str, body: str, exclude=()):
         """Choose the lead automatically, then hand it the goal."""
@@ -2412,7 +2431,10 @@ class SwarmOrchestrator:
 
     def task_ws(self, t: Optional[dict]) -> Optional[WorkspaceManager]:
         if (wt := (t or {}).get("worktree")) and Path(wt).is_dir():   # a work task's own checkout
-            if wt not in self._task_ws: self._task_ws[wt] = WorkspaceManager(str(self.ws_main.root), repo=wt)
+            if wt not in self._task_ws:
+                expected = (t or {}).get("repo") or ""
+                self._task_ws[wt] = WorkspaceManager(str(self.ws_main.root), repo=wt,
+                                                       expected_repo=expected if "/" in expected else "")
             return self._task_ws[wt]
         root = (t or {}).get("root")
         if not root: return None

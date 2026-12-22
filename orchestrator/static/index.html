@@ -593,12 +593,13 @@
         <label class="scoutcheck"><input type="checkbox" id="bridgeEnabled"> Take GitHub Project #3 items in Ready (off = kill switch)</label>
         <label>Project owner<input id="bridgeProjectOwner" placeholder="goober-swarm"></label>
         <label>Project number<input id="bridgeProjectNumber" type="number" min="0" placeholder="3 (0 = labels)"></label>
+        <label>Allowed target repositories (comma-separated owner/repo)<input id="bridgeTargetRepos" placeholder="goober-swarm/goober-swarm"></label>
         <label>Tasks per day<input id="bridgeCap" type="number" min="0" max="20"></label>
         <label>Task time limit (minutes)<input id="bridgeMinutes" type="number" min="10" max="480"></label>
         <label class="scoutcheck"><input type="checkbox" id="bridgeRevert"> Revert commits whose CI fails</label>
         <label class="scoutcheck"><input type="checkbox" id="bridgeReview"> Goober review of every landed change</label>
       </div>
-      <div class="scoutactions"><button onclick="saveBridge()">Save bridge settings</button><button onclick="bridgePreflight()">Run checks</button><span class="meta">Free Goobers only. Every push is tested in a fresh clone first; see AGENTS.md and issue #14.</span></div>
+      <div class="scoutactions"><button onclick="saveBridge()">Save bridge settings</button><button onclick="bridgePreflight()">Run checks</button><span class="meta">Free Goobers only. The swarm repo uses its full-suite gate; other targets use their detected test suite and a task-owned PR branch. Unsupported code test setups fail closed.</span></div>
     </section>
   <section class="tsbox"><div><b>⬆ Updates</b></div>
       <div class="meta" id="updateState" style="margin-bottom:8px">Loading…</div>
@@ -1436,10 +1437,12 @@ async function refreshBridge() {
     $('bridgeReview').checked = !!c.review;
     const projectOwner = c.project_owner || 'goober-swarm', projectNumber = c.project_number ?? 3;
     $('bridgeProjectOwner').value = projectOwner; $('bridgeProjectNumber').value = projectNumber;
+    $('bridgeTargetRepos').value = Array.isArray(c.target_repos) ? c.target_repos.join(', ') : 'goober-swarm/goober-swarm';
     const a = d.active;
-    $('bridgeState').textContent = (c.enabled ? 'On' : 'Off') + ' · ' + (a ? 'working on #' + a.issue + ' (' + a.task + ')' : 'idle') +
+    $('bridgeState').textContent = (c.enabled ? 'On' : 'Off') + ' · ' + (a ? 'working on ' + (a.repo || 'unknown repo') + '#' + a.issue + ' (' + a.task + ')' : 'idle') +
       ' · started today: ' + (d.started_today || 0) + ' · watching CI: ' + (d.watching || []).length +
       ' · queue: ' + (projectNumber === 0 ? 'legacy goober:ready labels' : projectOwner + '#' + projectNumber + ' (Ready status)') +
+      ' · targets: ' + (Array.isArray(c.target_repos) ? c.target_repos.join(', ') : 'none') +
       (d.triage_issue ? ' · red-CI triage: #' + d.triage_issue : '') + (d.last_error ? ' · last error: ' + d.last_error : '');
     const box = $('bridgeChecks'); box.replaceChildren();
     const pf = d.preflight;
@@ -1460,16 +1463,17 @@ function renderBridgeHistory(history, repo) {
   const events = Array.isArray(history) ? history.slice(-20).reverse() : [];
   if (!events.length) { box.textContent = 'No bridge events yet.'; return; }
   box.append('Recent events:');
-  const okRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
   for (const ev of events) {
     const row = document.createElement('div');
+    const issueRepo = typeof ev.repo === 'string' ? ev.repo : repo;
+    const okRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(issueRepo);
     const when = typeof ev.time === 'number' ? new Date(ev.time * 1000).toLocaleString() + ' · ' : '';
     row.append(when + String(ev.event || '?'));
     if (Number.isInteger(ev.issue) && ev.issue > 0) {
       row.append(' ');
       if (okRepo) {
         const a = document.createElement('a');
-        a.href = 'https://github.com/' + repo + '/issues/' + ev.issue; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.href = 'https://github.com/' + issueRepo + '/issues/' + ev.issue; a.target = '_blank'; a.rel = 'noopener noreferrer';
         a.textContent = '#' + ev.issue; row.append(a);
       } else row.append('#' + ev.issue);
     }
@@ -1511,7 +1515,8 @@ async function bridgePreflight() {
 async function saveBridge() {
   const body = {enabled:$('bridgeEnabled').checked, max_tasks_per_day:Number($('bridgeCap').value),
     max_task_minutes:Number($('bridgeMinutes').value), auto_revert:$('bridgeRevert').checked, review:$('bridgeReview').checked,
-    project_owner:$('bridgeProjectOwner').value || null, project_number:$('bridgeProjectNumber').valueAsNumber};
+    project_owner:$('bridgeProjectOwner').value || null, project_number:$('bridgeProjectNumber').valueAsNumber,
+    target_repos:$('bridgeTargetRepos').value.split(',').map(x => x.trim()).filter(Boolean)};
   await api('/api/selfdev/bridge/config', body, body.enabled ? 'Bridge settings saved' : 'Bridge off');
   await refreshBridge();        // also after a refusal: shows the failed checks and resets the switch
 }

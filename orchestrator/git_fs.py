@@ -1,4 +1,4 @@
-import json, re, subprocess, time
+import json, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -32,8 +32,9 @@ def gh_user() -> str:
 
 
 class WorkspaceManager:
-    def __init__(self, root: str = "/home/aiuser/workspace", repo: str = ""):
+    def __init__(self, root: str = "/home/aiuser/workspace", repo: str = "", expected_repo: str = ""):
         self.root = Path(root).resolve()
+        self.expected_repo = expected_repo.strip().lower()
         self.root.mkdir(parents=True, exist_ok=True)
         self.active_repo: Path = self.root
         self.pinned = bool(repo)   # a task's own worktree: always that repo, and never the saved choice
@@ -97,12 +98,81 @@ class WorkspaceManager:
         self._identity(dest)   # (the refusing pre-push hook is shared: worktrees use the main checkout's hooks)
         return str(dest), ""
 
+    @staticmethod
+    def _install_target_push_guard(repo: Path) -> Tuple[bool, str]:
+        """Block direct pushes from target checkouts; only the validated gate may bypass this hook."""
+        hook = Path(repo) / ".git" / "hooks" / "pre-push"
+        guard = ("#!/bin/sh\n# GOOBER_TARGET_PUSH_GUARD\n"
+                 "echo 'Goober Swarm: direct pushes are refused. Use @GIT:COMMIT so the target repository and task branch are validated.' >&2\n"
+                 "exit 1\n")
+        try:
+            if hook.is_symlink():
+                return False, "a symlinked pre-push hook prevents safe guard installation"
+            existing = hook.read_text(encoding="utf-8") if hook.exists() else ""
+            if existing and "GOOBER_TARGET_PUSH_GUARD" not in existing and selfdev.GUARD_MARK not in existing:
+                return False, "an existing custom pre-push hook prevents safe installation of the Goober guard"
+            if not existing or ("GOOBER_TARGET_PUSH_GUARD" not in existing and selfdev.GUARD_MARK not in existing):
+                hook.parent.mkdir(parents=True, exist_ok=True)
+                hook.write_text(guard, encoding="utf-8")
+            hook.chmod(0o755)
+            configured = subprocess.run(["git", "config", "--local", "core.hooksPath", str(hook.parent)],
+                                        cwd=str(repo), capture_output=True, text=True, timeout=15)
+            if configured.returncode != 0:
+                return False, f"could not activate target push guard: {(configured.stderr or configured.stdout)[-200:]}"
+            return True, ""
+        except OSError as e:
+            return False, f"could not install target push guard: {e}"
+
+    def prepare_target_repo(self, repo_slug: str) -> Tuple[str, str]:
+        """Clone/fetch one allowlisted GitHub repository into its own stable workspace checkout."""
+        slug = (repo_slug or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", slug):
+            return "", "target repository must be an owner/repo slug"
+        owner, name = slug.split("/", 1)
+        clone = (self.root / ".goober" / "repos" / owner / name).resolve()
+        if not clone.is_relative_to((self.root / ".goober" / "repos").resolve()):
+            return "", "unsafe repository checkout path"
+        if not (clone / ".git").exists():
+            clone.parent.mkdir(parents=True, exist_ok=True)
+            rc, out = self._git(["clone", "--quiet", "--filter=blob:none", "--", f"https://github.com/{slug}.git",
+                                 str(clone)], cwd=self.root, timeout=300)
+            if rc != 0:
+                return "", f"clone {slug} failed: {out[-300:]}"
+        rc, origin = self._git(["remote", "get-url", "origin"], cwd=clone)
+        match = re.search(r"github[.]com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:[.]git)?/?$", origin.strip())
+        if rc != 0 or not match or match.group(1).lower() != slug:
+            return "", f"checkout origin does not match allowlisted repository {slug}"
+        guarded, why = self._install_target_push_guard(clone)
+        if not guarded:
+            return "", why
+        rc, out = self._git(["fetch", "origin"], cwd=clone, timeout=180)
+        if rc != 0:
+            return "", f"fetch {slug} failed: {out[-300:]}"
+        return str(clone), ""
+
+    def task_worktree_for(self, repo_slug: str, task_id: str, branch: str = "") -> Tuple[str, str]:
+        """Provision a task worktree from one explicitly selected owner/repo, never from active_repo."""
+        if branch and not branch.startswith("goober/"):
+            return "", "target branch must be a goober/ branch"
+        clone, why = self.prepare_target_repo(repo_slug)
+        if not clone:
+            return "", why
+        manager = WorkspaceManager(str(self.root), repo=clone, expected_repo=repo_slug.strip().lower())
+        return manager.task_worktree(task_id, branch)
+
     def remove_task_worktree(self, path: str) -> bool:
-        """Remove a finished task's worktree, only when nothing in it is uncommitted (its branch stays)."""
-        d = Path(path)
+        """Remove a finished task's clean worktree using its own Git common directory."""
+        d = Path(path).resolve()
         if not (d / ".git").exists() or d.parent != self.root / self.TASKS_DIR: return False
         if self._git(["status", "--porcelain"], cwd=d)[1].strip(): return False
-        return self._git(["worktree", "remove", str(d)], cwd=d)[0] == 0
+        rc, common = self._git(["rev-parse", "--git-common-dir"], cwd=d)
+        if rc != 0: return False
+        common_path = Path(common.strip())
+        if not common_path.is_absolute(): common_path = (d / common_path).resolve()
+        base_repo = common_path.parent.resolve()
+        if not base_repo.is_relative_to(self.root): return False
+        if not (base_repo / ".git").exists() and base_repo.name != ".git": return False
+        return self._git(["worktree", "remove", str(d)], cwd=base_repo)[0] == 0
 
     def unshipped(self, pushed: str = "") -> str:
         """What a task's work still lacks before it reaches a pull request: uncommitted changes, or (Goober Swarm
@@ -479,15 +549,178 @@ class WorkspaceManager:
         _, out = self._git(["status", "-s"])
         return out or "Clean working tree."
 
+    def _external_test_gate(self, base: str) -> Tuple[bool, str]:
+        """Run recognized repository tests in a fresh checkout with a credential-free environment."""
+        rc, changed = self._git(["diff", "--name-only", f"origin/{base}...HEAD"])
+        if rc != 0:
+            return False, f"cannot enumerate target changes: {changed[-300:]}"
+        files = [line.strip() for line in changed.splitlines() if line.strip()]
+        code = [p for p in files if not p.lower().endswith((".md", ".mdx", ".rst", ".txt", ".adoc"))]
+        if not code:
+            return True, "documentation-only change; diff check passed"
+
+        root = self.active_repo
+        commands = []
+        if (root / "go.mod").is_file():
+            commands = [["go", "test", "./..."]]
+        elif (root / "Cargo.toml").is_file():
+            commands = [["cargo", "test", "--locked", "--offline"]]
+        elif (root / "package.json").is_file():
+            try:
+                package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+                if (package.get("scripts") or {}).get("test"):
+                    commands = [["npm", "test"]]
+            except (OSError, ValueError):
+                return False, "package.json is unreadable; refusing to push untested code"
+        elif (root / "pyproject.toml").is_file() or (root / "setup.cfg").is_file() or (root / "tests").is_dir() or (root / "test").is_dir():
+            config = ""
+            for config_file in (root / "pyproject.toml", root / "setup.cfg"):
+                if config_file.is_file():
+                    try:
+                        config += config_file.read_text(encoding="utf-8")
+                    except OSError:
+                        return False, f"{config_file.name} is unreadable; refusing to push untested code"
+            test_root = root / ("tests" if (root / "tests").is_dir() else "test")
+            test_files = list(test_root.rglob("test*.py")) if test_root.is_dir() else []
+            if not test_files:
+                return False, "Python project has no discoverable test files; refusing to push untested code"
+            pytest_style = "[tool.pytest" in config or "[tool:pytest]" in config
+            if not pytest_style:
+                for test_file in test_files[:100]:
+                    try:
+                        source = test_file.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    if "import pytest" in source or "def test_" in source:
+                        pytest_style = True
+                        break
+            commands = [["python3", "-m", "pytest", "-q"]] if pytest_style else [
+                ["python3", "-m", "unittest", "discover", "-s", test_root.name]]
+        if not commands:
+            return False, "code changed but no supported existing test suite was found; refusing to push"
+
+        _, gated_sha = self._git(["rev-parse", "HEAD"])
+        gated_sha = gated_sha.strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", gated_sha):
+            return False, "could not identify the exact target commit"
+        tmp = Path(tempfile.mkdtemp(prefix="goober-target-gate-"))
+        src, home = tmp / "src", tmp / "home"
+        home.mkdir()
+        env = selfdev._gate_env(str(home))
+
+        def run_step(command: list, cwd: Path, timeout: int = 600) -> Tuple[bool, str]:
+            try:
+                result = subprocess.run(command, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return False, f"{' '.join(command)} could not complete: {e}"
+            if result.returncode != 0:
+                output = ((result.stdout or "") + (result.stderr or ""))[-1200:]
+                return False, f"{' '.join(command)} failed: {output}"
+            return True, ""
+
+        try:
+            ok, why = run_step(["git", "clone", "--quiet", "--no-local", "--no-checkout", str(root), str(src)], tmp, 300)
+            if not ok:
+                return False, f"fresh credential-free clone failed: {why}"
+            ok, why = run_step(["git", "checkout", "--quiet", "--detach", gated_sha], src, 120)
+            if not ok:
+                return False, f"checkout of gated commit failed: {why}"
+            for command in commands:
+                ok, why = run_step(command, src)
+                if not ok:
+                    return False, why
+            return True, f"passed in a fresh credential-free clone: {'; '.join(' '.join(c) for c in commands)}"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def _external_gated_push(self, msg: str, branch: str = "", task_id: str = "") -> str:
+        """Validate origin, task branch, diff and tests before pushing a PR branch."""
+        slug = self._slug()
+        if not self.expected_repo or slug.lower() != self.expected_repo.lower():
+            return f"[GIT ERROR] Expected repository {self.expected_repo or '(unset)'}, but origin is {slug or '(unknown)'}."
+        ok, info = self._github_result()
+        if not ok:
+            return f"[GIT ERROR] Cannot verify target repository/default branch: {info.get('error', 'GitHub lookup failed')}"
+        current = self._branch()
+        target = branch or current
+        expected_branch = selfdev.task_branch(task_id) if task_id else ""
+        if not expected_branch or target != expected_branch or current != expected_branch:
+            return f"[GIT ERROR] Refusing branch mismatch: task {task_id or '(unknown)'} must use {expected_branch or '(no task branch)'}, current={current}, requested={target}."
+        if not target.startswith("goober/") or target in (info["default"], "main", "master"):
+            return "[GIT ERROR] Target repositories may only push a task-owned goober/ branch; default branches are protected."
+        if current != target:
+            return f"[GIT ERROR] Current branch {current} does not match requested task branch {target}."
+        self._git(["add", "-A"])
+        rc, out = self._git(["commit", "-m", msg])
+        if rc != 0 and "nothing to commit" not in out.lower():
+            return f"[GIT ERROR] commit failed: {out[-400:]}"
+        rc, out = self._git(["fetch", "origin", info["default"]], timeout=180)
+        if rc != 0:
+            return f"[GIT ERROR] fetch origin/{info['default']} failed: {out[-400:]}"
+        _, behind = self._git(["rev-list", "--count", f"HEAD..origin/{info['default']}"])
+        if behind.strip() not in ("", "0"):
+            rc, out = self._git(["rebase", f"origin/{info['default']}"])
+            if rc != 0:
+                self._git(["rebase", "--abort"])
+                return f"[GIT ERROR] rebase onto origin/{info['default']} failed; nothing pushed: {out[-500:]}"
+        rc, out = self._git(["diff", "--check", f"origin/{info['default']}...HEAD"])
+        if rc != 0:
+            return f"[GIT ERROR] whitespace/conflict check failed; nothing pushed: {out[-500:]}"
+        ok, gate = self._external_test_gate(info["default"])
+        if not ok:
+            return f"[GIT ERROR] target-repository gate failed; nothing pushed. {gate}"
+        _, ahead = self._git(["rev-list", "--count", f"origin/{info['default']}..HEAD"])
+        if ahead.strip() in ("", "0"):
+            return "[GIT OK] Nothing to push; target default branch already contains this work."
+        rc, out = self._git(selfdev.NO_HOOKS + ["push", "-u", "origin", target], timeout=180)
+        if rc != 0:
+            return f"[GIT ERROR] gated push to {target} failed: {out[-400:]}"
+        rc, existing = self._gh(["pr", "list", "--repo", slug, "--head", target, "--state", "open",
+                                 "--json", "url", "--jq", ".[0].url"], timeout=60)
+        if rc == 0 and existing.strip().startswith("https://"):
+            url = existing.strip().splitlines()[0]
+        else:
+            rc, out = self._gh(["pr", "create", "--repo", slug, "--head", target, "--base", info["default"],
+                               "--title", msg[:200], "--body",
+                               f"_Opened by Goober Swarm. Repository identity and task branch were validated; gate result: {gate}. " 
+                               "A person reviews and merges; the default branch is never pushed directly._"],
+                              timeout=90)
+            match = re.search(r"https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+", out)
+            if rc != 0 or not match:
+                return f"[GIT ERROR] pushed {target}, but PR creation failed: {out[-400:]}"
+            url = match.group(0)
+        _, head = self._git(["rev-parse", "HEAD"])
+        sha = head.strip()
+        selfdev.record_push({"time": time.time(), "head": sha, "commits": [sha], "task": task_id,
+                             "branch": target, "pr": url, "repo": slug})
+        return f"[GIT OK] Target {slug} validated; {gate}; pushed {target} and opened/updated {url}. Default branch untouched."
+
+    def _github_result(self) -> Tuple[bool, dict]:
+        try:
+            return True, self._github()
+        except ValueError as e:
+            return False, {"error": str(e)}
+
     def git_commit_and_push(self, msg: str, branch: str = "", task_id: str = "") -> str:
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
         self._identity(self.active_repo)
         if self._is_self():
             return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id,
                                       pr=self._self_pr, branch=branch)
+        if self.expected_repo:
+            return self._external_gated_push(msg, branch, task_id)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
         rc, current = self._git(["branch", "--show-current"])
         target = branch or (current.strip() if rc == 0 else "") or "HEAD"
         _, op = self._git(["push", "-u", "origin", target])
         return f"[COMMIT] {oc}\n[PUSH] {op}"
+
+def target_repo_checks(workspace: WorkspaceManager, repos: List[str]) -> List[dict]:
+    """Preflight read/write workspace provisioning for every explicitly allowlisted target."""
+    checks = []
+    for slug in repos:
+        path, why = workspace.prepare_target_repo(slug)
+        checks.append({"name": f"workspace {slug}", "ok": bool(path),
+                       "detail": f"isolated checkout ready at {path}" if path else why})
+    return checks

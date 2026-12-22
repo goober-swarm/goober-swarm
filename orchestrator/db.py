@@ -6,7 +6,7 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "restart_resume", "errors", "lead_was_busy", "worktree", "pushed", "pr", "ship_held",
              "stalled_at", "stall_resumes", "branch",
              # the time budget (#117, #155, #169): without these a restart measured it from created_at again
-             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since")  # extra task fields kept in the JSON `meta` column
+             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "repo")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [
