@@ -279,8 +279,8 @@ class IssueBridge:
         if t and t.get("status") in ("RUNNING", "PAUSED"):
             if time.time() - a["started"] > self.config["max_task_minutes"] * 60:
                 self.swarm.cancel_task(a["task"])
-                return await self._close(BLOCKED, f"Stopped: the task ran longer than {self.config['max_task_minutes']} "
-                                                  f"minutes (the bridge's limit).")
+                return await self._close(BACKLOG, f"Stopped: the task ran longer than {self.config['max_task_minutes']} "
+                                                  f"minutes (the bridge's limit).", blocked=True)
             return "working"
         pushes = self._pushes_for(a["task"], a["started"])
         status, result = (t or {}).get("status", "GONE"), ((t or {}).get("result") or "").strip()[:3000]
@@ -293,7 +293,7 @@ class IssueBridge:
             shas = ", ".join(f"`{c[:10]}`" for e in pushes for c in e.get("commits", []))
             for e in pushes: self._watch(e, a["issue"])
             return await self._close(DONE, f"Landed on `main`: {shas} (passed the pre-push gate). CI is being "
-                                           f"watched; a red run is reverted automatically.\n\n**Result ({status}):\n"
+                                           f"watched; a red run is reverted automatically.\n\n**Result ({status}):**\n"
                                            f"{result or '(no summary)'}",
                                      review=[c for e in pushes for c in e.get("commits") or [e["head"]]])
         return await self._close(BACKLOG, f"The task ended **{status}** without a commit pushed for review (no pull request).\n\n"
