@@ -154,6 +154,26 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.tick(), "nothing ready")
         self.assertEqual(self.swarm.submitted, [])
 
+    def test_prospect_and_unknown_status_never_enter_coding_queue(self):
+        self.ready(5, labels=("goober", "prospect"))
+        unknown = issue(6)
+        unknown["status"] = {"name": "Ready"}   # not a GitHub native Status
+        self.gh.issues.append(unknown)
+        self.gh.events[6] = [{"event": "status_changed", "status": {"name": "Ready"},
+                              "created_at": "2026-12-22T00:00:00Z", "actor": {"login": "maint"}}]
+        self.assertEqual(self.tick(), "nothing ready")
+        self.assertEqual(self.swarm.submitted, [])
+
+    def test_preflight_fails_closed_when_native_status_api_is_unavailable(self):
+        b = self.fresh()
+        self.gh.statuses = []
+        checks = b.preflight()
+        status_check = next(x for x in checks if x["name"] == "native issue Status API")
+        self.assertFalse(status_check["ok"])
+        with self.assertRaises(ValueError):
+            b.update_config({"enabled": True}, preflight=checks)
+        self.assertFalse(b.config["enabled"])
+
     def test_daily_cap(self):
         self.b.update_config({"max_tasks_per_day": 0})
         self.ready(5)
