@@ -23,7 +23,7 @@ terminal one click away.
   reviews the work before it counts as done.
 - 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
-- 🤖 **It builds itself**: switch on self-development and the swarm takes open `goober` issues whose native Status is `Ready`,
+- 🤖 **It builds itself**: switch on self-development and the swarm takes open `goober` issues whose native Status is `Todo`,
   commits to `main` only through a test gate, and reverts its own commit if CI goes red.
   [How](https://goober-swarm.github.io/docs/development.html#selfdev)
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
@@ -76,7 +76,7 @@ the tests (`python3 -m unittest discover -s orchestrator/tests`) and `python3 sc
 `v*` tag publishes it as the (only) GitHub release.
 
 People and Goobers follow the same rules: [CONTRIBUTING.md](CONTRIBUTING.md), plus [AGENTS.md](AGENTS.md) for
-Goobers. Work happens on `main` only; open `goober` issues with native Status `Ready` are the swarm's queue. `prospect` issues are research records, not coding tasks.
+Goobers. Work happens on `main` only; open `goober` issues with native Status `Todo` are the swarm's queue. `prospect` issues are research records, not coding tasks.
 
 ---
 
