@@ -28,7 +28,7 @@ dedicated Goobers — **FROB**, **GROMP** and **QUORB** — each limited to 10 R
 (per [Groq's rate limits](https://console.groq.com/docs/rate-limits)). That 8K tokens/minute cap is less than
 OpenCode's own instructions and tool list (12,000–16,000), so Groq models run as a slim OpenCode agent
 (`goober-slim`: a short prompt, no OpenCode tools; the swarm adds it to `~/.config/opencode/opencode.json`). The
-Goober loses nothing: it works through the swarm's own commands (`@READ`, `@WRITE`, `@RUN`). A big task can still go
+Goober loses nothing: it works through the swarm's own commands (`goober_read`, `goober_write`, `goober_run`). A big task can still go
 over the minute's limit: the swarm then treats it like any rate limit and gives the work to another Goober.
 
 ## Adding a Goober {#adding}

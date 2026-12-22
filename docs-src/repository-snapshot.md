@@ -1,6 +1,6 @@
 # Repository snapshot copier
 
-`orchestrator/repo_snapshot.py` provides a standalone, fail-closed copier for a trusted repository directory. It is intentionally **not connected** to `@RUN`, `@SERVE`, `RestrictedExecutor`, or any command-launch path.
+`orchestrator/repo_snapshot.py` provides a standalone, fail-closed copier for a trusted repository directory. It is intentionally **not connected** to `goober_run`, `goober_serve`, `RestrictedExecutor`, or any command-launch path.
 
 ## Trust boundary
 
@@ -28,4 +28,4 @@ The separate [snapshot harvesting design](snapshot-harvesting.md) specifies orch
 - Expand exclusions based on actual workspace/application data and add policy tests.
 - Integrate only through a trusted execution service that owns snapshot creation, lifetime, conflict detection, and safe harvesting.
 - Keep `.git` and credentials outside the task sandbox; Git operations requiring credentials must remain a separate trusted integration.
-- Keep `@RUN` and `@SERVE` disconnected until end-to-end containment, cleanup, conflict, and adversarial tests are complete.
+- Keep `goober_run` and `goober_serve` disconnected until end-to-end containment, cleanup, conflict, and adversarial tests are complete.
