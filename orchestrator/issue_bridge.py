@@ -97,7 +97,7 @@ class IssueBridge:
                                                 number=self.config["project_number"], repo=self.repo)
         self.state = self._load("issue_bridge_state.json", 
                                 {"active": None, "day": "", "started_today": 0, "watch": [], "seen_heads": [], "unclaim": [],
-                                 "triage": 0, "watch_since": 0.0, "preflight": None, "history": [], "last_tick": 0.0, "last_error": ""})
+                                 "triage": 0, "watch_since": 0.0, "preflight": None, "history": [], "last_tick": 0.0, "last_error": "", "reviewed": []})
 
     # ------------------------------------------------------------ persistence
     def _load(self, name: str, defaults: dict) -> dict:
@@ -248,10 +248,10 @@ class IssueBridge:
         finally:
             self._save()
 
-    def _goal(self, issue: dict) -> str:
+    def _goal(self, issue: dict, owner_label: Optional[str] = None) -> str:
         n, title, body = issue["number"], issue.get("title", ""), (issue.get("body") or "")[:6000]
         labels = {(label or {}).get("name") for label in issue.get("labels") or []}
-        if "prospect" in labels:
+        if (owner_label or ("prospect" if "prospect" in labels else "goober")) == "prospect":
             return (f"GitHub prospect issue #{n} in {self.repo}: {title}\n\n{body}\n\n"
                     f"---\nResearch this provider prospect; do not treat it as an implementation task. Verify each claim using "
                     f"primary sources, cite the source URLs, and document evidence, uncertainty, and conclusions in the "
@@ -281,7 +281,13 @@ class IssueBridge:
             except Exception as e:
                 self.state["last_error"] = f"{type(e).__name__}: {str(e)[:200]}"
                 return "project queue error"
-            for item in items.values():
+            in_review = {item.issue for item in items.values() if item.status == "In review"}
+            reviewed = self.state.get("reviewed")
+            if not isinstance(reviewed, list): reviewed = []
+            self.state["reviewed"] = sorted({n for n in reviewed if isinstance(n, int) and not isinstance(n, bool)}
+                                             .intersection(in_review))
+
+            for item in sorted(items.values(), key=lambda entry: entry.issue):
                 names = set(item.labels)
                 if (item.state != "OPEN" or item.status != "Ready" or HUMAN in names or
                         not names.intersection(OWNERSHIP)):
@@ -295,7 +301,31 @@ class IssueBridge:
                 current_labels = {(label or {}).get("name") for label in issue.get("labels") or []}
                 if HUMAN in current_labels or not current_labels.intersection(OWNERSHIP):
                     continue
-                return await self._start(issue)
+                owner_label = next(label for label in OWNERSHIP if label in names)
+                result = await self._start(issue, owner_label=owner_label)
+                if not result.startswith("claim lost"):
+                    return result
+
+            if self.config["review"]:
+                reviewed = set(self.state["reviewed"])
+                for item in sorted(items.values(), key=lambda entry: entry.issue):
+                    names = set(item.labels)
+                    if (item.state != "OPEN" or item.status != "In review" or HUMAN in names or
+                            not names.intersection(OWNERSHIP) or item.issue in reviewed):
+                        continue
+                    ok, issue = await self._api("GET", f"repos/{r}/issues/{item.issue}")
+                    if not ok:
+                        self.state["last_error"] = str(issue)[:200]
+                        return "github error"
+                    if not isinstance(issue, dict) or issue.get("state", "open") != "open" or "pull_request" in issue:
+                        continue
+                    current_labels = {(label or {}).get("name") for label in issue.get("labels") or []}
+                    if HUMAN in current_labels or not current_labels.intersection(OWNERSHIP):
+                        continue
+                    owner_label = next(label for label in OWNERSHIP if label in names)
+                    result = await self._start(issue, kind="review", owner_label=owner_label)
+                    if not result.startswith("claim lost"):
+                        return result
             return "nothing ready"
 
         ok, issues = await self._api("GET", f"repos/{r}/issues?state=open&labels={READY}&sort=created&direction=asc"
@@ -310,22 +340,42 @@ class IssueBridge:
             return await self._start(issue)
         return "nothing ready"
 
-    async def _start(self, issue: dict) -> str:
+    async def _start(self, issue: dict, kind: str = "work", owner_label: Optional[str] = None) -> str:
         n = issue["number"]
         project_mode = bool(self.config["project_number"])
         if project_mode:
+            items = await asyncio.to_thread(self.board.load)
+            item = items.get(n)
+            labels = set(item.labels) if item else set()
+            expected_status = "Ready" if kind == "work" else "In review"
+            if (item is None or item.state != "OPEN" or item.status != expected_status or HUMAN in labels or
+                    not labels.intersection(OWNERSHIP)):
+                return f"claim lost #{n}"
+            owner_label = next(label for label in OWNERSHIP if label in labels)
             await self._relabel(n, [READY], [PROGRESS])
+        if kind == "review":
+            goal = (f"Review the {owner_label} issue #{n} in {self.repo}: {issue.get('title', '')}\n\n"
+                    f"{(issue.get('body') or '')[:6000]}\n\n"
+                    f"For goober work, inspect the code, tests, and linked pull request. For prospect work, check the "
+                    f"evidence, primary-source URLs, claims, and conclusions. Do not edit, commit, or push anything. "
+                    f"Report concrete findings with file/line or source URL, or say it looks right.")
+        else:
+            goal = self._goal(issue, owner_label=owner_label)
         try:
-            tid = await self.swarm.submit_task(self._goal(issue), free_only=True, source=f"issue #{n}",
+            tid = await self.swarm.submit_task(goal, free_only=True, source=f"{'review' if kind == 'review' else 'issue'} #{n}",
                                                limits={"turns": 80})   # one issue = a small change (#117)
         except Exception:
-            if project_mode: await self._relabel(n, [PROGRESS], [READY])
+            if project_mode: await self._relabel(n, [PROGRESS], [READY if kind == "work" else DONE])
             raise
-        self.state["active"] = {"issue": n, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
+        active = {"issue": n, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
+        if project_mode:
+            active.update(project=True, kind=kind, owner_label=owner_label)
+        self.state["active"] = active
         self.state["started_today"] += 1
-        self._log("started", issue=n, task=tid)
+        self._log("started", issue=n, task=tid, kind=kind)
         if not project_mode: await self._relabel(n, [READY], [PROGRESS])
-        await self._comment(n, f"Picked up by the swarm as `{tid}` (free Goobers only). The work is tracked in "
+        task_type = "review" if kind == "review" else "work"
+        await self._comment(n, f"Picked up by the swarm as a {task_type} task `{tid}` (free Goobers only). The work is tracked in "
                                f"Project Status In progress; I'll link its result here.")
         await self._say(f"picked up #{n} ({issue.get('title', '')[:80]}) as {tid}.")
         return f"started #{n}"
@@ -344,6 +394,13 @@ class IssueBridge:
             return "working"
         pushes = self._pushes_for(a["task"], a["started"])
         status, result = (t or {}).get("status", "GONE"), ((t or {}).get("result") or "").strip()[:3000]
+        if a.get("kind") == "review":
+            return await self._close(DONE, f"Review finished ({status}).\n\n{result or '(no findings reported)'}")
+        if a.get("project") and a.get("owner_label") == "prospect":
+            links = sorted({e.get("pr") or e.get("branch") for e in pushes if _on_branch(e)})
+            extra = f"\n\nPull request: {', '.join(links)}" if links else ""
+            return await self._close(DONE, f"Research finished ({status}).{extra}\n\n"
+                                           f"{result or '(no findings reported)'}")
         if prs := [e for e in pushes if _on_branch(e)]:
             links = sorted({e.get("pr") or e.get("branch") for e in prs})
             return await self._close(DONE, f"Pull request for review: {', '.join(links)} (its commits passed the "
@@ -364,6 +421,10 @@ class IssueBridge:
         n = a["issue"]
         self._log("finished", issue=n, task=a["task"], outcome=label)
         await self._relabel(n, [PROGRESS], [label])
+        if a.get("project") and a.get("kind") == "review" and label == DONE:
+            reviewed = self.state.get("reviewed")
+            if not isinstance(reviewed, list): reviewed = []
+            self.state["reviewed"] = sorted({value for value in reviewed if isinstance(value, int)} | {n})
         await self._comment(n, text)
         await self._say(f"#{n} finished: {label}.")
         if review and self.config["review"]:

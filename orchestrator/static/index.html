@@ -1434,11 +1434,12 @@ async function refreshBridge() {
     $('bridgeEnabled').checked = !!c.enabled; $('bridgeCap').value = c.max_tasks_per_day ?? 3;
     $('bridgeMinutes').value = c.max_task_minutes ?? 120; $('bridgeRevert').checked = !!c.auto_revert;
     $('bridgeReview').checked = !!c.review;
-    $('bridgeProjectOwner').value = c.project_owner || ''; $('bridgeProjectNumber').value = c.project_number == null ? '' : c.project_number;
+    const projectOwner = c.project_owner || 'goober-swarm', projectNumber = c.project_number ?? 3;
+    $('bridgeProjectOwner').value = projectOwner; $('bridgeProjectNumber').value = projectNumber;
     const a = d.active;
     $('bridgeState').textContent = (c.enabled ? 'On' : 'Off') + ' · ' + (a ? 'working on #' + a.issue + ' (' + a.task + ')' : 'idle') +
       ' · started today: ' + (d.started_today || 0) + ' · watching CI: ' + (d.watching || []).length +
-      ' · project: ' + (c.project_owner && c.project_number ? c.project_owner + '#' + c.project_number : 'legacy goober:ready labels') +
+      ' · queue: ' + (projectNumber === 0 ? 'legacy goober:ready labels' : projectOwner + '#' + projectNumber + ' (Ready status)') +
       (d.triage_issue ? ' · red-CI triage: #' + d.triage_issue : '') + (d.last_error ? ' · last error: ' + d.last_error : '');
     const box = $('bridgeChecks'); box.replaceChildren();
     const pf = d.preflight;

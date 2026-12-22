@@ -39,7 +39,11 @@ class FakeGH:
             self.open_issues[n] = "open"
             return True, {"number": n}
         if method == "GET" and path.split("/issues/")[-1].isdigit():
-            return True, {"state": self.open_issues.get(int(path.split("/issues/")[-1]), "closed")}
+            number = int(path.split("/issues/")[-1])
+            for item in self.issues:
+                if item["number"] == number:
+                    return True, item
+            return True, {"state": self.open_issues.get(number, "closed")}
         if method == "GET" and "/actions/runs?head_sha=" in path:
             return True, {"workflow_runs": self.runs.get(path.split("head_sha=")[1].split("&")[0], [])}
         return True, {}
@@ -64,6 +68,26 @@ class FakeSwarm:
         return True
 
 
+class FakeBoard:
+    def __init__(self):
+        self.items, self.moves = {}, []
+        self.fail_moves = False
+
+    def load(self):
+        return self.items
+
+    def move(self, number, status):
+        self.moves.append((number, status))
+        item = self.items.get(number)
+        if self.fail_moves or item is None:
+            return False
+        item.status = status
+        return True
+
+    def check(self):
+        return {"ok": True}
+
+
 def issue(n, labels=("goober:ready",), pr=False):
     d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels]}
     if pr: d["pull_request"] = {}
@@ -78,8 +102,10 @@ class Bridge(unittest.TestCase):
         self.b.update_config({"enabled": True})
 
     def make(self):
-        return IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
-                              revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+        bridge = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
+                                revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+        bridge.update_config({"project_number": 0})
+        return bridge
 
     def tick(self):
         return asyncio.run(self.b.tick())
@@ -313,7 +339,9 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.b.state["last_error"], "")
 
     def fresh(self, name="pf"):
-        return IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / name, ledger_dir=self.dir / "l3", repo=REPO)
+        bridge = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / name, ledger_dir=self.dir / "l3", repo=REPO)
+        bridge.update_config({"project_number": 0})
+        return bridge
 
     def test_switching_on_is_refused_unless_preflight_passes(self):
         self.gh.push = False
@@ -398,6 +426,90 @@ class Bridge(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertIn("/issues/9/", posts[0][1])
         self.assertIn("Looks right.", posts[0][2]["body"])
+
+
+class ProjectMode(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.gh, self.swarm, self.reverted = FakeGH(), FakeSwarm(), []
+        self.b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
+                                revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+        self.b.update_config({"project_number": 3})
+        self.board = FakeBoard()
+        self.b.board = self.board
+        self.b.update_config({"enabled": True}, preflight=[{"name": "test", "ok": True, "detail": "ok"}])
+
+    def tick(self):
+        return asyncio.run(self.b.tick())
+
+    def queue(self, number, status="Ready", labels=("goober",), state="OPEN"):
+        data = issue(number, labels=labels)
+        self.gh.issues.append(data)
+        self.board.items[number] = types.SimpleNamespace(issue=number, state=state, labels=tuple(labels), status=status)
+        return data
+
+    def test_ready_goober_is_claimed_and_completed_into_in_review(self):
+        self.queue(5)
+        self.assertEqual(self.tick(), "started #5")
+        self.assertEqual(self.board.moves, [(5, "In progress")])
+        self.assertEqual(self.b.state["active"]["owner_label"], "goober")
+        SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40], "task": "task-1",
+                        "branch": "goober/task-1", "pr": "https://github.com/goober-swarm/goober-swarm/pull/9"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE", result="Implemented it.")
+        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertEqual(self.board.moves, [(5, "In progress"), (5, "In review")])
+        self.assertEqual(self.board.items[5].status, "In review")
+        self.assertEqual(self.gh.posted("/labels"), [])
+
+    def test_backlog_is_never_picked_up(self):
+        self.queue(6, status="Backlog")
+        self.assertEqual(self.tick(), "nothing ready")
+        self.assertEqual(self.swarm.submitted, [])
+        self.assertEqual(self.board.moves, [])
+
+    def test_ready_prospect_gets_research_guidance(self):
+        self.queue(7, labels=("prospect",))
+        self.assertEqual(self.tick(), "started #7")
+        _, goal, extra = self.swarm.submitted[0]
+        self.assertIn("Research this provider prospect", goal)
+        self.assertIn("primary sources", goal)
+        self.assertIn("Never run live provider probes", goal)
+        self.assertNotIn("Land it with", goal)
+        self.assertNotIn("@GIT:COMMIT:Fixes", goal)
+        self.assertEqual(self.b.state["active"]["owner_label"], "prospect")
+        self.assertEqual(self.board.moves, [(7, "In progress")])
+
+    def test_finished_prospect_moves_to_in_review_not_blocked(self):
+        self.queue(10, labels=("prospect",))
+        self.assertEqual(self.tick(), "started #10")
+        self.swarm.tasks["task-1"].update(status="DONE", result="Vetted: the primary sources agree.")
+        self.assertEqual(self.tick(), "closed #10 as goober:done")
+        self.assertEqual(self.board.moves, [(10, "In progress"), (10, "In review")])
+        self.assertEqual(self.board.items[10].status, "In review")
+
+    def test_failed_project_task_is_moved_to_blocked(self):
+        self.queue(8)
+        self.assertEqual(self.tick(), "started #8")
+        self.swarm.tasks["task-1"].update(status="FAILED", result="Could not complete.")
+        self.assertEqual(self.tick(), "closed #8 as goober:blocked")
+        self.assertEqual(self.board.moves, [(8, "In progress"), (8, "Blocked")])
+        self.assertEqual(self.board.items[8].status, "Blocked")
+
+    def test_in_review_issue_is_reviewed_once_and_returned_to_in_review(self):
+        self.queue(9, status="In review", labels=("prospect",))
+        self.assertEqual(self.tick(), "started #9")
+        _, goal, extra = self.swarm.submitted[0]
+        self.assertEqual(extra["source"], "review #9")
+        self.assertIn("check the evidence, primary-source URLs", goal)
+        self.assertIn("Do not edit, commit, or push anything", goal)
+        self.assertEqual(self.board.moves, [(9, "In progress")])
+        self.swarm.tasks["task-1"].update(status="DONE", result="Evidence is supported.")
+        self.assertEqual(self.tick(), "closed #9 as goober:done")
+        self.assertEqual(self.board.moves, [(9, "In progress"), (9, "In review")])
+        self.assertIn(9, self.b.state["reviewed"])
+        self.assertEqual(self.tick(), "nothing ready")
+        self.assertEqual(len(self.swarm.submitted), 1)
 
 
 class FreeOnly(unittest.TestCase):
