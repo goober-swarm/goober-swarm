@@ -15,6 +15,11 @@ class ToCommandTests(unittest.TestCase):
         self.assertEqual(G.to_command("search", {"pattern": "foo|bar", "glob": "*.py"}), ("cmd", "SEARCH", "foo|bar|*.py"))
         self.assertEqual(G.to_command("split", {"brief": "do x", "files": "x.py"}), ("cmd", "SPLIT", "do x|x.py"))
         self.assertEqual(G.to_command("to", {"name": "splat", "brief": "b"}), ("cmd", "TO", "splat|b"))
+        self.assertEqual(G.to_command("handoff", {"reason": "need another owner"}),
+                         ("cmd", "HANDOFF", "|need another owner"))
+        self.assertEqual(G.to_command("handoff", {"name": "SPLAT", "reason": "other file"}),
+                         ("cmd", "HANDOFF", "SPLAT|other file"))
+        with self.assertRaises(ValueError): G.to_command("handoff", {"name": "SPLAT"})
         self.assertEqual(G.to_command("wait", {}), ("cmd", "WAIT", ""))
         kind, path, body = G.to_command("edit", {"path": "a.py", "search": "x\n", "replace": "y"})
         self.assertEqual((kind, path), ("edit", "a.py"))
@@ -50,6 +55,22 @@ class TurnToolsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Recorded", await tt.call(f"Bearer {token}", "done", {"report": "ok"}))
             self.assertEqual(ctx.deferred, [("DONE", "ok")])
             self.assertEqual(h.swarm.tasks[tid]["status"], "RUNNING")
+
+    async def test_handoff_is_deferred(self):
+        async with Harness(names=("BLOOP", "SPLAT", "CHONK"),
+                           scripts={"BLOOP": ["@TO:SPLAT|do s1"]}) as h:
+            tid = h.task()
+            await h.handle(tid, "BLOOP", "split work")
+            sub = h.swarm.tasks[tid]["subtasks"][0]
+            msg = h.queued("SPLAT")[0]
+            ctx = P.TurnCtx(msg, h.swarm.tasks[tid], False, True, "")
+            tt = G.TurnTools(h.swarm)
+            token = tt.open(ctx)
+
+            self.assertIn("Recorded", await tt.call(f"Bearer {token}", "handoff",
+                                                       {"name": "CHONK", "reason": "needs vision"}))
+            self.assertEqual(ctx.deferred, [("HANDOFF", "CHONK|needs vision")])
+            self.assertEqual(sub["to"], "SPLAT")
 
 
 class McpOnlyTests(unittest.IsolatedAsyncioTestCase):

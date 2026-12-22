@@ -189,6 +189,11 @@ async def gt_to(name: str, brief: str, ctx: Context) -> str:
     return await _gcall(ctx, "to", name=name, brief=brief)
 
 
+@gtools.tool(name="handoff", description=goober_tools.TOOLS["handoff"][0])
+async def gt_handoff(ctx: Context, reason: str, name: str = "") -> str:
+    return await _gcall(ctx, "handoff", name=name, reason=reason)
+
+
 @gtools.tool(name="cancel", description=goober_tools.TOOLS["cancel"][0])
 async def gt_cancel(parts: str, ctx: Context) -> str:
     return await _gcall(ctx, "cancel", parts=parts)

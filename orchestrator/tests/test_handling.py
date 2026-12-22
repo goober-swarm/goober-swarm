@@ -181,5 +181,90 @@ class HandlingTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any("Only the lead cancels parts" in m.body for m in feedback))
 
 
+async def run_handoff(h, m, arg, log=()):
+    """Apply one @HANDOFF the way the deferred loop of a tool turn does: after the turn, with its tool log."""
+    task = h.swarm.tasks[m.tid]
+    is_lead = task["lead"] == m.target and not m.sub
+    ctx = P.TurnCtx(m, task, is_lead, not is_lead, "", span="")
+    ctx.log = list(log)
+    await h.swarm.run_tool(ctx, "cmd", "HANDOFF", arg)
+    return ctx
+
+
+class HandoffTests(unittest.IsolatedAsyncioTestCase):
+    async def _part(self, h, tid):
+        """The one part of a task started with @TO, and the turn queued for its helper."""
+        await h.handle(tid, "BLOOP", "split work")
+        s = h.swarm.tasks[tid]["subtasks"][0]
+        return s, h.queued(s["to"])[0]
+
+    async def test_helper_handoff_moves_part_with_context_and_notifies_lead(self):
+        """@HANDOFF:name|reason hands the helper's current part to that teammate: the new turn carries the original
+        brief, the reason and the completed turn's tool log, the part keeps its id and stays open, and the lead
+        gets a one-line notice."""
+        async with Harness(names=("BLOOP", "SPLAT", "CHONK"), scripts={"BLOOP": ["@TO:SPLAT|do s1"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            s, m = await self._part(h, tid)
+            self.assertEqual((s["id"], s["to"]), ("s1", "SPLAT"))
+
+            ctx = await run_handoff(h, m, "CHONK|needs vision", ["@READ:a.py", "@EDIT:a.py"])
+
+            self.assertEqual(s["to"], "CHONK")
+            self.assertEqual(s["handoffs"], 1)
+            self.assertEqual(s["status"], "running")
+            self.assertTrue(ctx.routed)          # no extra feedback turn for the Goober that handed it off
+
+            moved = h.queued("CHONK")
+            self.assertEqual(len(moved), 1)
+            self.assertEqual(moved[0].sub, "s1")
+            self.assertIn("do s1", moved[0].body)            # the brief
+            self.assertIn("needs vision", moved[0].body)     # the reason
+            self.assertIn("@READ:a.py", moved[0].body)       # what it did in the turn
+            self.assertIn("@EDIT:a.py", moved[0].body)
+
+            notice = h.queued("BLOOP")
+            self.assertEqual(len(notice), 1)
+            self.assertIn("HANDOFF: SPLAT handed s1 to CHONK", notice[0].body)
+            self.assertTrue(h.messages(kind="HANDOFF", sender="SPLAT", tid=tid))
+
+    async def test_handoff_without_a_name_picks_a_free_teammate(self):
+        """Name left out: the best free teammate takes the part (never the Goober handing it off, nor the lead)."""
+        async with Harness(names=("BLOOP", "SPLAT", "CHONK"), scripts={"BLOOP": ["@TO:SPLAT|do s1"]}) as h:
+            tid = h.task()
+            s, m = await self._part(h, tid)
+            await run_handoff(h, m, "|cannot reach the file")
+            self.assertEqual(s["to"], "CHONK")
+            self.assertEqual(s["handoffs"], 1)
+            self.assertIn("cannot reach the file", h.queued("CHONK")[0].body)
+
+    async def test_third_handoff_of_a_part_is_refused(self):
+        """At most 2 handoffs per part across successive owners: the third changes nothing and says why."""
+        async with Harness(names=("BLOOP", "SPLAT", "CHONK"), scripts={"BLOOP": ["@TO:SPLAT|do s1"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            s, m = await self._part(h, tid)
+
+            await run_handoff(h, m, "CHONK|first")
+            await run_handoff(h, h.queued("CHONK")[0], "SPLAT|second")
+            self.assertEqual((s["to"], s["handoffs"]), ("SPLAT", 2))
+
+            ctx = await run_handoff(h, h.queued("SPLAT")[0], "CHONK|third")
+            self.assertEqual((s["to"], s["handoffs"]), ("SPLAT", 2))
+            self.assertTrue(any("[HANDOFF] Refused" in x for x in ctx.fb))
+            self.assertEqual(h.queued("CHONK"), [])
+            self.assertFalse(ctx.routed)
+
+    async def test_lead_may_not_handoff(self):
+        """Only a helper hands off its part; the lead already routes work with @TO/@SPLIT."""
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            ctx = await run_handoff(h, P.Msg(tid, "USER", "BLOOP", "goal", "lead turn"), "SPLAT|tired")
+            self.assertTrue(any("[ROUTER]" in x and "lead" in x for x in ctx.fb))
+            self.assertEqual(h.queued("SPLAT"), [])
+            self.assertEqual(t["subtasks"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

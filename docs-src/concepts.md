@@ -171,6 +171,13 @@ the orchestrator: `goober_consult` asks a teammate a quick question (a second op
 answer comes back as the tool's result in the same turn. The teammate answers in a short turn with no tools, and
 a task allows 12 such questions.
 
+A helper whose part belongs to someone else can hand it on: `goober_handoff(reason, name="")` passes the part,
+the reason and everything the helper did this turn (its tool-call log) to a teammate — the one named, or the best
+free one when `name` is left out. `reason` is required. Like `goober_to`, it is deferred: recorded now and applied
+when the turn ends, and dropped if the turn runs out of time or fails. The lead gets a one-line notice, and a part
+takes at most 2 handoffs, so work can't bounce from Goober to Goober — after that the helper finishes it with
+`goober_done` or `goober_blocked`.
+
 A Goober on a free tier with per-minute limits (Groq, OpenRouter `:free`, AI Studio, Workers AI) is paced inside its
 turn: each tool call is another request to its model, so the swarm holds a tool result back until the provider's
 minute has room, and cuts very large results short. If a turn is still cut off, the steps it already took are passed

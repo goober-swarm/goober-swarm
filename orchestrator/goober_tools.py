@@ -45,7 +45,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
                "after": ("parts it needs done first, e.g. s1,s2 (optional): it starts by itself after them", False)}),
     "to": ("LEAD ONLY: give a part to one named teammate.",
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
-    "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
+    "handoff": ("Hand your current part to a teammate with the reason and what you have done so far. Leave name out to let the swarm choose.", {"name": ("teammate name (optional)", False), "reason": ("why you are handing off", True)}),
+      "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
     "wait": ("LEAD ONLY: nothing to do until your running parts report; end your turn after this.", {}),
     "git": ("Git and GitHub. action: status | commit (arg = message: runs the tests, pushes your branch, opens or "
             "updates the pull request) | sync (rebase onto main; after fixing conflicts with edit, sync again; arg abort "
@@ -73,7 +74,7 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
              {"report": ("the report", True)}),
     "blocked": ("You cannot continue: say why.", {"reason": ("why", True)}),
 }
-DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked"}
+DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff"}
 GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "CREATE_ISSUE", "REPOS", "CLONE"}
 LEAD_ONLY = {"split", "to", "cancel", "wait"}
 
@@ -96,7 +97,7 @@ def tools_help(role: str) -> str:
     return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
             "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
             "read/search/diff/run/edit/write/git/fetch/web/shot/consult answer straight away; done, blocked, split, to, "
-            "cancel, wait and ask apply when your turn ends, so end your turn after them. Do not write @ tags.\n"
+            "cancel, wait, handoff and ask apply when your turn ends, so end your turn after them. Do not write @ tags.\n"
             + "\n".join(lines) + "\nFinish with goober_done (or goober_blocked with why).\n")
 
 
@@ -127,6 +128,8 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "NOTE", f"{a['kind'].strip()}|{a['text'].strip()}"
     if tool == "to":
         return "cmd", "TO", f"{a['name'].strip()}|{a['brief'].strip()}"
+    if tool == "handoff":
+        return "cmd", "HANDOFF", f"{a.get('name', '').strip()}|{a['reason'].strip()}"
     if tool == "git":
         action, arg = a["action"].strip().upper(), a.get("arg", "").strip()
         if action not in GIT_ACTIONS: raise ValueError(f"git: unknown action {a['action']!r}")
