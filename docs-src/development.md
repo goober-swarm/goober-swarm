@@ -81,7 +81,7 @@ review:
    `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
    passing commit is pushed, to the task's `goober/<task id>` branch with a pull request; never to `main`. A failure pushes nothing and hands the output back to the Goober.
    Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
-   carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
+   carries a `pre-push` hook that refuses any other push, so `goober_run git push` doesn't skip the gate by accident. It
    is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.
 2. **Work intake: the issue bridge** (`orchestrator/issue_bridge.py`, *off by default*). It takes open issues
    labelled `goober:ready` by someone with write access (never `human-led` issues or pull requests), one at a time,
@@ -129,7 +129,7 @@ is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep
 
 1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights) and
    `gh auth setup-git` (so the gated push and the auto-revert can push over https; the preflight checks it), then
-   `@GIT:CLONE:goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
+   `goober_git (clone):goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
    (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.

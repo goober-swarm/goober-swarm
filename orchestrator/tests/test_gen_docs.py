@@ -87,6 +87,14 @@ class DocsGenerator(unittest.TestCase):
         # Concepts states Goobers work only through the goober MCP server's tool calls.
         self.assertIn("goober MCP server's tool calls", concepts)
 
+        # The web app page names goober_* tools too, and no page presents @ tags as
+        # Goober tool calls (webapp keeps only @NAME chat addressing).
+        webapp = text("webapp.html")
+        self.assertIn("goober_git", webapp)
+        self.assertNotRegex(
+            webapp,
+            r"@(READ|EDIT|WRITE|RUN|DONE|GIT|SHOT|BLOCKED|ASK|SPLIT|TO|CONSULT|WEB|FETCH|SEARCH|DIFF|SHOW|SERVE)\b")
+
         # The protocol page names goober_* calls as what Goobers actually use...
         self.assertIn("goober MCP server's tool calls", protocol)
         self.assertIn("goober_read", protocol)
