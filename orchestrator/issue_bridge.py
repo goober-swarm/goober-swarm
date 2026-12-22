@@ -1,7 +1,7 @@
 """Issue -> task bridge. Native GitHub Status is the workflow source of truth.
 
-Only open issues with the `goober` umbrella label and native Status `Todo` are eligible. A recent
-`status_changed` event by a repository writer is required; `prospect` and `human-led` issues are excluded.
+Only open issues with the `goober` umbrella label and native Status `Todo` are eligible. The issue author must
+have repository write access; `prospect` and `human-led` issues are excluded.
 Pickup moves an issue to `In progress`; a branch PR moves it to `In review`; completed main work moves it
 to `Done`; blocked work returns to `Backlog` with the special-purpose `blocked` label.
 
@@ -185,21 +185,16 @@ class IssueBridge:
             ok, result = await self._api("DELETE", f"{path}/labels/{BLOCKED_LABEL}")
             if not ok: raise RuntimeError(f"could not remove stale blocked marker from issue #{n}: {str(result)[:200]}")
 
-    async def _status_changed_by_writer(self, n: int) -> bool:
-        """Only a writer's latest native Status change to Todo authorizes autonomous pickup."""
-        r = self.repo
-        events = []
-        for endpoint in ("events", "timeline"):
-            ok, page = await self._api("GET", f"repos/{r}/issues/{n}/{endpoint}?per_page=100")
-            if ok and isinstance(page, list): events.extend(page)
-        changes = [e for e in events if isinstance(e, dict) and e.get("event") == "status_changed"]
-        if not changes: return False
-        latest = max(changes, key=lambda e: str(e.get("created_at") or ""))
-        changed = latest.get("status") or ((latest.get("changes") or {}).get("status") or {}).get("to") or {}
-        if not isinstance(changed, dict) or changed.get("name") != READY: return False
-        who = (latest.get("actor") or {}).get("login", "")
+    async def _authored_by_writer(self, issue: dict) -> bool:
+        """Only issues authored by a repository writer qualify for autonomous pickup.
+
+        GitHub exposes native Status on issue reads and accepts Status writes, but the
+        status_changed actor is webhook-only (not returned by REST issue/timeline events).
+        Requiring a writer-author prevents untrusted public issue authors from queueing work.
+        """
+        who = ((issue.get("user") or {}).get("login") if isinstance(issue, dict) else "") or ""
         if not who: return False
-        ok, perm = await self._api("GET", f"repos/{r}/collaborators/{who}/permission")
+        ok, perm = await self._api("GET", f"repos/{self.repo}/collaborators/{who}/permission")
         return ok and isinstance(perm, dict) and perm.get("permission") in WRITERS
 
     # ------------------------------------------------------------ the loop body
@@ -251,7 +246,7 @@ class IssueBridge:
             if ("pull_request" in issue or GOOBER not in names or PROSPECT in names or HUMAN in names
                     or self._status_name(issue) != READY):
                 continue
-            if not await self._status_changed_by_writer(issue["number"]): continue
+            if not await self._authored_by_writer(issue): continue
             return await self._start(issue)
         return "nothing ready"
 
