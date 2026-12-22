@@ -178,9 +178,12 @@ on, so the next Goober builds on them.
 
 If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready
 Goober, never to one that already failed the same task in the last half hour (up to 6 hand-offs per message). If
-nobody can take the lead's message, the task **pauses** instead of failing. It tries again by itself after 15 minutes, up to 3 times, with every
-Goober given another chance; press ▶ to carry on sooner. A task you paused yourself stays paused. A Goober that keeps
-answering without tags is replaced and starts a fresh conversation next time.
+nobody can take the lead's message, the task **pauses** instead of failing, and the swarm keeps retrying it by
+itself: three quick attempts 15 minutes apart, then with exponential backoff — 1 h, 2 h, 4 h, capped at 6 h — as
+long as any usable Goober exists. Attempts stop only at the task's limits (turns, lead changes or wall-clock
+minutes), when you cancel the task, or when you pause it yourself. Press ▶ to carry on sooner; a task you paused
+yourself stays paused. A Goober that keeps answering without tags is replaced and starts a fresh conversation next
+time.
 
 A rate-limited Goober cools down for 15 minutes, or until the provider says its quota resets ("Resets in 124h").
 Cooldowns survive restarts.
@@ -198,9 +201,10 @@ task for good.
 
 ## Restarts {#restarts}
 
-If the orchestrator restarts (an edit to its code, a VM reboot), running tasks **carry on by themselves**: a line in
-the chat says so, conversations continue, parts a helper was working on are sent to it again, and the lead is asked
-to check the current state. Tasks you had switched off stay off.
+If the orchestrator restarts (an edit to its code, a VM reboot), RUNNING tasks whose turn was cut off carry on by
+themselves: a line in the chat says so, and each such task gets a "continue" turn — with its existing lead if that
+Goober is still usable, otherwise rerouted to a newly elected lead. Parts a helper was working on are sent to it
+again, and the lead is asked to check the current state. Tasks you had switched off stay off.
 
 ## Follow-ups {#followups}
 

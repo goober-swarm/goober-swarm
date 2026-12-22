@@ -184,7 +184,9 @@ LEAD_WRITE_BUDGET = 4
 TURN_IDLE = 180          # seconds a work turn may go without output (agents.run_raw's timeout)…
 TURN_MINUTES = TURN_IDLE * 4 // 60   # …and about how long it may run in all (agents.HARD_FACTOR): told to the Goobers
 STALL_RETRY = 900        # seconds before a task that stalled (nobody could take over) tries again by itself
-STALL_RETRIES = 3        # times it does so before waiting for a person
+STALL_RETRIES = 3        # quick retries before the backoff grows
+STALL_BACKOFF = 3600    # first delay after the quick retries; doubles up to STALL_BACKOFF_MAX
+STALL_BACKOFF_MAX = 6 * 3600
 SLOW_COOLDOWN = 1200     # seconds a Goober whose turn went quiet is picked only when nobody better is free
 MAX_SALVAGE = 2          # timed-out turns per Goober per task whose complete tags are still applied
 SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)   # never from a cut-off reply
@@ -1430,7 +1432,22 @@ class SwarmOrchestrator:
         for tid in tids:
             t = self.tasks.get(tid)
             if t and t["status"] == "PAUSED" and t.pop("restart_resume", False):
-                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", "↻ The orchestrator restarted; picking up where we left off.", tid)
+                if why := self._over_limit(t, now=t.get("paused_at")):
+                    t["budget_paused"] = why
+                    self._save(t)
+                    self.log_msg("ORCHESTRATOR", "USER", "PAUSED",
+                                 f"Paused: {why} The task reached its limit before restart; press ▶ to give it a fresh budget.", tid)
+                    continue
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM",
+                             "↻ Continuing automatically after the orchestrator restarted; checking the current state.", tid)
+                needs_lead_turn = t.get("lead_was_busy", True) or not self._open_subs(t)
+                if needs_lead_turn and t.get("lead") and not self._usable(self.agents.get(t["lead"])):
+                    msg = Msg(tid, "ORCHESTRATOR", t["lead"], t["goal"],
+                              "Resuming after a pause/restart. Check the current state (@READ) and continue the "
+                              f"goal. Subtasks so far: {self._subs_summary(t)} (open ones carry on by themselves; cancelled ones must be redone).")
+                    if not await self._reroute(msg, t, "was unavailable after orchestrator restart"):
+                        self._stall(t, msg, "the lead was unavailable after orchestrator restart")
+                        continue
                 await self.toggle_task(tid)
                 again = [x for x in t["subtasks"] if x.pop("resend", False) and x["status"] == "queued"]
                 for x in [x for x in again if x.get("to")]:
@@ -2113,6 +2130,12 @@ class SwarmOrchestrator:
         if WRITE_RE.search(cut) or find_edits(cut) or CMD_RE.search(cut): return cut
         return ""
 
+    @staticmethod
+    def _stall_retry_delay(resumes: int) -> int:
+        if resumes < STALL_RETRIES: return STALL_RETRY
+        hours = 2 ** min(resumes - STALL_RETRIES, 3)
+        return min(STALL_BACKOFF * hours, STALL_BACKOFF_MAX)
+
     def _stall(self, task: dict, m: Msg, why: str):
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
         free then (the failed list is forgotten after half an hour)."""
@@ -2122,24 +2145,37 @@ class SwarmOrchestrator:
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
         task["stalled_at"] = time.time()
         self._save(task)
-        left = STALL_RETRIES - task.get("stall_resumes", 0)
-        again = f" The swarm tries again by itself in {STALL_RETRY // 60} min." if left > 0 else ""
+        delay = self._stall_retry_delay(task.get("stall_resumes", 0))
+        wait = f"{delay // 3600} h" if delay >= 3600 else f"{delay // 60} min"
         self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}, and no other Goober could take over just now."
-                                                      f"{again} Press ▶ to carry on.", task["id"])
+                                                      f" The swarm tries again by itself in {wait}. Press ▶ to carry on.",
+                     task["id"])
 
     async def _retry_stalled(self, now: Optional[float] = None):
-        """A task that paused only because every Goober was busy, limited or quiet carries on by itself after
-        STALL_RETRY, up to STALL_RETRIES times (#104: #43 sat paused for a person to press play, while its lead's rate
-        limit had ended). A task a person paused has no stalled_at and is left alone."""
+        """Retry stalled tasks with short initial intervals and an exponential backoff; a person-paused task has no
+        stalled_at and is left alone. Retries also respect the task budget as it stood when the task stalled."""
         now = now or time.time()
         for t in list(self.tasks.values()):
             at = t.get("stalled_at")
-            if t["status"] != "PAUSED" or not at or now - at < STALL_RETRY: continue
-            if t.get("stall_resumes", 0) >= STALL_RETRIES: continue
+            if t["status"] != "PAUSED" or not at or t.get("budget_paused"):
+                continue
+            delay = self._stall_retry_delay(t.get("stall_resumes", 0))
+            if now - at < delay:
+                continue
+            if why := self._over_limit(t, now=at):
+                t["budget_paused"] = why
+                self._save(t)
+                self.log_msg("ORCHESTRATOR", "USER", "PAUSED",
+                             f"Paused: {why} The stalled task reached its task limit; press ▶ to give it a fresh budget.", t["id"])
+                continue
+            excluded = self._not_for(t)
+            if not any(n not in excluded and self._usable(a) for n, a in self.agents.agents.items()):
+                continue
             t["stall_resumes"] = t.get("stall_resumes", 0) + 1
             t.pop("failed", None)   # everyone gets another chance; ranking prefers the ones that answer
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM",
-                         f"↻ Trying again by itself ({t['stall_resumes']} of {STALL_RETRIES}).", t["id"])
+                         f"↻ Continuing automatically after the stalled turn because no Goober could take it over "
+                         f"({t['stall_resumes']} automatic retries).", t["id"])
             await self.toggle_task(t["id"])
 
     async def _run(self, cmd: str, tid: str = "") -> str:

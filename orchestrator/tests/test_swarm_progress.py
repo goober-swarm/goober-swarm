@@ -313,23 +313,40 @@ class AnswerRateTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StalledTaskRetryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_a_stalled_task_tries_again_by_itself_a_few_times(self):
+    async def test_a_stalled_task_retries_with_capped_backoff(self):
         async with Harness() as h:
             sw = h.swarm
             tid = h.task()
             t = sw.tasks[tid]
-            for n in range(1, P.STALL_RETRIES + 1):
+            delays = [P.STALL_RETRY] * P.STALL_RETRIES + [3600, 7200, 14400, 21600, 21600]
+            for n, delay in enumerate(delays, 1):
                 sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), "BLOOP returned TIMEOUT")
                 self.assertEqual(t["status"], "PAUSED")
-                await sw._retry_stalled(now=t["stalled_at"] + 60)          # too soon
+                self.assertIn(f"in {delay // 3600} h" if delay >= 3600 else f"in {delay // 60} min",
+                              h.messages(kind="PAUSED")[-1].body)
+                await sw._retry_stalled(now=t["stalled_at"] + delay - 1)  # too soon
                 self.assertEqual(t["status"], "PAUSED")
-                await sw._retry_stalled(now=t["stalled_at"] + P.STALL_RETRY + 1)
+                await sw._retry_stalled(now=t["stalled_at"] + delay + 1)
                 self.assertEqual(t["status"], "RUNNING")
                 self.assertEqual(t["stall_resumes"], n)
+            self.assertEqual(sw._stall_retry_delay(100), P.STALL_BACKOFF_MAX)
+
+    async def test_stalled_retry_waits_until_a_goober_is_usable(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
             sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), "BLOOP returned TIMEOUT")
-            self.assertNotIn("tries again by itself", h.messages(kind="PAUSED")[-1].body)
-            await sw._retry_stalled(now=t["stalled_at"] + P.STALL_RETRY + 1)
-            self.assertEqual(t["status"], "PAUSED")                         # out of retries: a person decides
+            at = t["stalled_at"]
+            for agent in h.agents.agents.values():
+                agent.auth_status = "NEEDS_AUTH"
+            await sw._retry_stalled(now=at + P.STALL_RETRY + 1)
+            self.assertEqual(t["status"], "PAUSED")
+            self.assertEqual(t.get("stall_resumes", 0), 0)
+            h.agents.agents["BLOOP"].auth_status = "READY"
+            await sw._retry_stalled(now=at + P.STALL_RETRY + 1)
+            self.assertEqual(t["status"], "RUNNING")
+            self.assertEqual(t["stall_resumes"], 1)
 
     async def test_a_task_a_person_paused_stays_paused(self):
         async with Harness() as h:
@@ -339,6 +356,32 @@ class StalledTaskRetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sw.tasks[tid]["status"], "PAUSED")
             await sw._retry_stalled(now=time.time() + 10 * P.STALL_RETRY)
             self.assertEqual(sw.tasks[tid]["status"], "PAUSED")
+
+    async def test_running_task_without_a_queued_turn_continues_after_restart(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            t.update(status="PAUSED", restart_resume=True, lead_was_busy=True)
+            await sw._resume_after_restart([tid])
+            self.assertEqual(t["status"], "RUNNING")
+            (continued,) = h.queued("BLOOP")
+            self.assertIn("Resuming after a pause/restart", continued.body)
+            self.assertTrue(h.messages(kind="SYSTEM", tid=tid))
+
+    async def test_restart_continuation_reroutes_an_unusable_lead(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            t.update(status="PAUSED", restart_resume=True, lead_was_busy=True)
+            h.agents.agents["BLOOP"].auth_status = "NEEDS_AUTH"
+            await sw._resume_after_restart([tid])
+            self.assertEqual(t["status"], "RUNNING")
+            self.assertEqual(t["lead"], "SPLAT")
+            (continued,) = h.queued("SPLAT")
+            self.assertIn("Resuming after a pause/restart", continued.body)
+            self.assertTrue(h.messages(kind="REROUTE", tid=tid))
 
 
 class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):

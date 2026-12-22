@@ -131,13 +131,29 @@ class InTheLoopTests(unittest.IsolatedAsyncioTestCase):
             tid = h.task()
             t = h.swarm.tasks[tid]
             stalled_at = time.time() - (P.TASK_LIMITS["minutes"] + 10) * 60
-            t.update(status="PAUSED", paused_at=stalled_at, stalled_at=stalled_at, opened_at=stalled_at - 30)
-            self.assertIn("minutes", O._over_limit(t))
+            t.update(status="PAUSED", paused_at=stalled_at, stalled_at=stalled_at,
+                     opened_at=stalled_at - (P.TASK_LIMITS["minutes"] - 0.5) * 60)
+            self.assertIn("minutes", O._over_limit(t))  # wall-clock time in the stalled pause is not task time
+            self.assertEqual(O._over_limit(t, now=stalled_at), "")
 
             await h.swarm._retry_stalled(now=time.time())
 
             self.assertEqual(t["status"], "RUNNING")
             self.assertEqual(O._over_limit(t), "")
+
+    async def test_stalled_task_at_its_time_limit_is_not_retried(self):
+        async with Harness() as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            stalled_at = time.time()
+            t.update(status="PAUSED", paused_at=stalled_at, stalled_at=stalled_at,
+                     opened_at=stalled_at - (P.TASK_LIMITS["minutes"] + 1) * 60)
+
+            await h.swarm._retry_stalled(now=stalled_at + P.STALL_RETRY + 1)
+
+            self.assertEqual(t["status"], "PAUSED")
+            self.assertIn("minutes", t["budget_paused"])
+            self.assertEqual(t.get("stall_resumes", 0), 0)
 
     async def test_turn_past_the_budget_pauses_and_play_gives_a_fresh_one(self):
         async with Harness(scripts={"BLOOP": ["@READ:a.py", "@READ:a.py"]}) as h:
