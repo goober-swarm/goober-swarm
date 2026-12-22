@@ -6,8 +6,8 @@ handlers as the tags (SwarmOrchestrator._do_cmd/_do_edit/_do_write), so ownershi
 sandbox and claim-check apply unchanged.
 
 Looking and changing tools (read, search, diff, run, edit, write, fetch, web) run straight away and return their
-result. Tools that end, route or wait (done, blocked, split, to, cancel, wait, ask) are recorded and applied when
-the turn ends, like the tags; a turn that fails or times out drops them, as salvage drops @DONE.
+result. Tools that end, route or wait (done, blocked, split, to, cancel, wait, handoff, ask) are recorded and applied
+when the turn ends, like the tags; a turn that fails or times out drops them, as salvage drops @DONE.
 """
 import asyncio
 import os
@@ -45,8 +45,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
                "after": ("parts it needs done first, e.g. s1,s2 (optional): it starts by itself after them", False)}),
     "to": ("LEAD ONLY: give a part to one named teammate.",
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
-    "handoff": ("Hand your current part to a teammate with the reason and what you have done so far. Leave name out to let the swarm choose.", {"name": ("teammate name (optional)", False), "reason": ("why you are handing off", True)}),
-      "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
+    "handoff": ("HELPER ONLY: hand your current part to a teammate with the reason and what you have done so far. Leave name out to let the swarm choose.", {"name": ("teammate name (optional)", False), "reason": ("why you are handing off", True)}),
+    "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
     "wait": ("LEAD ONLY: nothing to do until your running parts report; end your turn after this.", {}),
     "git": ("Git and GitHub. action: status | commit (arg = message: runs the tests, pushes your branch, opens or "
             "updates the pull request) | sync (rebase onto main; after fixing conflicts with edit, sync again; arg abort "
