@@ -91,7 +91,7 @@ class FakeSwarm:
 
 def issue(n, labels=("goober",), pr=False):
     d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels],
-         "status": {"name": "Todo"}, "state": "open", "user": {"login": "maint"}}
+         "status": {"name": "Todo"}, "state": "open", "user": {"login": "untrusted"}}
     if pr: d["pull_request"] = {}
     return d
 
