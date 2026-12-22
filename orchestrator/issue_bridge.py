@@ -168,7 +168,7 @@ class IssueBridge:
 
     async def _set_status(self, n: int, status: str, blocked: bool = False):
         """Set native Status, read it back, and maintain the one special blocked marker."""
-        if status not in WORKFLOW_STATUSES and status not in ("Not planned", "Duplicate"):
+        if status not in WORKFLOW_STATUSES:
             raise ValueError(f"unsupported native issue Status: {status}")
         path = f"repos/{self.repo}/issues/{n}"
         ok, result = await self._api("PATCH", path, {"status": status})
@@ -188,8 +188,10 @@ class IssueBridge:
     async def _status_changed_by_writer(self, n: int) -> bool:
         """Only a writer's latest native Status change to Todo authorizes autonomous pickup."""
         r = self.repo
-        ok, events = await self._api("GET", f"repos/{r}/issues/{n}/timeline?per_page=100")
-        if not ok or not isinstance(events, list): return False
+        events = []
+        for endpoint in ("events", "timeline"):
+            ok, page = await self._api("GET", f"repos/{r}/issues/{n}/{endpoint}?per_page=100")
+            if ok and isinstance(page, list): events.extend(page)
         changes = [e for e in events if isinstance(e, dict) and e.get("event") == "status_changed"]
         if not changes: return False
         latest = max(changes, key=lambda e: str(e.get("created_at") or ""))
