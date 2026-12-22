@@ -83,11 +83,7 @@ review:
    Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
    carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
    is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.
-2. **Work intake: the issue bridge** (`orchestrator/issue_bridge.py`, *off by default*). It takes open issues
-   labelled `goober:ready` by someone with write access (never `human-led` issues or pull requests), one at a time,
-   as a *free-only* task: paid Goobers are never picked for it. It comments the result and the pushed commits on the
-   issue and moves the label to `goober:done` or `goober:blocked`. A reviewer Goober then reads every landed commit
-   and posts its findings on the issue.
+2. **Work intake: issue bridge migration required** (`orchestrator/issue_bridge.py`, *off by default*). The intended convention is an open `goober` issue with native Status `Ready`, never a `prospect` or `human-led` issue. The current bridge implementation still uses legacy lifecycle labels; issue #219 tracks the native Status API migration. Do not treat the new workflow as operational in the bridge until #219 is implemented and tested. The target behavior is free-only intake, native Status transitions, issue comments with results/commits, and reviewer feedback.
 3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every commit on `main`,
    gated or not. A red gated push is reverted with new commits made in a fresh clone (and gated like any push), and
    its issue is marked `goober:blocked`. A red commit that did not go through the gate (a person's, or an ungated
@@ -103,7 +99,7 @@ review:
    keep going quiet or failing (5 times in 24 hours), or tasks keep pausing because nobody could take over (3 times),
    the swarm opens an issue on this repo labelled `goober:triage`: which Goober, which model, how often and the
    orchestrator's reason, never a task's goal or files. At most 2 a day, one per pattern a week, none while one with
-   the same title is open. A person relabels an issue `goober:ready` to let the swarm work on it.
+   the same title is open. A person reviews the failure and, if it is actionable engineering work, creates or classifies it as `goober` and sets native Status `Ready` after #219 is implemented.
 
 The bridge panel (⚙ Settings → Self-development) also lists the last 20 bridge events, with links to their issues.
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in ⚙ Settings, and the
@@ -112,7 +108,7 @@ API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/se
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Take `goober:ready` issues and watch CI. Switching on runs the preflight first. Setting it to `false` is the kill switch: it cancels the bridge's running task and marks its issue `goober:blocked`. |
+| `enabled` | `false` | Intended: take eligible `goober` issues with native Status `Ready` and watch CI. Native Status support is pending #219; until then the bridge still expects legacy labels. Setting it to `false` is the kill switch. |
 | `max_tasks_per_day` | 3 | Issues started per UTC day (0–20). |
 | `max_task_minutes` | 120 | A task running longer is cancelled and its issue blocked (10–480). |
 | `poll_seconds` | 300 | How often the bridge looks (60–3600). |
@@ -133,5 +129,5 @@ is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep
    (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.
-3. Label issues `goober:ready` (use the *Goober task* issue form). Security-critical work is `human-led`.
+3. Use the *Goober task* issue form. Set native Status `Ready` only after review. The bridge still uses legacy lifecycle labels until #219 is complete; do not assume the new Status workflow is wired into autonomous intake yet. Security-critical work is `human-led`.
 4. Press *Run checks* in the bridge panel, fix what fails, then switch the bridge on and watch the first few issues.
