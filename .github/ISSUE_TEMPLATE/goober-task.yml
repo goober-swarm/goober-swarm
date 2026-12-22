@@ -1,13 +1,15 @@
 name: Goober task
-description: One small piece of work the swarm can finish in one sitting (see AGENTS.md).
+description: One small piece of swarm/product/engineering work a Goober can finish in one sitting.
 title: "[goober] "
-labels: []
+labels: ["goober"]
 body:
   - type: markdown
     attributes:
       value: |
-        A maintainer adds the `goober:ready` label when this is ready for the swarm. Security-critical work
-        (sandboxing, browser egress, daemon identity, VM/credential hardening) gets `human-led` instead.
+        This form creates a Goober-owned engineering issue, not a provider prospect.
+        New issues start with native Status Backlog. A maintainer changes Status to Ready when the goal and acceptance criteria are actionable.
+        Goobers may only take open issues labelled goober with native Status Ready. Never use status labels.
+        Security-critical work (sandboxing, browser egress, daemon identity, VM/credential hardening) also gets human-led.
   - type: textarea
     id: goal
     attributes:
@@ -26,7 +28,7 @@ body:
       label: Acceptance criteria
       description: Checkable statements. Include the tests that must exist or pass.
       value: |
-        - [ ] 
+        - [ ]
         - [ ] Tests added in orchestrator/tests/ and the full suite passes
     validations:
       required: true
