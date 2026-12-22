@@ -437,7 +437,7 @@ Build a first-class browser tool exposed consistently to Goobers and the UI, wit
 
 ### Delivery plan and acceptance checks
 
-1. **Capability inventory:** map existing `@FETCH`, `@SHOT`, `shared-browser`, and Chrome DevTools MCP behavior; identify overlap, gaps, and unsafe exposure in provisioning.
+1. **Capability inventory:** map existing `goober_fetch`, `goober_shot`, `shared-browser`, and Chrome DevTools MCP behavior; identify overlap, gaps, and unsafe exposure in provisioning.
 2. **Backend spike:** compare Puppeteer/CDP and Playwright against the same representative workflows (navigation, login with an explicitly provided test account, multi-tab, accessible snapshot, download, upload, dialog, screenshot, SPA waits). Record measured results; no provider probes or paid services are required.
 3. **Session and policy foundation:** implement task-scoped contexts, lifecycle cleanup, URL/redirect/DNS protections, action limits, artifact handling, and audit events that omit secrets.
 4. **Core interaction tool:** expose inspect/navigate/click/fill/select/press/scroll/wait/screenshot/tab/download operations through a stable Goober tool contract.

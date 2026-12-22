@@ -12,7 +12,7 @@ has a status:
 | `FAILED` / `BLOCKED` | It couldn't finish (for example, no Goober was able to work on it); the result says why. |
 
 There is no turn limit: a task runs until the lead reports it done or you stop it (**Cancel**, **⏸ Pause**, or the swarm
-switch). If the lead keeps answering without tags, another Goober takes over as lead; if none is free, the task pauses
+switch). If the lead keeps answering without making tool calls, another Goober takes over as lead; if none is free, the task pauses
 until you resume it. The progress bar shows how many of its parts have finished.
 
 ## Choosing who works {#choosing}
@@ -34,24 +34,24 @@ new-task box.
 ## The lead {#lead}
 
 The lead **plans, delegates, reviews and integrates**; its teammates do most of the building, in parallel. It orients
-quickly, makes a plan and hands each sizeable part to a teammate with `@SPLIT` (see [Parallel parts](#parallel)). It
+quickly, makes a plan and hands each sizeable part to a teammate with `goober_split` (see [Parallel parts](#parallel)). It
 builds alone only when the whole goal is small (a file or two), plus the glue: integrating parts, fixes after review,
 the commit and pull request. Its prompt names the teammates who are free right now.
 
 Two budgets keep it that way, and both are lifted when no other Goober is available:
 
 - **Reading.** It reads at most {{lead_read_budget}} files in a task (re-reading them, and the files the task changed,
-  is free; printing files with `cat`, `sed -n`, `nl` or `head` in `@RUN` counts too). A goal that needs many files read,
+  is free; printing files with `cat`, `sed -n`, `nl` or `head` in `goober_run` counts too). A goal that needs many files read,
   like a review, an audit or "go through the code", gets its reading split: each part is a group of files plus what to
   look for, helpers read in parallel and report their findings, and the lead combines them.
 - **Building.** It changes at most {{lead_write_budget}} files of its own. Files it already changed, and files its parts
   changed, are free: fixing and integrating them is its job. Past the budget, its writes are refused with a hint to
-  `@SPLIT` the rest.
+  `goober_split` the rest.
 
 **Turns have a time limit** (about {{turn_minutes}} minutes; a Goober that goes quiet for {{turn_idle}}s is cut off
-sooner). A turn that runs out of time isn't thrown away: the complete steps in it (finished `@WRITE`/`@EDIT` blocks,
-`@SPLIT`s, reads) are applied, and the Goober is told to keep its turns short and carry on. A half-written file is never
-written, and a `@DONE`, `@ASK` or `@GIT` from a cut-off turn is ignored. After {{max_salvage}} such turns in a task, or
+sooner). A turn that runs out of time isn't thrown away: the complete steps in it (finished `goober_write`/`goober_edit` blocks,
+`goober_split`s, reads) are applied, and the Goober is told to keep its turns short and carry on. A half-written file is never
+written, and a `goober_done`, `goober_ask` or `goober_git` from a cut-off turn is ignored. After {{max_salvage}} such turns in a task, or
 when a turn produced nothing usable, another Goober takes over. A new lead is told it is taking over, which parts are
 still running (their reports now come to it) and to build on what is in the repo rather than start again.
 
@@ -62,9 +62,8 @@ If nobody can be chosen, the first ready Goober in this order leads:
 ## Parallel parts {#parallel}
 
 When the goal has sizeable, *genuinely independent* parts (separate files or modules), the lead describes each with
-`@SPLIT:brief|files`. The orchestrator runs **one** bid round for the batch and gives each part to the best-suited free
-Goober; they all start **at the same time** (every Goober has its own queue and worker). `@TO:NAME|brief` is the
-override for "this one, specifically". One Goober handles one turn at a time, and providers that share one free pool
+`goober_split` — a brief plus the files the part owns. The orchestrator runs **one** bid round for the batch and gives each part to the best-suited free
+Goober; they all start **at the same time** (every Goober has its own queue and worker). `goober_to` is the override for "this one, specifically": a name and a brief. One Goober handles one turn at a time, and providers that share one free pool
 get at most a couple of turns at once.
 
 ## Talents {#talents}
@@ -85,9 +84,9 @@ Each part becomes a **subtask** you can follow on the task card:
 | ✗ | blocked: the helper couldn't do it |
 | – | cancelled |
 
-Helpers do exactly their part and report `@DONE` back to the lead. **Helpers can't re-delegate**, which prevents
+Helpers do exactly their part and report `goober_done` (or `goober_blocked` if they cannot finish) back to the lead. **Helpers can't re-delegate**, which prevents
 endless ping-pong. If several reports arrive while the lead is busy, they're merged into one turn. The lead's own
-`@DONE` is held back until every part has reported.
+`goober_done` is held back until every part has reported.
 
 You can add parts yourself: type `+ text` in the task's chat (or `+ @NAME text` for one Goober), and redo one with
 `/retry s3`. See [chat commands](webapp.html#chat-commands).
@@ -100,8 +99,8 @@ With *Review before done* on, a task that changed files isn't finished when the 
 
 ## Seeing the work {#seeing}
 
-Goobers can look at what they build. `@SHOT` opens a page in the VM's headless Chrome: a file from the repo, or a dev
-server they started with `@SERVE`. It can click, type, scroll, and record a few frames of an animation. Then:
+Goobers can look at what they build. `goober_shot` opens a page in the VM's headless Chrome: a file from the repo, or a dev
+server they started with `goober_serve`. It can click, type, scroll, and record a few frames of an animation. Then:
 
 - **you** see the screenshots in the chat, as they happen, with any problems found;
 - **every Goober** gets a text *layout report*: the page's elements with position, size, font and colour, plus
@@ -109,7 +108,7 @@ server they started with `@SERVE`. It can click, type, scroll, and record a few 
 - **Goobers that passed the [vision check](#talents)** also get the images attached to their next turn.
 
 So a Goober can build, look, fix, and look again, while you follow along. Things a Goober *makes* (a chart, an
-animated GIF, a video rendered with ffmpeg) go into the chat with `@SHOW`; Goobers that can see get the image, or for
+animated GIF, a video rendered with ffmpeg) go into the chat with `goober_show`; Goobers that can see get the image, or for
 videos and GIFs a 2×2 contact sheet of frames. You can join in: paste or drop a screenshot
 or mockup into the chat, and the lead gets it. The **🎨 Design loop** template asks for exactly this cycle.
 
@@ -120,7 +119,7 @@ who gets them.
 
 ## Running commands {#running}
 
-`@RUN` runs a shell command in the active repository and `@SERVE` starts a background dev server. What's allowed is
+`goober_run` runs a shell command in the active repository and `goober_serve` starts a background dev server. What's allowed is
 **your** choice (setting *Running commands*):
 
 | Mode | What happens |
@@ -134,7 +133,7 @@ first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹with
 base64, in pieces) withholds the whole result. So even a Goober that runs `cat` on a key file can't send your keys
 to its model provider. The check covers the usual shapes, not every possible encoding.
 
-**Security boundary:** the current `@RUN` and `@SERVE` implementations execute shell commands directly as `aiuser`; they are not yet connected to the Bubblewrap-based `RestrictedExecutor`. Permission prompts and output secret-redaction are not process isolation. Commands can access files available to `aiuser`, including credential files and browser/CLI state. Treat repository scripts and commands as trusted code; do not run untrusted repositories in this VM. See the [repository command sandbox design](command-sandbox.html) for the planned isolation architecture and rollout gates.
+**Security boundary:** the current `goober_run` and `goober_serve` implementations execute shell commands directly as `aiuser`; they are not yet connected to the Bubblewrap-based `RestrictedExecutor`. Permission prompts and output secret-redaction are not process isolation. Commands can access files available to `aiuser`, including credential files and browser/CLI state. Treat repository scripts and commands as trusted code; do not run untrusted repositories in this VM. See the [repository command sandbox design](command-sandbox.html) for the planned isolation architecture and rollout gates.
 
 **Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
 command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.
@@ -150,7 +149,7 @@ in the repo, nothing is redirected or substituted, and nothing reaches the swarm
 
 The policy system is **additive and observational/log-only**. It does **not** block, abort or replace any action:
 your chosen *Running commands* mode (`ask`, `all`, `off`) still decides what runs, and a policy status never overrides
-it. Every built-in tool (`@RUN`, `@SERVE`, `@FETCH`, `@WEB`, `@SHOT`, `@GIT:*`) has a **manifest**: its name, a
+it. Every built-in tool (`goober_run`, `goober_serve`, `goober_fetch`, `goober_web`, `goober_shot`, `goober_git:*`) has a **manifest**: its name, a
 description, the argument types it accepts, and a note that the check is observational only.
 
 `check(tool, args, context)` looks the tool up and returns an observational status. It **denies by default**: an
@@ -189,7 +188,7 @@ nobody can take the lead's message, the task **pauses** instead of failing, and 
 itself: three quick attempts 15 minutes apart, then with exponential backoff — 1 h, 2 h, 4 h, capped at 6 h — as
 long as any usable Goober exists. Attempts stop only at the task's limits (turns, lead changes or wall-clock
 minutes), when you cancel the task, or when you pause it yourself. Press ▶ to carry on sooner; a task you paused
-yourself stays paused. A Goober that keeps answering without tags is replaced and starts a fresh conversation next
+yourself stays paused. A Goober that keeps answering without making tool calls is replaced and starts a fresh conversation next
 time.
 
 A rate-limited Goober cools down for 15 minutes, or until the provider says its quota resets ("Resets in 124h").
@@ -216,7 +215,7 @@ again, and the lead is asked to check the current state. Tasks you had switched 
 ## Follow-ups {#followups}
 
 Typing in a task's chat sends a follow-up to its lead. Sending one to a finished task reopens it. When a Goober asks
-you something with `@ASK`, your next message goes to that Goober instead.
+you something with `goober_ask`, your next message goes to that Goober instead.
 
 ## Demo tasks {#demo}
 

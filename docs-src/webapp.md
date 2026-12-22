@@ -33,7 +33,7 @@ Under **More ways to start**, one click for common jobs. The text in the box is 
 ### Marketing templates (draft-only) {#marketing-templates}
 
 Five more templates under **More ways to start** draft marketing work for you to review — landing-page copy,
-an SEO audit (via `@FETCH`/`@SHOT` of a site you name: titles, meta descriptions, headings, links and speed hints
+an SEO audit (via `goober_fetch`/`goober_shot` of a site you name: titles, meta descriptions, headings, links and speed hints
 only), competitor research, social drafts kept within each platform's length limits, and a newsletter as both
 Markdown and HTML.
 
@@ -121,10 +121,10 @@ needs you, and the tab title counts what you missed.
 Every message has a **⧉ copy** button (top right, on hover). Failures the orchestrator already handled, like a
 timeout that was handed to someone else, show as one quiet line.
 
-📸 messages show what a Goober looked at with `@SHOT`: the page, the size, the steps it took, and the frames. Click an
+📸 messages show what a Goober looked at with `goober_shot`: the page, the size, the steps it took, and the frames. Click an
 image to enlarge it; **▶ play** runs a recording. Problems the layout check found are listed underneath
 ([seeing the work](concepts.html#seeing)). 🎞 messages are images, GIFs or videos a Goober made and showed you with
-`@SHOW`.
+`goober_show`.
 
 **Show them yours:** paste an image (Ctrl+V), drop one on the chat, or click **📎**. Text in the box goes with it as a
 caption. The lead gets it; Goobers that can see get the image itself.
@@ -246,18 +246,18 @@ The **🐙 GitHub** button in the header (it shows your GitHub name and the acti
 - **Commit & Push**: commits everything in the active repo and pushes the `ai-goober-swarm` branch.
 
 From the chat: `/clone owner/repo [branch]`, `/repo name` (alone: open this dialog) and `/push message`. Goobers can
-clone too, with [`@GIT:CLONE:owner/repo`](protocol.html); that follows your [run mode](concepts.html#running): off
+clone too, with [`goober_git (clone)`](protocol.html); that follows your [run mode](concepts.html#running): off
 refuses, *ask me* shows an approval card, *allow all* (or an allowlisted `git clone …` pattern) just clones.
 
 Goobers can also bring their branch up to date and propose it:
 
-- `@GIT:SYNC` rebases the current branch onto where it will be merged (for a fork, the original repo's default
+- `goober_git (sync)` rebases the current branch onto where it will be merged (for a fork, the original repo's default
   branch) and pushes it. On a conflict nothing changes and the Goober is told which files clash.
-- `@GIT:PR:title|description` pushes the branch and opens a pull request: from a fork into the original repo, else
+- `goober_git (pr, title|description)` pushes the branch and opens a pull request: from a fork into the original repo, else
   into the repo's default branch. It follows your run mode like cloning, so in *ask me* you approve each one. The
   swarm only opens pull requests; merging is yours.
 
-- `@GIT:ISSUE:47` reads a GitHub issue of the active repo with its comments; `@GIT:COMMENT:47|text` comments on
+- `goober_git (issue, 47)` reads a GitHub issue of the active repo with its comments; `goober_git (comment, 47|text)` comments on
   an issue or pull request of Goober Swarm itself (on anyone else's repo the Goober asks you to post it).
 
 **Each work task gets its own checkout.** When a task starts on a git repo, the swarm makes a git worktree for it
@@ -265,15 +265,15 @@ Goobers can also bring their branch up to date and propose it:
 running at once no longer see each other's half-done files or commit them. A finished task's worktree is removed
 when nothing in it is left uncommitted; its branch stays.
 
-**Finished work reaches a pull request.** When the lead says `@DONE` and the task's work isn't pushed yet, the
-`@DONE` is held once with a reminder to `@GIT:COMMIT`; the next `@DONE` makes the swarm commit it itself (through
+**Finished work reaches a pull request.** When the lead says `goober_done` and the task's work isn't pushed yet, the
+`goober_done` is held once with a reminder to `goober_git (commit)`; the next `goober_done` makes the swarm commit it itself (through
 the same gate), and the pull request link goes into the task's result.
 
 New repos get a commit author: the connected GitHub account, with its private noreply address.
 
 **Goober Swarm's own repo is different: gated branches.** Cloned, it starts on `main` (no `ai-goober-swarm` branch).
-`@GIT:COMMIT` (and the `git_push_changes` MCP tool) moves the work to the task's branch `goober/<task id>`, commits,
+`goober_git (commit)` (and the `git_push_changes` MCP tool) moves the work to the task's branch `goober/<task id>`, commits,
 rebases onto `origin/main`, checks the exact commit out in a fresh temporary clone, runs `compileall` and the full
 unit suite there and, only if that passes, pushes the branch and opens a pull request for you to review. A Goober
-never pushes `main`. `@GIT:PR` shows the pull request and `@GIT:SYNC` rebases without pushing. See
+never pushes `main`. `goober_git (pr)` shows the pull request and `goober_git (sync)` rebases without pushing. See
 [self-development](development.html#selfdev).

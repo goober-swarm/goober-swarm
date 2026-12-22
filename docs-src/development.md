@@ -81,7 +81,7 @@ review:
    `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
    passing commit is pushed, to the task's `goober/<task id>` branch with a pull request; never to `main`. A failure pushes nothing and hands the output back to the Goober.
    Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
-   carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
+   carries a `pre-push` hook that refuses any other push, so `goober_run git push` doesn't skip the gate by accident. It
    is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.
 2. **Work intake: the Project #3 queue** (`orchestrator/issue_bridge.py`, `orchestrator/project_board.py`, *off by default*). GitHub Project #3 in the `goober-swarm` org is the central task queue: an issue must be added to Project #3 to appear in it at all. The bridge reads the project's own **Status** field — not issue labels and not GitHub's native issue state — and labels are ownership only (`goober` or `prospect`); a `human-led` issue is never taken. The statuses mean: **Backlog** (never picked up automatically), **Ready** (picked up), **In progress** (claimed), **In review** (completed work waiting for, or returned from, a review), **Blocked** (a blocker is recorded on the issue) and **Done** (finished). Claiming is atomic enough for one bridge: the bridge moves an item from Ready to In progress *before* starting its task, and runs one active bridge task at a time, so two agents do not claim the same item. A `goober` item is code or infrastructure work to implement; a `prospect` item is research — verify the provider's claims against primary sources and document the findings on the issue, with no code push expected. The bridge also picks up **In review** items: for `goober` it reviews the code, tests and pull request without making changes, and for `prospect` it checks the evidence, sources and conclusions. A review returns the item to In review for a person, and that item is not reviewed again until it leaves In review. Intake is free Goobers only, with issue comments carrying the results and commits.
 3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every commit on `main`,
@@ -127,7 +127,7 @@ is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep
 
 1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights) and
    `gh auth setup-git` (so the gated push and the auto-revert can push over https; the preflight checks it), then
-   `@GIT:CLONE:goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
+   `goober_git (clone):goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
    (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.
