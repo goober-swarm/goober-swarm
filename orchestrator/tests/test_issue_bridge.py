@@ -346,7 +346,7 @@ class Bridge(unittest.TestCase):
         SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40], "task": "task-1"},
                        self.dir / "ledger")
         self.swarm.tasks["task-1"].update(status="DONE")
-        self.assertEqual(self.tick(), "finished #5 as Backlog")
+        self.assertEqual(self.tick(), "finished #5 as Done")
         self.assertEqual([(w["sha"], w["issue"], w["direct"]) for w in self.b.state["watch"]], [("e" * 40, 5, False)])
 
     def test_only_commits_since_switch_on_are_read(self):
