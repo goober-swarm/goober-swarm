@@ -81,7 +81,9 @@ class TestVmSh(unittest.TestCase):
         self.assertLess(rebuild.index("cmd_build"), rebuild.index('rm -f "$STATE_IMG"'))
 
     def test_data_disk_attached_with_its_serial(self):
-        self.assertIn("serial=goober-data", self.func("data_drive"))
+        drive = self.func("data_drive")
+        self.assertIn("virtio-blk-pci,drive=goober-data,serial=goober-data", drive)
+        self.assertNotRegex(drive, r"-drive [^\n]*serial=")   # newer QEMU refuses serial= on -drive
         self.assertIn('"${data_args[@]}"', self.func("cmd_up"))
 
     def test_reset_state_wipes_both(self):

@@ -131,7 +131,11 @@ cmd_init_state() {
 }
 
 data_drive() {  # the -drive arguments for the data disk, when there is one
-  [[ -f "$DATA_IMG" ]] && printf '%s\n' -drive "file=$DATA_IMG,format=qcow2,if=virtio,serial=goober-data,discard=unmap"
+  # The serial (it names the disk /dev/disk/by-id/virtio-goober-data in the VM) belongs on -device: newer QEMU
+  # refuses serial= on -drive.
+  [[ -f "$DATA_IMG" ]] && printf '%s\n' \
+    -drive "file=$DATA_IMG,format=qcow2,if=none,id=goober-data,discard=unmap" \
+    -device "virtio-blk-pci,drive=goober-data,serial=goober-data"
   return 0
 }
 
