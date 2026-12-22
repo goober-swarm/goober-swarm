@@ -1,0 +1,92 @@
+"""GitHub Projects v2 queue parsing and status updates."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import project_board  # noqa: E402
+
+
+class FakeGH:
+    def __init__(self):
+        self.calls = []
+        self.mutation_item_id = "item-11"
+
+    @staticmethod
+    def content(number, repository="goober-swarm/goober-swarm", labels=("goober",)):
+        return {
+            "number": number,
+            "title": f"Issue {number}",
+            "url": f"https://github.com/goober-swarm/goober-swarm/issues/{number}",
+            "state": "OPEN",
+            "updatedAt": "2026-12-22T00:00:00Z",
+            "repository": {"nameWithOwner": repository},
+            "labels": {"nodes": [{"name": label} for label in labels]},
+        }
+
+    def graphql(self, query, variables):
+        self.calls.append((query, dict(variables)))
+        if "mutation" in query:
+            return True, {"data": {"updateProjectV2ItemFieldValue": {
+                "projectV2Item": {"id": self.mutation_item_id}
+            }}}
+        page = variables["after"]
+        project = {
+            "id": "project-3",
+            "fields": {"nodes": [{
+                "id": "field-status",
+                "name": "Status",
+                "options": [{"id": "ready-id", "name": "Ready"},
+                           {"id": "progress-id", "name": "In progress"}],
+            }]} if page is None else {"nodes": []},
+            "items": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+        }
+        if page is None:
+            project["items"] = {
+                "nodes": [
+                    {"id": "item-11", "content": self.content(11, labels=("goober", "team-x")),
+                     "fieldValues": {"nodes": [{"name": "Ready", "field": {"id": "field-status"}}]}},
+                    {"id": "foreign", "content": self.content(99, repository="other/repo"),
+                     "fieldValues": {"nodes": []}},
+                    {"id": "pull-request", "content": {"title": "PR #14"}, "fieldValues": {"nodes": []}},
+                ],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        else:
+            project["items"] = {
+                "nodes": [{"id": "item-12", "content": self.content(12, labels=("prospect",)),
+                           "fieldValues": {"nodes": [{"name": "In progress", "field": {"id": "field-status"}}]}}],
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+            }
+        return True, {"data": {"organization": {"projectV2": project}}}
+
+
+class ProjectBoardTests(unittest.TestCase):
+    def setUp(self):
+        self.gh = FakeGH()
+        self.board = project_board.ProjectBoard(self.gh)
+
+    def test_load_paginates_and_maps_only_issues_in_the_configured_repository(self):
+        items = self.board.load()
+        self.assertEqual(set(items), {11, 12})
+        self.assertEqual((items[11].id, items[11].status, items[11].labels),
+                         ("item-11", "Ready", ("goober", "team-x")))
+        self.assertEqual((items[12].status, items[12].labels), ("In progress", ("prospect",)))
+        self.assertEqual([call[1]["after"] for call in self.gh.calls], [None, "cursor-1"])
+        self.assertEqual(self.board.project_id, "project-3")
+        self.assertEqual(self.board.status_options["Ready"], "ready-id")
+
+    def test_move_updates_cached_status_only_after_successful_mutation(self):
+        self.board.load()
+        self.assertTrue(self.board.move(11, "In progress"))
+        self.assertEqual(self.board.items[11].status, "In progress")
+        self.gh.mutation_item_id = "unexpected-item"
+        self.assertFalse(self.board.move(11, "Ready"))
+        self.assertEqual(self.board.items[11].status, "In progress")
+        calls_before_unknown = len(self.gh.calls)
+        self.assertFalse(self.board.move(11, "Unknown"))
+        self.assertEqual(len(self.gh.calls), calls_before_unknown)
+
+
+if __name__ == "__main__":
+    unittest.main()

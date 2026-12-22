@@ -1,0 +1,188 @@
+"""GitHub Projects v2 client for the swarm's Project #3 task queue."""
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
+
+
+@dataclass
+class Item:
+    id: str
+    issue: int
+    title: str
+    url: str
+    state: str
+    labels: Tuple[str, ...]
+    status: str
+    updated_at: str
+
+
+class ProjectBoard:
+    def __init__(self, gh, owner="goober-swarm", number=3, repo="goober-swarm/goober-swarm"):
+        self.gh = gh
+        self.owner = owner
+        self.number = number
+        self.repo = repo
+        self.project_id: Optional[str] = None
+        self.status_field_id: Optional[str] = None
+        self.status_options: Dict[str, str] = {}
+        self.items: Dict[int, Item] = {}
+
+    def _graphql(self, query, variables):
+        ok, result = self.gh.graphql(query, variables)
+        if not ok:
+            raise RuntimeError(result)
+        if not isinstance(result, dict):
+            raise RuntimeError("GitHub GraphQL returned an invalid response")
+        if result.get("errors"):
+            raise RuntimeError(result["errors"])
+        return result.get("data", result)
+
+    def load(self) -> Dict[int, Item]:
+        query = """
+        query($owner: String!, $number: Int!, $after: String) {
+          organization(login: $owner) {
+            projectV2(number: $number) {
+              id
+              fields(first: 100) {
+                nodes {
+                  ... on ProjectV2SingleSelectField {
+                    id
+                    name
+                    options { id name }
+                  }
+                }
+              }
+              items(first: 100, after: $after) {
+                nodes {
+                  id
+                  content {
+                    ... on Issue {
+                      number
+                      title
+                      url
+                      state
+                      updatedAt
+                      repository { nameWithOwner }
+                      labels(first: 100) { nodes { name } }
+                    }
+                  }
+                  fieldValues(first: 100) {
+                    nodes {
+                      ... on ProjectV2ItemFieldSingleSelectValue {
+                        name
+                        field {
+                          ... on ProjectV2SingleSelectField { id }
+                        }
+                      }
+                    }
+                  }
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+        }
+        """
+        variables = {"owner": self.owner, "number": self.number, "after": None}
+        parsed_items: Dict[int, Item] = {}
+        project_id = None
+        status_field_id = None
+        status_options: Dict[str, str] = {}
+        first_page = True
+
+        while True:
+            data = self._graphql(query, variables)
+            organization = data.get("organization") or {}
+            project = organization.get("projectV2")
+            if not isinstance(project, dict):
+                raise RuntimeError(f"GitHub ProjectV2 {self.owner}/{self.number} was not found")
+            if first_page:
+                project_id = project.get("id")
+                fields = (project.get("fields") or {}).get("nodes") or []
+                for field in fields:
+                    if field.get("name") == "Status" and "options" in field:
+                        if status_field_id is not None:
+                            raise RuntimeError("GitHub ProjectV2 has more than one single-select Status field")
+                        status_field_id = field.get("id")
+                        status_options = {option["name"]: option["id"] for option in field["options"]}
+                if not project_id:
+                    raise RuntimeError("GitHub ProjectV2 response did not include a project id")
+                if not status_field_id:
+                    raise RuntimeError("GitHub ProjectV2 does not have a single-select Status field")
+                first_page = False
+
+            items_connection = project.get("items") or {}
+            for node in items_connection.get("nodes") or []:
+                content = node.get("content")
+                if not isinstance(content, dict) or "number" not in content:
+                    continue
+                repository = content.get("repository") or {}
+                if repository.get("nameWithOwner", "").casefold() != self.repo.casefold():
+                    continue
+                number = content["number"]
+                selected_status = ""
+                values = (node.get("fieldValues") or {}).get("nodes") or []
+                for field_value in values:
+                    field = field_value.get("field") or {}
+                    if field.get("id") == status_field_id:
+                        selected_status = field_value.get("name", "")
+                        break
+                labels = (content.get("labels") or {}).get("nodes") or []
+                parsed_items[number] = Item(
+                    id=node["id"],
+                    issue=number,
+                    title=content.get("title", ""),
+                    url=content.get("url", ""),
+                    state=content.get("state", ""),
+                    labels=tuple(label["name"] for label in labels if label.get("name") is not None),
+                    status=selected_status,
+                    updated_at=content.get("updatedAt", ""),
+                )
+
+            page_info = items_connection.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                break
+            cursor = page_info.get("endCursor")
+            if not cursor:
+                raise RuntimeError("GitHub ProjectV2 pagination did not return an end cursor")
+            variables["after"] = cursor
+
+        self.project_id = project_id
+        self.status_field_id = status_field_id
+        self.status_options = status_options
+        self.items = parsed_items
+        return self.items
+
+    def move(self, issue: int, status: str) -> bool:
+        if self.project_id is None:
+            self.load()
+        item = self.items.get(issue)
+        option_id = self.status_options.get(status)
+        if item is None or option_id is None or self.project_id is None or self.status_field_id is None:
+            return False
+        query = """
+        mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+          updateProjectV2ItemFieldValue(input: {
+            projectId: $projectId
+            itemId: $itemId
+            fieldId: $fieldId
+            value: { singleSelectOptionId: $optionId }
+          }) {
+            projectV2Item { id }
+          }
+        }
+        """
+        try:
+            data = self._graphql(query, {
+                "projectId": self.project_id,
+                "itemId": item.id,
+                "fieldId": self.status_field_id,
+                "optionId": option_id,
+            })
+        except RuntimeError:
+            return False
+        mutation = data.get("updateProjectV2ItemFieldValue") or {}
+        updated = mutation.get("projectV2Item") or {}
+        if updated.get("id") != item.id:
+            return False
+        item.status = status
+        return True
