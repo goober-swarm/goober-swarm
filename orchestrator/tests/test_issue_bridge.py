@@ -22,6 +22,7 @@ class FakeGH:
         self.calls, self.issues, self.events, self.perms, self.runs = [], [], {}, {}, {}
         self.commits, self.open_issues, self.fail = [], {}, False
         self.login, self.push = "maint", True
+        self.wrong_status_readback = False
         self.statuses = [{"name": n} for n in IB.WORKFLOW_STATUSES] + [{"name": "Duplicate"}]
 
     def _issue(self, n):
@@ -50,7 +51,10 @@ class FakeGH:
         if method == "GET" and "/issues/" in path and path.split("/issues/")[-1].isdigit():
             n = int(path.split("/issues/")[-1])
             if n in self.open_issues: return True, {"state": self.open_issues[n]}
-            return True, self._issue(n)
+            issue = self._issue(n)
+            if self.wrong_status_readback:
+                issue = dict(issue, status={"name": "Todo"})
+            return True, issue
         if method == "POST" and "/issues/" in path and path.endswith("/labels"):
             n = int(path.split("/issues/")[1].split("/")[0])
             issue = self._issue(n)
@@ -161,6 +165,14 @@ class Bridge(unittest.TestCase):
 
         self.assertEqual(self.tick(), "nothing ready")
         self.assertEqual(self.swarm.submitted, [])
+
+    def test_status_readback_mismatch_cancels_the_task_and_fails_closed(self):
+        self.ready(5)
+        self.gh.wrong_status_readback = True
+        self.assertEqual(self.tick(), "error")
+        self.assertIn("Status read-back failed", self.b.state["last_error"])
+        self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertIsNone(self.b.state["active"])
 
     def test_preflight_fails_closed_when_native_status_api_is_unavailable(self):
         b = self.fresh()
