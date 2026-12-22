@@ -96,7 +96,7 @@ class ToolClaimTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(P.OWN_TOOLS_RE.search("Added the SearXNG backend; 12 tests pass."))
 
     def test_codex_style_claims_are_recognised(self):
-        for text in ("Issue #113 is available and labeled `goober:ready`, but this session does not provide the Goober "
+        for text in ("Issue #113 is available with native Status `Todo` and the `goober` umbrella label, but this session does not provide the Goober "
                      "Swarm `@READ`, `@EDIT`, `@RUN`, or `@GIT` tools. The available workspace is read-only.",
                      "I couldn’t resolve PR #108. The available runtime denied shell access, and no `@GIT` "
                      "branch/commit tools are available here.",
@@ -180,11 +180,11 @@ class WorktreeTests(unittest.TestCase):
 
     def test_issue_shows_title_and_body_even_without_comments(self):
         _git("remote", "add", "origin", "https://github.com/goober-swarm/goober-swarm.git", cwd=self.repo)
-        answer = '{"title": "NVIDIA NIM", "state": "OPEN", "labels": [{"name": "goober:ready"}], "body": "### Goal\\nCheck it", "comments": []}'
+        answer = '{"title": "NVIDIA NIM", "state": "OPEN", "labels": [{"name": "goober"}], "status": {"name": "Todo"}, "body": "### Goal\\nCheck it", "comments": []}'
         with mock.patch.object(self.ws, "_gh", return_value=(0, answer)) as gh:
             res = self.ws.issue_view("#44")
         self.assertIn("--json", gh.call_args.args[0])
-        self.assertIn("#44: NVIDIA NIM  [OPEN; goober:ready]", res)
+        self.assertIn("#44: NVIDIA NIM  [OPEN; goober]", res)
         self.assertIn("Check it", res)
 
     def test_comments_only_on_goober_swarm_itself(self):
