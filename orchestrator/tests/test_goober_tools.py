@@ -15,6 +15,11 @@ class ToCommandTests(unittest.TestCase):
         self.assertEqual(G.to_command("search", {"pattern": "foo|bar", "glob": "*.py"}), ("cmd", "SEARCH", "foo|bar|*.py"))
         self.assertEqual(G.to_command("split", {"brief": "do x", "files": "x.py"}), ("cmd", "SPLIT", "do x|x.py"))
         self.assertEqual(G.to_command("to", {"name": "splat", "brief": "b"}), ("cmd", "TO", "splat|b"))
+        self.assertEqual(G.to_command("handoff", {"reason": "need another owner"}),
+                         ("cmd", "HANDOFF", "|need another owner"))
+        self.assertEqual(G.to_command("handoff", {"name": "SPLAT", "reason": "other file"}),
+                         ("cmd", "HANDOFF", "SPLAT|other file"))
+        with self.assertRaises(ValueError): G.to_command("handoff", {"name": "SPLAT"})
         self.assertEqual(G.to_command("wait", {}), ("cmd", "WAIT", ""))
         kind, path, body = G.to_command("edit", {"path": "a.py", "search": "x\n", "replace": "y"})
         self.assertEqual((kind, path), ("edit", "a.py"))
