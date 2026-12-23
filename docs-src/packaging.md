@@ -18,7 +18,7 @@ overlay disk, and the host never runs model CLIs directly. It is also exactly wh
 
 > ⚠ This page is the feasibility study behind gap 6 of the handover plan (issue #14), not a promise. Every route
 > below names the spike that must pass before anything is announced or shipped. Nothing here changes the Linux
-> AppImage. macOS on Apple silicon has graduated, as a [preview](install.html#macos) (#274).
+> AppImage. macOS on Apple silicon has graduated, as an [experimental version](install.html#macos) (#274).
 
 ## What works today: Linux x86_64 {#linux}
 
@@ -77,7 +77,7 @@ for Route 4 — say so honestly instead of shipping an emulator-slow experience.
 
 ## Route 3: macOS on Apple silicon {#macos}
 
-Available as a preview since #274: [install it](install.html#macos). QEMU runs an arm64 build of the VM through
+Available as an experimental version since #274: [install it](install.html#macos). QEMU runs an arm64 build of the VM through
 Hypervisor.framework (`-accel hvf`), Homebrew provides the host tools, and `Goober Swarm.app` does what the AppImage does.
 How it is built and tested: [development](development.html#macos).
 
@@ -105,7 +105,7 @@ someone actually needs it; until then it stays a paragraph, not a project.
 |---|---|---|---|---|
 | 1 | [Remote swarm](#remote) | a "connect to a remote swarm" doc + login-screen URL field | tiny | none: Tailscale already ships |
 | 2 | [Windows / WSL2](#windows) | the spike above, then a zip + `goober-swarm.ps1` | small | `/dev/kvm` missing on some machines |
-| 3 | [macOS / Apple silicon](#macos) | done, as a preview: the app and the arm64 image | - | `hvf` not yet run on a real Mac |
+| 3 | [macOS / Apple silicon](#macos) | out, experimental: the app and the arm64 image | - | `hvf` not yet run on a real Mac |
 | 4 | [Native Windows](#native-windows) | only if route 2 fails and demand exists | large | 9p replacement for hot reload |
 
 Route 1 is doc-and-one-widget work and unblocks the most people; the Windows routes are each gated on one named spike.

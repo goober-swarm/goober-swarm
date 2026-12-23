@@ -5,7 +5,7 @@ chmod +x GooberSwarm-x86_64.AppImage
 ./GooberSwarm-x86_64.AppImage
 ```
 
-**macOS on Apple silicon** (M1 or newer, preview): paste in Terminal
+**macOS on Apple silicon** (M1 or newer, **experimental**: not yet fully run on a real Mac): paste in Terminal
 
 ```bash
 curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash

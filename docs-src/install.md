@@ -1,7 +1,7 @@
 Goober Swarm runs its agents in a virtual machine (VM) that is built on your own computer the first time you start it.
 So the download is small, and the first start takes 20-60 minutes. After that it starts in about a minute.
 
-| | Linux | macOS (preview) |
+| | Linux | macOS (experimental) |
 |---|---|---|
 | Computer | x86_64 with virtualization on (KVM) | Apple silicon, M1 or newer. Not Intel Macs |
 | System | Ubuntu, Linux Mint or another Debian-based distro | macOS 13 or newer |
@@ -31,10 +31,10 @@ asks for your password), then builds the VM. If it says you were added to the `k
 
 If the file doesn't start at all, try `./GooberSwarm-x86_64.AppImage --appimage-extract-and-run`, which works without FUSE.
 
-## macOS: Apple silicon {#macos}
+## macOS: Apple silicon (experimental) {#macos}
 
-> ⚠ The Mac version is a preview. It is tested on GitHub's Macs with an emulated processor, and is still waiting for
-> its first full run on a real Mac. [Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
+> ⚠ The Mac version is experimental: nobody has done a full run on a real Mac yet, so expect rough edges. The Linux
+> version is the tested one. [Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
 
 **1. Open Terminal** (press Cmd-Space, type *Terminal*) and paste:
 

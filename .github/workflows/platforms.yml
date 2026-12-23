@@ -1,9 +1,9 @@
 name: platforms
 
 # Apple silicon (#274). GitHub's macOS runners can't nest hardware virtualization, so this checks the Mac version in two
-# halves: `arm64-image` installs everything the VM holds, natively on an arm64 Ubuntu 24.04 runner, and starts the swarm;
+# parts: `arm64-image` installs everything the VM holds, natively on an arm64 Ubuntu 24.04 runner, and starts the swarm;
 # `macos` runs the real host scripts on macOS and builds and boots the VM with software emulation (GOOBER_ACCEL=tcg).
-# Not covered: the hvf path itself, which needs a real Mac.
+# Not covered: the hvf path itself, which needs a real Mac. `linux` builds and boots the x86_64 VM with KVM.
 on:
   pull_request:
     paths: ["vm.sh", "packer/**", "scripts/**", "link/**", ".github/workflows/platforms.yml"]
@@ -83,7 +83,33 @@ jobs:
         if: failure()
         run: sudo journalctl -u 'mnt*' -u 'goober-*' -u ai-orchestrator -u chrome-headless --no-pager | tail -n 150
 
-  macos:
+  linux:   # the whole thing as a Linux user gets it: GitHub's x86_64 runners do have KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency: {group: "linux-${{ github.ref }}", cancel-in-progress: true}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tools
+        run: |
+          sudo chmod 666 /dev/kvm
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache   # room for the VM's disks
+          ./vm.sh deps && ./vm.sh check
+      - name: Build the VM
+        run: ./vm.sh build && ls -lh images/os images/base && df -h .
+      - name: Start it, open the app's page, rebuild-safe data disk, stop it
+        run: |
+          GOOBER_HEADLESS=1 ./vm.sh up
+          for _ in $(seq 1 120); do curl -fs -m 5 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 3; done
+          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
+          ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task goober-link; findmnt /home/aiuser; findmnt /mnt/orchestrator'
+          ./vm.sh down
+          ! ./vm.sh status
+      - name: Logs
+        if: failure()
+        run: tail -n 100 images/build.log
+
+  macos:   # takes hours in software emulation, so by hand: Actions -> platforms -> Run workflow
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 350
     concurrency: {group: "macos-${{ github.ref }}", cancel-in-progress: false}   # slow: let a running one finish

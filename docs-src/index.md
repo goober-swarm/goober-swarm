@@ -7,7 +7,7 @@ fit, and those parts are built **in parallel**. Almost everything runs on free t
 ## Install {#install}
 
 - **Linux:** [download the AppImage](install.html#linux), make it executable and run it.
-- **macOS on Apple silicon (preview):** [paste one command in Terminal](install.html#macos).
+- **macOS on Apple silicon (experimental):** [paste one command in Terminal](install.html#macos).
 - **From source, on either:** [three `vm.sh` commands](install.html#source).
 
 The [install page](install.html) has every step, and how to update and remove it.

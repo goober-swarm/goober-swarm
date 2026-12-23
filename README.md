@@ -3,7 +3,7 @@
 <h1 align="center">Goober Swarm</h1>
 
 <p align="center"><b>A crew of 30+ AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
-<a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Linux AppImage</a> · <a href="#macos-on-apple-silicon-preview">⬇ macOS (Apple silicon)</a> ·
+<a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Linux AppImage</a> · <a href="#macos-on-apple-silicon-experimental">⬇ macOS (Apple silicon, experimental)</a> ·
 <a href="https://goober-swarm.github.io/">Website</a> · <a href="https://goober-swarm.github.io/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
 
@@ -53,7 +53,7 @@ chmod +x GooberSwarm-x86_64.AppImage
 
 The app opens in its own window. Closing it shuts the VM down.
 
-### macOS on Apple silicon (preview)
+### macOS on Apple silicon (experimental)
 
 For M1 and newer. Paste this in Terminal; it puts **Goober Swarm** in Applications and opens it:
 
@@ -61,8 +61,8 @@ For M1 and newer. Paste this in Terminal; it puts **Goober Swarm** in Applicatio
 curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
 ```
 
-Quit it with Cmd-Q to shut the VM down. The Mac version is new and still needs its first full run on a real Mac:
-[tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
+Quit it with Cmd-Q to shut the VM down. The Mac version is experimental: nobody has done a full run on a real Mac yet.
+[Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
 
 ### From source (both)
 
