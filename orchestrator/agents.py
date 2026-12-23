@@ -697,6 +697,7 @@ def oc_log_rate(snapshot: Dict[str, int], keys, log_dir: Optional[Path] = None) 
             continue
         for ln in reversed(text.splitlines()):
             low = ln.lower()
+            if "small=true" in low: continue   # OpenCode naming the session on a side model, not the Goober's turn
             if any(k in ln for k in keys) and any(pat in low for pat in RATE_PATTERNS):
                 return _sanitize_log(ln)
     return ""
