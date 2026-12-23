@@ -147,3 +147,33 @@ fn verify(raw: &[u8]) -> Option<(String, u64, Value)> {
     if ts.abs_diff(now()) > SKEW { return None; }
     Some((from.to_string(), ts, inner.get("body")?.clone()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire(key: &SecretKey, from: &str, ts: u64, body: Value) -> Vec<u8> {
+        let m = json!({"from": from, "ts": ts, "body": body}).to_string();
+        json!({"m": m, "sig": hex(&key.sign(m.as_bytes()).to_bytes())}).to_string().into_bytes()
+    }
+
+    #[test]
+    fn verify_accepts_a_signed_recent_message() {
+        let k = SecretKey::from_bytes(&[3; 32]);
+        let from = k.public().to_string();
+        let ts = now();
+        assert_eq!(verify(&wire(&k, &from, ts, json!({"hi": 1}))), Some((from, ts, json!({"hi": 1}))));
+    }
+
+    #[test]
+    fn verify_rejects_forged_old_and_oversized() {
+        let k = SecretKey::from_bytes(&[3; 32]);
+        let other = SecretKey::from_bytes(&[4; 32]);
+        let from = k.public().to_string();
+        assert_eq!(verify(&wire(&other, &from, now(), json!("x"))), None);                 // forged
+        assert_eq!(verify(&wire(&k, &from, now() - SKEW - 60, json!("x"))), None);         // too old
+        assert_eq!(verify(&wire(&k, &from, now() + SKEW + 60, json!("x"))), None);         // from the future
+        assert_eq!(verify(&wire(&k, &from, now(), json!("x".repeat(2 * MAX_MSG)))), None); // too long
+        assert_eq!(verify(b"not json"), None);
+    }
+}
