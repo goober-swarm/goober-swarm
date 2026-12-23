@@ -92,6 +92,25 @@ class ReporterTests(unittest.TestCase):
 
 
 class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_server_error_issue_carries_the_log_cause_and_not_a_model(self):
+        # #139: the orchestrator's diagnosis of the local server goes into the self-filed issue; no Goober or
+        # model is named in the title and the task's private content stays out of it.
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+            gh = FakeGitHub()
+            h.swarm.reporter = F.FailureReporter(gh=gh, repo="o/r", path=Path(tmp.name) / "f.json")
+            h.swarm.agents._oc_reason["SPLAT"] = "OpenCode server error (not the model): dial tcp: connection refused"
+            for _ in range(F.THRESHOLD):
+                h.swarm._on_turn("SPLAT", "SERVER_ERROR", '{"name": "UnknownError", "ref": "err_x"}')
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                if any(c[0] == "POST" and c[1].endswith("/issues") for c in gh.calls): break
+            posts = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
+            self.assertEqual(len(posts), 1)
+            self.assertIn("OpenCode", posts[0][2]["title"])
+            self.assertNotIn("SPLAT", posts[0][2]["title"])
+            self.assertIn("connection refused", posts[0][2]["body"])
+
     async def test_turns_feed_the_reporter_and_issue_has_no_task_content(self):
         async with Harness(names=("BLOOP", "SPLAT")) as h:
             tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)

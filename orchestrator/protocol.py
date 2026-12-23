@@ -823,7 +823,7 @@ class SwarmOrchestrator:
             else: s[k] = s.get(k, 0) + v
         self.db.save_stats(name, s)
 
-    def _on_turn(self, name: str, verdict: str):
+    def _on_turn(self, name: str, verdict: str, reply: str = ""):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
         daily limit: the number of requests that *worked* in the 24 hours before (failed ones, e.g. an upstream
         provider being busy, say nothing about your quota). Later successes beyond it raise it again."""
@@ -848,7 +848,13 @@ class SwarmOrchestrator:
             if a.turn_started: s["busy_secs"] = s.get("busy_secs", 0) + max(0.0, now - a.turn_started)
         self.db.save_stats(name, s)
         if self.reporter:
-            self._file_issue(self.reporter.turn(name, verdict, getattr(getattr(a, "config", None), "model", "") or ""))
+            reason = ""
+            if verdict == "SERVER_ERROR":
+                # #139: the orchestrator diagnosed OpenCode's own server failure and appended its log cause to
+                # `reply`; the self-filed issue carries that cause instead of blaming the model.
+                reason = getattr(self.agents, "_oc_reason", {}).get(name, "") or self.why(name, verdict, reply)
+            self._file_issue(self.reporter.turn(name, verdict, getattr(getattr(a, "config", None), "model", "") or "",
+                                              reason))
 
     def _file_issue(self, draft: Optional[dict]):
         """Open a self-filed issue in the background (gh is slow and blocking); a failure is only printed."""

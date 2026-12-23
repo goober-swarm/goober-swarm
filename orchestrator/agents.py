@@ -84,6 +84,7 @@ NO_CREDIT_COOLDOWN = 6 * 3600
 OC_SERVER_ERROR = "unexpected server error"
 OC_LOG_DIR = Path.home() / ".local" / "share" / "opencode" / "log"
 OC_INCIDENT_WINDOW = 60   # seconds: OpenCode errors this close together are one server fault
+OC_INCIDENT_COOLDOWN = 120  # seconds: during a shared server fault, no OpenCode Goober takes a new turn
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -1048,12 +1049,26 @@ class AgentManager:
         ref = oc_error_ref(out)
         shared = self._oc_incident(name, ref)
         cause = oc_log_cause(ref)
-        if cause and cause not in out:
-            out += f"\nOpenCode server log{f' ({ref})' if ref else ''}: {cause}"
         if "OpenCode's own server failed" not in out:
             out += ("\nOpenCode's own server failed (not the model): the cause is in its log, "
                     "~/.local/share/opencode/log/ on the machine running the swarm.")
+        if cause and cause not in out:
+            out += f"\nOpenCode server log{f' ({ref})' if ref else ''}: {cause}"
+        seen = getattr(self, "_oc_reason", None)
+        if seen is None: seen = self._oc_reason = {}
+        seen[name] = (f"OpenCode server error (not the model): {cause}" if cause else
+                      "OpenCode server error (not the model): the cause is in its log, "
+                      "~/.local/share/opencode/log/")
         return shared, out
+
+    def _oc_cooldown_all(self, seconds: int = OC_INCIDENT_COOLDOWN) -> None:
+        """During a shared OpenCode server fault every OpenCode Goober is briefly unavailable: reroute to another
+        agent instead of burning the handoffs on the same broken server (#139)."""
+        now = time.time()
+        for n, a in self.agents.items():
+            if a.config.oc_session:
+                a.status, a.cooldown_until = "COOLDOWN", now + seconds
+                self._save_cooldown(n, a.cooldown_until)
 
     def model_for(self, a: AgentState) -> str:
         m = self.read_env_file().get(f"{a.config.name}_MODEL") or a.config.model
@@ -1365,21 +1380,30 @@ class AgentManager:
             self.persist(a)
             sessioned = (a.config.session_cmd or a.config.oc_session) and not oneshot
             a.note(f"=== [{a.config.name} TURN {a.turns_used}{' · session' if sessioned else ''}] ===", "35")
+            shared = False
             if sessioned:
                 if a.config.session_cmd: verdict, out = await self._session_turn(a, prompt, timeout, cwd or self.ws_dir)
                 else:
                     had_session = bool(a.conversation_id)
                     verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
-                    if verdict == "ERROR" and had_session and OC_SERVER_ERROR in out.lower():
-                        # OpenCode's server choked, most often on a stored session it can't read since an update:
-                        # drop the session and try the same turn once on a fresh one (#154)
-                        a.note("[OpenCode server error on the stored session; retrying on a fresh one]", "33")
-                        self._save_conversation(a, "")
-                        verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
-                    if verdict == "ERROR" and OC_SERVER_ERROR in out.lower():
-                        out += ("\nOpenCode's own server failed (not the model): the cause is in its log, "
-                                "~/.local/share/opencode/log/ on the machine running the swarm.")
-                return self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
+                    if verdict == "SERVER_ERROR" or (verdict == "ERROR" and OC_SERVER_ERROR in out.lower()):
+                        # OpenCode's own server failed. A single error on a stored session is usually that session
+                        # it can no longer read: drop it and retry once on a fresh one (#154). Several Goobers
+                        # failing within a minute are one shared server fault, though: a fresh session cannot
+                        # help and no other OpenCode Goober should be tried either (#139).
+                        shared, out = self._oc_server_out(name, out)
+                        if not shared and had_session:
+                            a.note(f"[OpenCode server error on the stored session; retrying on a fresh one: "
+                                   f"{out[-300:]}]", "33")
+                            self._save_conversation(a, "")
+                            verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
+                            if verdict == "SERVER_ERROR" or (verdict == "ERROR" and OC_SERVER_ERROR in out.lower()):
+                                shared, out = self._oc_server_out(name, out)
+                        if shared:
+                            self._oc_cooldown_all()
+                result = self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
+                if shared: self._oc_cooldown_all()   # _settle may have reset the status; cool down after it
+                return result
             cmd, env = self.command_for(a, prompt, images)
             chunks: List[bytes] = []
             code: Optional[int] = None
@@ -1434,7 +1458,7 @@ class AgentManager:
         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
         self._record_usage(a, verdict)
         if self.on_settle:
-            try: self.on_settle(name, verdict)
+            try: self.on_settle(name, verdict, out)
             except Exception: pass
         a.last_error = "" if verdict == "OK" else f"{verdict} (exit {code}): {out[-200:]}"
         if verdict == "OK":
