@@ -1958,6 +1958,7 @@ class SwarmOrchestrator:
         the task has progress keeps the turn: it waits for that provider's cooldown instead (#104)."""
         now = time.time()
         if (task is not None and why == "returned RATE" and m.target == task.get("lead") and not m.sub
+                and not m.body.startswith(("[HANDOFF]", "You take over"))   # a lead that never answered yet: hand on
                 and self._made_progress(task)):
             left = self._cooldown_left(m.target, now)
             if left > 0:   # temporary provider exhaustion, not a reason to fan the turn out to silent Goobers
