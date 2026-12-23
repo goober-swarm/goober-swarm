@@ -383,6 +383,57 @@ class StalledTaskRetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Resuming after a pause/restart", continued.body)
             self.assertTrue(h.messages(kind="REROUTE", tid=tid))
 
+    async def test_stall_message_reports_failed_handoffs(self):
+        """#104: six handoffs failed in a row while many Goobers were READY; don't claim nobody was available."""
+        names = ("BLOOP", "SPLAT", "ZORP", "WOBBLE", "JAM", "GOOBER", "SLURP")
+        async with Harness(names=names) as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            m = P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on")
+            for name in names[:-1]:   # each failed _reroute records its Goober in task["failed"]
+                self.assertTrue(await sw._reroute(P.Msg(tid, "ORCHESTRATOR", name, "goal", "go on"), t,
+                                                  "returned TIMEOUT"))
+            self.assertEqual(len(t["failed"]), 6)
+            sw._stall(t, m, "GOOBER returned TIMEOUT")
+            (paused,) = h.messages(kind="PAUSED", tid=tid)
+            self.assertIn("6 handoffs in a row failed", paused.body)
+            self.assertNotIn("no other Goober could take over", paused.body)
+            self.assertIn(f"in {P.STALL_RETRY // 60} min", paused.body)
+            self.assertIn("Press ▶ to carry on", paused.body)
+            self.assertEqual(t["status"], "PAUSED")
+            self.assertEqual(len(h.swarm.parked[tid]), 1)
+            self.assertEqual(sw._stall_retry_delay(t.get("stall_resumes", 0)), P.STALL_RETRY)
+
+    async def test_stall_message_without_reroutes_says_only_why(self):
+        async with Harness() as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), "the orchestrator kept failing")
+            (paused,) = h.messages(kind="PAUSED", tid=tid)
+            self.assertIn("Paused: the orchestrator kept failing.", paused.body)
+            self.assertNotIn("no other Goober could take over", paused.body)
+            self.assertNotIn("handoff", paused.body)
+            self.assertIn(f"in {P.STALL_RETRY // 60} min", paused.body)
+            self.assertEqual(t["status"], "PAUSED")
+
+    async def test_stall_counts_failures_even_when_it_resets_the_failed_list(self):
+        """With more than six failures, _stall still forgets the list, but the message reports what happened."""
+        names = ("BLOOP", "SPLAT", "ZORP", "WOBBLE", "JAM", "GOOBER", "SLURP", "BLIP")
+        async with Harness(names=names) as h:
+            sw = h.swarm
+            tid = h.task()
+            t = sw.tasks[tid]
+            for name in names[:-1]:
+                self.assertTrue(await sw._reroute(P.Msg(tid, "ORCHESTRATOR", name, "goal", "go on"), t,
+                                                  "returned TIMEOUT"))
+            self.assertEqual(len(t["failed"]), 7)
+            sw._stall(t, P.Msg(tid, "ORCHESTRATOR", "BLIP", "goal", "go on"), "BLIP returned TIMEOUT")
+            (paused,) = h.messages(kind="PAUSED", tid=tid)
+            self.assertIn("7 handoffs in a row failed", paused.body)
+            self.assertNotIn("failed", t)   # existing reset behavior is unchanged
+
 
 class CommittedDiffTests(unittest.IsolatedAsyncioTestCase):
     async def test_diff_shows_the_branch_once_everything_is_committed(self):

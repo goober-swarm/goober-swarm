@@ -188,6 +188,7 @@ STALL_RETRIES = 3        # quick retries before the backoff grows
 STALL_BACKOFF = 3600    # first delay after the quick retries; doubles up to STALL_BACKOFF_MAX
 STALL_BACKOFF_MAX = 6 * 3600
 SLOW_COOLDOWN = 1200     # seconds a Goober whose turn went quiet is picked only when nobody better is free
+RATE_COOLDOWN = 900      # seconds a Goober that hit a rate limit is ranked down even without a provider cooldown
 MAX_SALVAGE = 2          # timed-out turns per Goober per task whose complete tags are still applied
 SALVAGE_DROP = re.compile(r"^@(DONE|BLOCKED|ASK|GIT|WAIT):?.*$", re.MULTILINE)   # never from a cut-off reply
 # Per-task circuit breakers (#117, after Strands Swarm's max_handoffs / max_iterations / execution_timeout and its
@@ -997,7 +998,7 @@ class SwarmOrchestrator:
         paid = self.settings["paid"] == "last" and self._paid(name)   # spend subscriptions only when needed
         # A provider-wide cooldown is a strong preference, not a hard ban: if every provider is limited,
         # the swarm can still try one rather than leaving work stranded.
-        rate_limited = self._provider_rate_limited(name)
+        rate_limited = self._provider_rate_limited(name) or self._rate_now(name)
         if role == "lead":
             fit = 0.25 * self._talent_match(name, text) + 0.55 * self._reliability(name) + 0.1 * self._speed(name)
         else:
@@ -1013,6 +1014,13 @@ class SwarmOrchestrator:
         at = s.get("timeout_at")
         wait = SLOW_COOLDOWN * (3 if s.get("recent", "").endswith("tt") else 1)   # silent twice in a row: benched longer
         return bool(at) and (now or time.time()) - at < wait
+
+    def _rate_now(self, name: str, now: Optional[float] = None) -> bool:
+        """It hit a rate limit in the past RATE_COOLDOWN seconds: a temporary provider limit, so it is ranked down
+        (#104), never excluded: it can still take a turn if nobody better is free. The provider's own cooldown
+        (retry-after/reset text) may last longer; _provider_rate_limited covers that part."""
+        at = self.stats.get(name, {}).get("limit_at")
+        return bool(at) and (now or time.time()) - at < RATE_COOLDOWN
 
     def _load(self, name: str) -> int:
         """How much this Goober has on its plate: its open parts in live tasks, plus a turn running now."""
@@ -1780,6 +1788,7 @@ class SwarmOrchestrator:
         if not t: raise ValueError(f"Unknown task: {tid}")
         t.pop("restart_resume", None)   # the user decides now
         t.pop("stalled_at", None)
+        t.pop("rate_wait_for", None); t.pop("rate_wait_until", None)   # any resume ends a rate-limit wait
         if t["status"] == "RUNNING":
             t["status"], t["paused_at"] = "PAUSED", time.time()
             self._save(t)
@@ -1945,8 +1954,15 @@ class SwarmOrchestrator:
 
     async def _reroute(self, m: Msg, task: Optional[dict], why: str) -> bool:
         """Hand a message another Goober couldn't handle to someone else: never one that already failed this task in
-        the last half hour (BLORP got its own failed message back)."""
+        the last half hour (BLORP got its own failed message back). A lead that only hit a provider rate limit while
+        the task has progress keeps the turn: it waits for that provider's cooldown instead (#104)."""
         now = time.time()
+        if (task is not None and why == "returned RATE" and m.target == task.get("lead") and not m.sub
+                and self._made_progress(task)):
+            left = self._cooldown_left(m.target, now)
+            if left > 0:   # temporary provider exhaustion, not a reason to fan the turn out to silent Goobers
+                self._wait_for_rate(task, m, left, now)
+                return True
         if task is not None:
             failed = task.setdefault("failed", {})
             failed[m.target] = now
@@ -1976,6 +1992,38 @@ class SwarmOrchestrator:
         self._save(task)
         await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
         return True
+
+    def _cooldown_left(self, name: str, now: Optional[float] = None) -> float:
+        """Seconds until this Goober's provider cooldown ends (0 when none is known): the provider's own stated
+        reset (AgentManager's cooldown_until), never a guessed window."""
+        if not self.agents.get(name): return 0.0
+        provider = self._group(name)
+        now = time.time() if now is None else now
+        return max([0.0] + [getattr(s, "cooldown_until", 0) - now for n, s in self.agents.agents.items()
+                           if (s.config.provider_id or self._group(n)) == provider])
+
+    @staticmethod
+    def _made_progress(task: dict) -> bool:
+        """Something worth keeping happened before the failed turn: an earlier turn ran, or work exists (files
+        changed, parts handed out, ledger notes). A task that only burned its first turn has nothing to preserve."""
+        return bool(task.get("steps", 0) > 1 or task.get("files") or task.get("subtasks") or task.get("ledger"))
+
+    def _wait_for_rate(self, task: dict, m: Msg, left: float, now: Optional[float] = None):
+        """Keep the lead and its turn while its provider rests: pause (the open parts carry on and their reports
+        park), and _retry_stalled resumes when the provider's cooldown ends; ▶ carries on sooner."""
+        now = time.time() if now is None else now
+        task["status"], task["active"], task["paused_at"] = "PAUSED", [], now
+        task["stalled_at"] = now
+        task["rate_wait_for"], task["rate_wait_until"] = m.target, now + left
+        self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub,
+                                                          m.attempts, m.images))
+        self._save(task)
+        mins = max(1, int(left / 60 + 0.5))
+        wait = f"{mins} min" if mins < 120 else f"{mins / 60:.1f} h"
+        self.log_msg("ORCHESTRATOR", "USER", "PAUSED",
+                     f"Paused: {m.target} hit its provider's rate limit. This task has made progress, so its turn waits "
+                     f"for {m.target} (about {wait}, until the provider's cooldown ends) instead of going to Goobers "
+                     "less likely to answer. Press ▶ to carry on now.", task["id"])
 
     def _help(self, name: str, role: str, goal: Optional[str] = None) -> str:
         """How this Goober uses the swarm's tools: MCP tool calls (#116), or the @ tags for scripted test Goobers."""
@@ -2160,15 +2208,17 @@ class SwarmOrchestrator:
     def _stall(self, task: dict, m: Msg, why: str):
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
         free then (the failed list is forgotten after half an hour)."""
+        failed = len(task.get("failed", {}))   # Goobers whose turns failed in this chain, before the reset below
         task["status"], task["active"], task["paused_at"] = "PAUSED", [], time.time()
         if self.reporter: self._file_issue(self.reporter.stall(why))
-        if len(task.get("failed", {})) > 6: task.pop("failed")   # most have failed: give everyone another chance
+        if failed > 6: task.pop("failed")   # most have failed: give everyone another chance
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
         task["stalled_at"] = time.time()
         self._save(task)
         delay = self._stall_retry_delay(task.get("stall_resumes", 0))
         wait = f"{delay // 3600} h" if delay >= 3600 else f"{delay // 60} min"
-        self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}, and no other Goober could take over just now."
+        detail = f", and {failed} handoff{'s' if failed != 1 else ''} in a row failed" if failed else ""
+        self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}{detail}."
                                                       f" The swarm tries again by itself in {wait}. Press ▶ to carry on.",
                      task["id"])
 
@@ -2181,7 +2231,11 @@ class SwarmOrchestrator:
             if t["status"] != "PAUSED" or not at or t.get("budget_paused"):
                 continue
             delay = self._stall_retry_delay(t.get("stall_resumes", 0))
-            if now - at < delay:
+            rate_for = t.get("rate_wait_for")
+            if rate_for:   # waiting for a provider cooldown: resume when it ends, not after the stall delay
+                if self._cooldown_left(rate_for, now) > 0: continue
+                t.pop("rate_wait_for", None); t.pop("rate_wait_until", None)
+            elif now - at < delay:
                 continue
             if why := self._over_limit(t, now=at):
                 t["budget_paused"] = why
