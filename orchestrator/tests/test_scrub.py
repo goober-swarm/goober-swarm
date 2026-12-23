@@ -100,7 +100,9 @@ class GuardTests(unittest.TestCase):
                 self.assertIn(f".config/goober/{name}", SECRET_FILES)
                 path = Path(home) / name
                 path.write_bytes(raw)
-                self.assertTrue(Guard(secrets_in_file(path)).check(f"it is {raw.hex()}")[1])
+                guard = Guard(secrets_in_file(path))
+                self.assertNotIn(raw.hex(), guard.check(f"it is {raw.hex()}")[0])
+                self.assertTrue(guard.check(f"backwards {raw.hex()[::-1]}")[1])
 
 
 if __name__ == "__main__":
