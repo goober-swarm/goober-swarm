@@ -382,9 +382,9 @@ dependencies = [
 
 [[package]]
 name = "corvax-iroh"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "092cd8bd51a13e2c46d9ff26fff3fa1d05c5105f3fba127fda2f26f3505b230a"
+checksum = "564991768198863f0f5557eeef2c26e972f45b2fad0075910576e8d15ce1d571"
 dependencies = [
  "corvax",
  "futures-lite",
