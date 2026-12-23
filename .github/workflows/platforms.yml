@@ -1,0 +1,130 @@
+name: platforms
+
+# Apple silicon (#274). GitHub's macOS runners can't nest hardware virtualization, so this checks the Mac version in two
+# halves: `arm64-image` installs everything the VM holds, natively on an arm64 Ubuntu 24.04 runner, and starts the swarm;
+# `macos` runs the real host scripts on macOS and builds and boots the VM with software emulation (GOOBER_ACCEL=tcg).
+# Not covered: the hvf path itself, which needs a real Mac.
+on:
+  pull_request:
+    paths: ["vm.sh", "packer/**", "scripts/**", "link/**", ".github/workflows/platforms.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests on arm64
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2
+          python3 -m unittest discover -s orchestrator/tests
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            link/target
+          key: link-arm64-${{ hashFiles('link/Cargo.lock') }}
+      - name: Build goober-link
+        run: |
+          cargo build --release --locked --manifest-path link/Cargo.toml
+          file link/target/release/goober-link | grep -q aarch64
+      - name: Install the OS layer (scripts/provision-os.sh)
+        run: |
+          sudo useradd -m -s /bin/bash aiuser
+          echo "aiuser ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/90-cloud-init-users >/dev/null
+          sudo install -m 0755 scripts/provision-os.sh /opt/provision-os.sh
+          sudo -u aiuser -H bash -c 'cd ~ && /opt/provision-os.sh'
+      - name: Install the CLI layer (scripts/provision.sh)
+        run: |
+          # The files packer/ai-vm.pkr.hcl uploads, in the places it puts them.
+          sudo install -m 0755 scripts/provision.sh /opt/provision.sh
+          mkdir -p /tmp/goober-task
+          cp orchestrator/egress.py scripts/goober-persist.sh scripts/install-searxng.sh /tmp/
+          cp orchestrator/{task_runner,task_transfer,sandbox_inner,repo_snapshot,seccomp_policy,sandbox_cgroup}.py /tmp/goober-task/
+          cp scripts/finalize-image.sh /tmp/goober-finalize-image
+          sudo chown -R aiuser:aiuser /tmp/goober-task /tmp/egress.py /tmp/goober-persist.sh /tmp/install-searxng.sh /tmp/goober-finalize-image
+          sudo -u aiuser -H bash -c 'cd ~ && /opt/provision.sh' 2>&1 | tee "$HOME/provision.log"
+          ! grep -E '^\[!\]' "$HOME/provision.log"
+      - name: Every agent CLI starts on arm64
+        run: |
+          failed=0
+          for bin in codex opencode copilot kilo grok vibe acli claude amp venice agy kiro-cli; do
+            if out="$(sudo -u aiuser -H env PATH=/usr/bin:/bin:/usr/local/bin:/home/aiuser/.local/bin timeout 60 "$bin" --version 2>&1 </dev/null)"; then
+              echo "ok    $bin: $(head -n1 <<<"$out")"
+            else echo "FAIL  $bin: $(tail -n3 <<<"$out")"; failed=1; fi
+          done
+          exit $failed
+      - name: Start the swarm
+        run: |
+          sudo install -m 0755 link/target/release/goober-link /usr/local/bin/goober-link
+          sudo mkdir -p /opt/orchestrator && sudo cp -R orchestrator/. /opt/orchestrator/
+          sudo mount --bind -o ro /opt/orchestrator /mnt/orchestrator
+          sudo systemd-tmpfiles --create goober.conf goober-task.conf
+          sudo systemctl daemon-reload
+          sudo systemctl start goober-persist goober-egress goober-task chrome-headless ai-orchestrator goober-link
+          for _ in $(seq 1 60); do curl -fs -m 2 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
+          curl -fsS http://127.0.0.1:9222/json/version
+          sleep 10
+          for s in goober-egress goober-task chrome-headless ai-orchestrator goober-link; do
+            echo "$s: $(systemctl is-active "$s"), restarts: $(systemctl show -p NRestarts --value "$s")"
+            systemctl is-active --quiet "$s"
+          done
+      - name: Logs
+        if: failure()
+        run: sudo journalctl -u 'goober-*' -u ai-orchestrator -u chrome-headless --no-pager | tail -n 150
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 350
+    env:
+      GOOBER_ACCEL: tcg
+      GOOBER_VM_MEMORY: 4096
+      GOOBER_VM_CPUS: 3
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: This machine
+        run: |
+          sw_vers; uname -m; /bin/bash --version | head -n1; sysctl hw.memsize hw.ncpu kern.hv_support; df -h /
+      - name: The app and its installer
+        run: |
+          for f in vm.sh scripts/macos/launcher scripts/macos/install.sh; do /bin/bash -n "$f"; done
+          scripts/build_macos_app.sh v0.0.1-test
+          GOOBER_NO_OPEN=1 GOOBER_APP_URL="file://$PWD/dist/GooberSwarm-macos-arm64.tar.gz" /bin/bash < scripts/macos/install.sh
+          app="/Applications/Goober Swarm.app"
+          plutil -lint "$app/Contents/Info.plist"
+          sips -g pixelWidth "$app/Contents/Resources/GooberSwarm.icns"
+          "$app/Contents/MacOS/goober-swarm" --help
+          test -x "$HOME/.local/share/goober-swarm/vm.sh"
+      - name: Host tools
+        run: |
+          /bin/bash ./vm.sh deps
+          /bin/bash ./vm.sh check
+          qemu-system-aarch64 --version | head -n1; packer version
+      - name: Build the VM (software emulation)
+        run: |
+          cd "$HOME/.local/share/goober-swarm"
+          /bin/bash ./vm.sh build
+          ls -lh images/os images/base; df -h /
+      - name: Start it, open the app's page, stop it
+        run: |
+          cd "$HOME/.local/share/goober-swarm"
+          /bin/bash ./vm.sh up
+          for _ in $(seq 1 240); do curl -fs -m 5 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
+          /bin/bash ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task; findmnt /home/aiuser /mnt/orchestrator'
+          /bin/bash ./vm.sh down
+          ! /bin/bash ./vm.sh status
+      - name: Logs
+        if: always()
+        run: |
+          cd "$HOME/.local/share/goober-swarm" || exit 0
+          tail -n 60 images/build.log images/vm.log 2>/dev/null || true

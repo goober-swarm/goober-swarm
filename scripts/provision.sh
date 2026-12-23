@@ -199,7 +199,7 @@ sudo env UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INST
   uv tool install --python 3.12 mistral-vibe || echo "[!] mistral-vibe install failed"
 sudo chmod -R a+rX /opt/uv-tools; [ -d /opt/uv-python ] && sudo chmod -R a+rX /opt/uv-python
 # Atlassian CLI (Rovo Dev lives under `acli rovodev`): official static Linux binary
-curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_amd64/acli" \
+curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_$(dpkg --print-architecture)/acli" \
   && sudo install -o root -g root -m 0755 /tmp/acli /usr/local/bin/acli && rm -f /tmp/acli \
   || echo "[!] acli install failed"
 for bin in codex opencode copilot kilo grok vibe acli claude amp venice; do
@@ -333,7 +333,7 @@ echo "==> [STEP 6/7] Installing the Gooberverse Link"
 # own state folder (the swarm's identity key). It reaches the orchestrator only through /run/goober/link.sock, where the
 # orchestrator accepts nothing but this user's UID (SO_PEERCRED): a Goober can't pose as the daemon.
 if sudo curl -fsSL -o /usr/local/bin/goober-link \
-     https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-x86_64; then
+     "https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-$(uname -m)"; then
   sudo chmod 755 /usr/local/bin/goober-link
 else
   echo "    (goober-link not downloaded: the Gooberverse stays off until it's installed)"
