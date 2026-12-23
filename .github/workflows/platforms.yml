@@ -71,8 +71,8 @@ jobs:
           cat /etc/fstab
           sudo systemctl start mnt-orchestrator.mount
           sudo systemctl start goober-persist goober-egress goober-task chrome-headless ai-orchestrator goober-link
-          for _ in $(seq 1 60); do curl -fs -m 2 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 2; done
-          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
+          for _ in $(seq 1 60); do curl -fs -m 2 http://127.0.0.1:5700/ >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
           curl -fsS http://127.0.0.1:9222/json/version
           sleep 10
           for s in goober-egress goober-task chrome-headless ai-orchestrator goober-link; do
@@ -99,9 +99,9 @@ jobs:
       - name: Start it, open the app's page, rebuild-safe data disk, stop it
         run: |
           GOOBER_HEADLESS=1 ./vm.sh up
-          for _ in $(seq 1 120); do curl -fs -m 5 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 3; done
-          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
-          ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task goober-link; findmnt /home/aiuser; findmnt /mnt/orchestrator'
+          for _ in $(seq 1 120); do curl -fs -m 5 http://127.0.0.1:5700/ >/dev/null && break; sleep 3; done
+          curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
+          ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task goober-link && findmnt /home/aiuser && findmnt /mnt/orchestrator'
           ./vm.sh down
           ! ./vm.sh status
       - name: Logs
@@ -148,9 +148,9 @@ jobs:
         run: |
           cd "$HOME/.local/share/goober-swarm"
           /bin/bash ./vm.sh up
-          for _ in $(seq 1 240); do curl -fs -m 5 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 5; done
-          curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
-          /bin/bash ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task; findmnt /home/aiuser /mnt/orchestrator'
+          for _ in $(seq 1 240); do curl -fs -m 5 http://127.0.0.1:5700/ >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
+          /bin/bash ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task && findmnt /home/aiuser && findmnt /mnt/orchestrator'
           /bin/bash ./vm.sh down
           ! /bin/bash ./vm.sh status
       - name: Logs

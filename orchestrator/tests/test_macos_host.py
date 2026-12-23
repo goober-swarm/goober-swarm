@@ -64,6 +64,15 @@ class TestImageArchitecture(unittest.TestCase):
         self.assertIn("goober-link-$(uname -m)", read("scripts/provision.sh"))
 
 
+class TestLaunchers(unittest.TestCase):
+    def test_they_wait_for_a_page_that_needs_no_login(self):
+        # /api/... answers 401 to a launcher, which made it give up on a swarm that was running fine.
+        for path in ("scripts/appimage/AppRun", "scripts/macos/launcher"):
+            text = read(path)
+            self.assertIn('"$URL/"', text, path)
+            self.assertNotIn("$URL/api", text, path)
+
+
 class TestMacApp(unittest.TestCase):
     def test_app_matches_what_the_installer_and_release_expect(self):
         build, install = read("scripts/build_macos_app.sh"), read("scripts/macos/install.sh")

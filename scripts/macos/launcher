@@ -93,9 +93,9 @@ if ! ./vm.sh status >/dev/null 2>&1; then
 $(tail -5 "$DATA/vm-up.log")"; exit 1; }
   started_here=1
 fi
-ready=0
+ready=0   # asks for the page itself, not /api/...: the API answers 401 until someone signs in
 for _ in {1..180}; do
-  if curl -fs -m 2 "$URL/api/status" >/dev/null 2>&1; then ready=1; break; fi
+  if curl -fs -m 2 "$URL/" >/dev/null 2>&1; then ready=1; break; fi
   sleep 1
 done
 if [[ "$ready" == "0" ]]; then
