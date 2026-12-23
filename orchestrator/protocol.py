@@ -33,7 +33,12 @@ from policy import check, approve, manifest, all_manifests
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
-PR_URL_RE = re.compile(r"github\.com/" + re.escape(selfdev.SELF_REPO) + r"/pull/(\d+)", re.I)
+PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)", re.I)
+
+
+def pr_url_for_repo(text: str, repo: str):
+    """Find a pull-request link for the task's own repository, never a merely mentioned foreign repo."""
+    return next((match for match in PR_URL_RE.finditer(text or "") if match.group(1).lower() == repo.lower()), None)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access|"
                           # HONK, task-1797000074838, after a dozen working @READs: "I am not able to submit or receive
@@ -1581,9 +1586,9 @@ class SwarmOrchestrator:
                     self._finish(t["id"], "BLOCKED", "Existing task workspace failed repository identity validation.")
                 return
             return
-        pr = PR_URL_RE.search(t.get("goal") or "")
-        if pr and not t.get("branch"):   # carry on an open pull request of the swarm itself: work on its branch
-            try: t["branch"] = await asyncio.to_thread(self.ws_main.pr_branch, pr.group(1))
+        pr = pr_url_for_repo(t.get("goal") or "", target_repo or selfdev.SELF_REPO)
+        if pr and not t.get("branch"):   # carry on an open pull request of the task's own repo: work on its branch
+            try: t["branch"] = await asyncio.to_thread(self.ws_main.pr_branch, pr.group(2), target_repo or selfdev.SELF_REPO)
             except Exception: t["branch"] = ""
         try:
             target_repo = t.get("repo") or ""
@@ -1596,7 +1601,7 @@ class SwarmOrchestrator:
             t["worktree"] = path
             self._save(t)
             if t.get("branch"):
-                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on pull request #{pr.group(1)}'s own branch "
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on pull request #{pr.group(2)}'s own branch "
                              f"{t['branch']}: @GIT:COMMIT updates that pull request.", t["id"])
             else:
                 self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🌿 Working on its own branch {selfdev.task_branch(t['id'])} "

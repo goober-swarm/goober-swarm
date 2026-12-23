@@ -118,14 +118,44 @@ review:
 The bridge panel (⚙ Settings → Self-development) also lists the last 20 bridge events, with links to their issues.
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in ⚙ Settings, and the
 API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/preflight`,
-`POST /api/selfdev/bridge/tick`):
+`POST /api/selfdev/bridge/tick`).
+
+### Use the bridge on your own repo {#bridge-own-repo}
+
+The bridge is not tied to Goober Swarm: it can read, work in and write to any repository you allowlist, and it
+opens pull requests against that repository's own default branch. Every default keeps the original
+`goober-swarm/goober-swarm` setup, so nothing changes until you add a repository.
+
+Set `target_repos` to the explicit list of repositories (it is never inferred from the GitHub token):
+
+- In ⚙ Settings → Self-development, *Allowed target repositories*: comma-separated `owner/repo` values, e.g.
+  `alice/app, bob/tools`.
+- In `~/.config/goober/issue_bridge.json`: `"target_repos": ["alice/app", "bob/tools"]`.
+- Through the API: `POST /api/selfdev/bridge/config` with `{"target_repos": ["alice/app"]}`.
+
+Each value must be a unique `owner/repo` you can push to, and `gh` must be signed in with write access. A
+multi-repository setup needs the Project board; with `project_number: 0` (legacy label mode) exactly one target
+repository is allowed. For each target the bridge prepares `workspace/.goober/repos/<owner>/<repo>` and a
+task-owned worktree, and the preflight provisions and checks them before the bridge can be switched on. For a
+non-swarm repository the push gate verifies the checkout origin and task branch, rebases onto that repository's
+default branch, runs its existing test suite in a fresh credential-free clone, and opens the pull request against
+that default branch (for example `trunk`). Unsupported code test setups fail closed; documentation-only changes
+still get the diff check.
+
+Every bridge setting is stored in `~/.config/goober/issue_bridge.json` and returned by
+`GET /api/selfdev/bridge`. The Settings panel and `POST /api/selfdev/bridge/config` change the common ones;
+`owner_labels`, `skip_label`, `status_columns` and `legacy_status_labels` are edited in the JSON file:
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Take eligible `goober` and `prospect` issues whose Project #3 Status is **Ready**, review those **In review**, and watch CI. Setting it to `false` is the kill switch. |
 | `project_owner` | `goober-swarm` | The GitHub org (or user) that owns the project board the bridge reads its queue from. |
-| `project_number` | `3` | The board's number within that owner — Project #3 by default. An issue not added to this project never appears in the queue. |
-| `target_repos` | `["goober-swarm/goober-swarm"]` | Explicit allowlist of repositories the bridge may read, work in, and write to. Use comma-separated `owner/repo` values in Settings. |
+| `project_number` | `3` | The board's number within that owner (0–1000) — Project #3 by default. An issue not added to this project never appears in the queue. `0` uses the legacy label queue instead, with exactly one target repository. |
+| `target_repos` | `["goober-swarm/goober-swarm"]` | Explicit allowlist of repositories the bridge may read, work in, and write to. Unique, lowercase `owner/repo` values; comma-separated in Settings. |
+| `owner_labels` | `["goober", "prospect"]` | Exactly two different labels, in order: implementation/agent-owned and research-only. |
+| `skip_label` | `human-led` | Issues carrying it are never taken or reviewed. |
+| `status_columns` | `Ready`, `In progress`, `In review`, `Blocked`, `Done` | The Project board Status field names for `ready`, `in_progress`, `in_review`, `blocked` and `done`. All five are required and must be different. |
+| `legacy_status_labels` | `goober:ready`, `goober:in-progress`, `goober:done`, `goober:blocked` | The status labels for the same four states in legacy label mode (`project_number: 0`). All are required and must be different. |
 | `max_tasks_per_day` | 3 | Issues started per UTC day (0–20). |
 | `max_task_minutes` | 120 | A task running longer is cancelled and its issue blocked (10–480). |
 | `poll_seconds` | 300 | How often the bridge looks (60–3600). |

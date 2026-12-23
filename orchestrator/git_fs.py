@@ -198,10 +198,43 @@ class WorkspaceManager:
         m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip())
         return m.group(1) if m else ""
 
-    def pr_branch(self, number: str) -> str:
-        """The goober/ head branch of an open pull request of Goober Swarm itself, or ''."""
-        if not self._is_self() or not str(number).isdigit(): return ""
-        rc, out = self._gh(["pr", "view", str(number), "--repo", selfdev.SELF_REPO, "--json",
+    def _write_target(self, base: bool = False) -> Tuple[str, str]:
+        """(slug, default branch) of the repo this workspace may write to: Goober Swarm itself, or the task's target
+        repository, which must still match expected_repo (set when its worktree was provisioned). ('', '') when the
+        workspace is neither; ValueError when an expected repository doesn't match origin."""
+        if self._is_self():
+            if not base: return selfdev.SELF_REPO, ""
+            ok, info = self._github_result()
+            return selfdev.SELF_REPO, (info.get("default") or "main") if ok else "main"
+        if not self.expected_repo: return "", ""
+        slug = self._slug()
+        if not slug:
+            ok, info = self._github_result()
+            slug = info.get("slug", "") if ok else ""
+        if slug.lower() != self.expected_repo:
+            raise ValueError(f"Expected repository {self.expected_repo}, but origin is {slug or '(unknown)'}.")
+        if not base: return self.expected_repo, ""
+        ok, info = self._github_result()
+        if not ok: raise ValueError(info.get("error", "GitHub lookup failed"))
+        if not info.get("default"): raise ValueError(f"Couldn't find {self.expected_repo}'s default branch.")
+        return self.expected_repo, info["default"]
+
+    def pr_branch(self, number: str, repo: str = "") -> str:
+        """The goober/ head branch of an open pull request in this workspace's repo, or the selected target repo."""
+        if not str(number).isdigit(): return ""
+        if repo:
+            slug = repo.strip().lower()
+            if not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", slug): return ""
+            if self.expected_repo and slug != self.expected_repo: return ""
+        elif self._is_self(): slug = selfdev.SELF_REPO
+        else:
+            slug = self._slug()
+            if not slug:
+                ok, info = self._github_result()
+                slug = info.get("slug", "") if ok else ""
+            if self.expected_repo and slug.lower() != self.expected_repo: return ""
+        if not slug: return ""
+        rc, out = self._gh(["pr", "view", str(number), "--repo", slug, "--json",
                             "headRefName,state,isCrossRepository"], timeout=60)
         if rc != 0: return ""
         try: d = json.loads(out)
@@ -228,25 +261,30 @@ class WorkspaceManager:
         return f"[GIT OK] Issue #{n} of {slug}:\n" + "\n".join(text)[:12000]
 
     def issue_comment(self, number: str, text: str) -> str:
-        """@GIT:COMMENT:n|text: comment on an issue (or pull request) of Goober Swarm itself. Other repos belong to
-        other people: a comment there is the user's to post."""
+        """@GIT:COMMENT:n|text: comment on an issue (or pull request) of Goober Swarm itself or the task's target repo.
+        Other repos belong to other people: a comment there is the user's to post."""
         n = number.strip().lstrip("#")
         if not n.isdigit() or not text.strip(): return "[GIT ERROR] @GIT:COMMENT:number|text"
-        if not self._is_self():
-            return ("[GIT ERROR] Goobers comment only on Goober Swarm's own issues. For this repo, @ASK the user to "
-                    "post it, with the text.")
-        rc, out = self._gh(["issue", "comment", n, "--repo", selfdev.SELF_REPO, "--body",
+        try: slug = self._write_target()[0]
+        except ValueError as e: return f"[GIT ERROR] {e}"
+        if not slug:
+            return ("[GIT ERROR] Goobers comment only on Goober Swarm's own issues or the task's target repository. "
+                    "For this repo, @ASK the user to post it, with the text.")
+        rc, out = self._gh(["issue", "comment", n, "--repo", slug, "--body",
                             text.strip()[:6000] + "\n\n_Posted by Goober Swarm._"], timeout=60)
         if rc != 0: return f"[GIT ERROR] gh issue comment {n}: {out[-400:]}"
         url = re.search(r"https://github\.com/\S+", out)
         return f"[GIT OK] Commented on #{n}: {url.group(0) if url else 'posted'}"
 
     def issue_create(self, title: str, body: str) -> str:
-        """Create an issue on Goober Swarm itself, preserving literal Markdown and newlines."""
+        """Create an issue on Goober Swarm itself or the task's target repo, preserving literal Markdown and newlines."""
         if not title.strip() or not body.strip(): return "[GIT ERROR] @GIT:CREATE_ISSUE:title|body"
-        if not self._is_self():
-            return "[GIT ERROR] Goobers only create issues on Goober Swarm itself. For another repo, ask the user to create it."
-        rc, out = self._gh(["issue", "create", "--repo", selfdev.SELF_REPO, "--title", title.strip()[:200],
+        try: slug = self._write_target()[0]
+        except ValueError as e: return f"[GIT ERROR] {e}"
+        if not slug:
+            return ("[GIT ERROR] Goobers only create issues on Goober Swarm itself or the task's target repository. "
+                    "For another repo, ask the user to create it.")
+        rc, out = self._gh(["issue", "create", "--repo", slug, "--title", title.strip()[:200],
                             "--body", body], timeout=90)
         if rc != 0: return f"[GIT ERROR] gh issue create: {out[-400:]}"
         url = re.search(r"https://github\.com/\S+/issues/\d+", out)
@@ -450,12 +488,16 @@ class WorkspaceManager:
         return self._push_synced(gh, branch, f"Rebased {branch} onto {remote}/{base} ({behind.strip()} new commit(s) from there)")
 
     def _self_pr(self, branch: str, title: str, body: str = "") -> Tuple[bool, str]:
-        """The pull request for a gated goober/ branch of Goober Swarm itself, into main: opened, or the open one."""
+        """The pull request for a gated goober/ branch of this workspace's repo, into its default branch: opened, or
+        the open one."""
         if not branch.startswith("goober/"): return False, f"{branch} is not a goober/ branch"
-        rc, out = self._gh(["pr", "list", "--repo", selfdev.SELF_REPO, "--head", branch, "--state", "open",
+        try: slug, base = self._write_target(base=True)
+        except ValueError as e: return False, str(e)
+        if not slug: return False, "This workspace is neither Goober Swarm nor a validated target repository."
+        rc, out = self._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "open",
                             "--json", "url", "--jq", ".[0].url"], timeout=60)
         if rc == 0 and out.strip().startswith("https://"): return True, out.strip().splitlines()[0]
-        rc, out = self._gh(["pr", "create", "--repo", selfdev.SELF_REPO, "--head", branch, "--base", "main",
+        rc, out = self._gh(["pr", "create", "--repo", slug, "--head", branch, "--base", base,
                             "--title", title[:200], "--body", (body.strip() + "\n\n" if body.strip() else "")
                             + "_Opened by Goober Swarm. Its commits passed the pre-push gate (compileall + the full "
                               "unit suite in a fresh clone). A person reviews and merges; Goobers never push main._"],
@@ -467,7 +509,9 @@ class WorkspaceManager:
         """@GIT:PR: open a pull request from the current branch: into the upstream repo for a fork, else into the
         repo's default branch. If one is open already, returns it."""
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
-        if self._is_self():   # its branches are pushed by the gate only; this just (re)opens the pull request
+        try: gated_slug = self._write_target()[0]
+        except ValueError as e: return f"[GIT ERROR] {e}"
+        if gated_slug:   # its branches are pushed by the gate only; this just (re)opens the pull request
             try: branch = self._branch()
             except ValueError as e: return f"[GIT ERROR] {e}"
             if not branch.startswith("goober/"):
