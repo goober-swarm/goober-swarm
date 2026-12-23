@@ -62,9 +62,11 @@ jobs:
         run: |
           sudo install -m 0755 link/target/release/goober-link /usr/local/bin/goober-link
           sudo mkdir -p /opt/orchestrator && sudo cp -R orchestrator/. /opt/orchestrator/
-          sudo mount --bind -o ro /opt/orchestrator /mnt/orchestrator
+          # No VM here, so no 9p share: the same folder as a read-only bind mount instead.
+          sudo sed -i 's#^orchestrator /mnt/orchestrator 9p .*#/opt/orchestrator /mnt/orchestrator none bind,ro 0 0#' /etc/fstab
           sudo systemd-tmpfiles --create goober.conf goober-task.conf
           sudo systemctl daemon-reload
+          sudo systemctl start mnt-orchestrator.mount
           sudo systemctl start goober-persist goober-egress goober-task chrome-headless ai-orchestrator goober-link
           for _ in $(seq 1 60); do curl -fs -m 2 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 2; done
           curl -fsS http://127.0.0.1:5700/api/status | head -c 400; echo
