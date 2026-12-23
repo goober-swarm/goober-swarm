@@ -311,6 +311,46 @@ class AnswerRateTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(sw._slow_now("SPLAT", now=at + P.SLOW_COOLDOWN + 1))    # twice: three times as long
             self.assertFalse(sw._slow_now("SPLAT", now=at + 3 * P.SLOW_COOLDOWN + 1))
 
+    async def test_server_errors_do_not_sink_the_answer_rate(self):
+        # #139: the local OpenCode server failing is not the model's fault. It is remembered ("s") but leaves both
+        # the answer rate and the reliability score alone, while usage still counts every request.
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            sw = h.swarm
+            for _ in range(6): sw._on_turn("SPLAT", "OK")
+            rate, rel = sw._answer_rate("SPLAT"), sw._reliability("SPLAT")
+            for _ in range(4): sw._on_turn("SPLAT", "SERVER_ERROR")
+            self.assertEqual(sw.stats["SPLAT"]["recent"], "oooooo" + "ssss")
+            self.assertEqual(sw._answer_rate("SPLAT"), rate)
+            self.assertEqual(sw._reliability("SPLAT"), rel)
+            self.assertEqual(sw.usage_for("SPLAT")["today"], 10)          # turns/usage still count normally
+            self.assertEqual(len(sw.stats["SPLAT"]["reqs"]), 10)
+
+    async def test_a_streak_of_server_errors_keeps_the_rate_neutral(self):
+        # A whole streak of server errors is not a silent model: the smoothed rate stays at one half.
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            for _ in range(10): sw._on_turn("SPLAT", "SERVER_ERROR")
+            self.assertEqual(sw.stats["SPLAT"]["recent"], "ssssssssss")
+            self.assertEqual(sw._answer_rate("SPLAT"), 0.5)
+            self.assertEqual(sw._answer_rate("SPLAT"), sw._answer_rate("ZORP"))
+
+    async def test_mixed_outcomes_exclude_only_server_errors(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            for v in ("OK", "SERVER_ERROR", "TIMEOUT", "OK", "ERROR", "SERVER_ERROR"):
+                sw._on_turn("SPLAT", v)
+            self.assertEqual(sw.stats["SPLAT"]["recent"], "ostoes")
+            # same as the legacy history "otoe" without the server errors: timeouts and model errors still count
+            sw.stats.setdefault("ZORP", {})["recent"] = "otoe"
+            self.assertEqual(sw._answer_rate("SPLAT"), sw._answer_rate("ZORP"))
+            self.assertEqual(sw._answer_rate("SPLAT"), (2 + 1) / (4 + 2))
+
+    async def test_legacy_recent_history_is_read_as_before(self):
+        # Histories written before #139 have no "s": their rate is exactly the old formula.
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            h.swarm.stats["SPLAT"] = {"recent": "ooooteeeee"}
+            self.assertEqual(h.swarm._answer_rate("SPLAT"), (4 + 1) / (10 + 2))
+
 
 class StalledTaskRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_stalled_task_retries_with_capped_backoff(self):

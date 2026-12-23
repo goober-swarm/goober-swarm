@@ -49,6 +49,31 @@ class ReporterTests(unittest.TestCase):
         self.now += F.WINDOW + 1
         self.assertIsNone(self.r.turn("D", "TIMEOUT"))     # the earlier ones are too old to count
 
+    def test_server_error_is_one_shared_fault_that_blames_the_server(self):
+        # Several Goobers/models hitting the local OpenCode server error is ONE server fault: the shared signature
+        # reaches the threshold once and the issue never singles out a Goober or a model.
+        drafts = [self.r.turn(name, "SERVER_ERROR", model, reason="UnknownError ref err_b06c3ee5")
+                  for name, model in (("GLUG", "zai/glm-4.7-flash"), ("WOBBLE", "opencode/nemotron"),
+                                      ("ZORP", "opencode/muse"), ("GLUG", "zai/glm-4.7-flash"),
+                                      ("WOBBLE", "opencode/nemotron"))]
+        got = [d for d in drafts if d]
+        self.assertEqual(len(got), 1)
+        self.assertEqual(drafts.index(got[0]), F.THRESHOLD - 1)
+        self.assertIn("OpenCode", got[0]["title"])
+        self.assertIn("server", got[0]["title"].lower())
+        self.assertNotIn("GLUG", got[0]["title"])       # not one Goober's fault
+        self.assertNotIn("glm", got[0]["title"])        # nor one model's
+        self.assertNotIn("retire", got[0]["body"].lower())
+        self.assertIn(f"{F.THRESHOLD} times", got[0]["body"])
+        self.assertIn("err_b06c3ee5", got[0]["body"])
+
+    def test_server_errors_count_separately_from_model_errors(self):
+        for _ in range(F.THRESHOLD): self.r.turn("ZORP", "ERROR", "opencode/x")
+        # model ERRORs do not feed the server-error signature: it still needs its own threshold
+        drafts = [self.r.turn("ZORP", "SERVER_ERROR") for _ in range(F.THRESHOLD - 1)]
+        self.assertFalse([d for d in drafts if d])
+        self.assertTrue(self.r.turn("ZORP", "SERVER_ERROR"))
+
     def test_files_with_triage_label_and_skips_an_open_duplicate(self):
         d = self.r.stall("BLIP returned TIMEOUT") or self.r.stall("x") or self.r.stall("y")
         self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/1")

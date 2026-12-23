@@ -831,7 +831,8 @@ class SwarmOrchestrator:
         now = time.time()
         reqs = [t for t in s.get("reqs", []) if now - t < 86400] + [now]
         s["reqs"] = reqs[-600:]
-        s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a"}.get(verdict, "e"))[-10:]
+        s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a",
+                                             "SERVER_ERROR": "s"}.get(verdict, "e"))[-10:]
         oks = [t for t in s.get("oks", []) if now - t < 86400] + ([now] if verdict == "OK" else [])
         s["oks"] = oks[-600:]
         if verdict == "TIMEOUT": s["timeout_at"] = now
@@ -929,9 +930,12 @@ class SwarmOrchestrator:
         return 0.5 * (good + 1) / (good + bad + 2) + 0.5 * self._answer_rate(name)
 
     def _answer_rate(self, name: str) -> float:
-        """Share of its last 10 turns that answered (OK), smoothed so a new Goober starts at one half."""
+        """Share of its last 10 turns that answered (OK), smoothed so a new Goober starts at one half. A local
+        OpenCode server failure ("s", SERVER_ERROR) is not a model failure: it leaves the rate alone, so a burst of
+        them cannot sink every OpenCode Goober's ranking. Older histories have no "s" and count as before."""
         r = self.stats.get(name, {}).get("recent", "")
-        return (r.count("o") + 1) / (len(r) + 2)
+        model = r.replace("s", "")
+        return (model.count("o") + 1) / (len(model) + 2)
 
     # ---------- candidates & scoring ----------
     def _usable(self, a) -> bool:
