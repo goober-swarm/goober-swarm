@@ -104,7 +104,7 @@ class IssueBridge:
         self.checks: Optional[Callable[[], List[dict]]] = None   # extra preflight checks (swarm, workspace clone)
         self.dir = Path(config_dir or CONFIG_DIR)
         self.ledger_dir = ledger_dir
-        self.revert = revert            # revert(commits, reason) -> str: selfdev.revert_on_main in production
+        self.revert = revert            # revert(commits, reason, repo=...) -> str: selfdev.revert_on_main in production
         self.config = self._load("issue_bridge.json", DEFAULTS)
         self.board = project_board.ProjectBoard(self.gh, owner=self.config["project_owner"],
                                                 number=self.config["project_number"], repo=self.repo,
@@ -658,7 +658,9 @@ class IssueBridge:
             msg += (" It did not pass through the swarm's pre-push gate, so it is not reverted automatically: "
                     "a person needs to fix or revert it.")
         elif self.config["auto_revert"] and self.revert:
-            out = await asyncio.to_thread(self.revert, commits, f"CI failed for {sha[:10]}" + (f" (#{n})" if n else ""))
+            out = await asyncio.to_thread(self.revert, commits,
+                                           f"CI failed for {sha[:10]}" + (f" (#{n})" if n else ""),
+                                           repo=(entry.get("repo") if entry else "") or self.repo)
             msg += f" Auto-revert: {out[:600]}"
         else:
             msg += " Auto-revert is off: a person needs to fix or revert it."

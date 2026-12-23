@@ -105,7 +105,7 @@ class Bridge(unittest.TestCase):
 
     def make(self):
         bridge = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
-                                revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+                                revert=lambda commits, why, repo=REPO: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
         bridge.update_config({"project_number": 0})
         return bridge
 
@@ -466,7 +466,7 @@ class ProjectMode(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.gh, self.swarm, self.reverted = FakeGH(), FakeSwarm(), []
         self.b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
-                                revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+                                revert=lambda commits, why, repo=REPO: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
         self.b.update_config({"project_number": 3})
         self.board = FakeBoard()
         self.b.board = self.board

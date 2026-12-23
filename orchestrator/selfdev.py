@@ -111,22 +111,38 @@ def guard_installed(repo: Path) -> bool:
     except OSError: return False
 
 
-def clone_checks(workspace: Path, run: Callable = subprocess.run) -> List[dict]:
-    """Preflight for the bridge (#38, N4): the workspace clone of this repo, if there is one, is the right repo, on
-    main, clean and guarded. No clone yet is fine: the first task clones it (and installs the guard)."""
-    d = Path(workspace) / SELF_REPO.split("/")[-1]
+def clone_checks(workspace: Path, repo: str = "", run: Callable = subprocess.run) -> List[dict]:
+    """Preflight a workspace checkout: origin, default branch, cleanliness and push guard. A missing clone is fine;
+    target repositories are provisioned by target_repo_checks before their detailed checks run."""
+    slug = (repo or SELF_REPO).strip().lower()
+    if not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", slug):
+        return [{"name": "workspace clone", "ok": False, "detail": f"invalid repository slug: {slug}"}]
+    if repo:
+        owner, name = slug.split("/", 1)
+        d = Path(workspace) / ".goober" / "repos" / owner / name
+    else:
+        d = Path(workspace) / slug.split("/")[-1]
     if not (d / ".git").is_dir():
-        return [{"name": "workspace clone", "ok": True, "detail": f"not cloned yet: the first task clones {SELF_REPO}"}]
+        return [{"name": f"workspace {slug}", "ok": True, "detail": f"not cloned yet: {slug}"}]
 
     def git(*args) -> str:
         try: p = run(["git", *args], cwd=str(d), capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired): return "\0"
         return p.stdout.strip() if p.returncode == 0 else "\0"
 
-    origin, branch, dirty = git("remote", "get-url", "origin"), git("branch", "--show-current"), git("status", "--porcelain")
+    origin = git("remote", "get-url", "origin")
+    branch, dirty = git("branch", "--show-current"), git("status", "--porcelain")
+    default_ref = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    default = default_ref.removeprefix("origin/") if default_ref.startswith("origin/") else ""
+    if not default and slug == SELF_REPO:
+        default = "main"
+    expected_origin = slug_of(origin) == slug
+    branch_check = "on main" if slug == SELF_REPO else "on default branch"
+    expected_branch = bool(default) and branch == default
+    clone_name = f"workspace {slug}" if repo else "workspace clone"
     return [
-        {"name": "workspace clone", "ok": is_self_repo(origin), "detail": f"{d.name}: origin is {slug_of(origin) or 'unknown'}"},
-        {"name": "on main", "ok": branch == "main", "detail": f"branch: {branch if branch != chr(0) else 'unknown'}"},
+        {"name": clone_name, "ok": expected_origin, "detail": f"{d.name}: origin is {slug_of(origin) or 'unknown'}"},
+        {"name": branch_check, "ok": expected_branch, "detail": f"branch: {branch if branch != chr(0) else 'unknown'}; default: {default or 'unknown'}"},
         {"name": "clean", "ok": dirty == "", "detail": "no uncommitted changes" if dirty == "" else
          "uncommitted changes (or git failed): a person should look before the swarm works there"},
         {"name": "push guard", "ok": guard_installed(d), "detail": "pre-push hook refuses ungated pushes" if
@@ -229,7 +245,7 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
     commits = [ln.split(" ", 1)[0] for ln in subjects.splitlines() if ln.strip()]
     ok, url = pr(branch, msg) if pr else (False, "no pull request tool")
     record_push({"time": time.time(), "head": sha, "commits": commits, "task": task_id, "subject": msg[:200],
-                 "branch": branch, "pr": url if ok else ""}, state_dir)
+                 "branch": branch, "pr": url if ok else "", "repo": SELF_REPO}, state_dir)
     where = f"Pull request: {url}" if ok else f"Opening the pull request failed ({url[-300:]}); @GIT:PR to retry."
     return (f"[GIT OK] Gate passed in {g.seconds:.0f}s (fresh clone: compileall + full unit suite) and pushed "
             f"{len(commits)} commit(s) to branch {branch}, head {sha[:10]}. {where} A person reviews and merges it; "
@@ -238,10 +254,10 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
 
 # ---------------------------------------------------------------- revert a red push (H6), in a fresh clone
 def revert_on_main(commits: List[str], reason: str, remote: str = "", gate: Callable = run_gate,
-                   run: Callable = subprocess.run) -> str:
+                   run: Callable = subprocess.run, repo: str = SELF_REPO) -> str:
     """Revert `commits` (newest first, as the ledger lists them) on origin/main with new commits: never a
     force-push, never in the shared workspace clone a Goober may be using. The revert is gated like any push."""
-    remote = remote or f"https://github.com/{SELF_REPO}.git"
+    remote = remote or f"https://github.com/{repo.strip().lower()}.git"
     if not commits or not all(re.fullmatch(r"[0-9a-f]{7,40}", c or "") for c in commits):
         return "[REVERT ERROR] no valid commits given"
     tmp = Path(tempfile.mkdtemp(prefix="goober-revert-"))

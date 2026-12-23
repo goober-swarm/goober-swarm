@@ -38,8 +38,10 @@ swarm.tracer = spans.Tracer()   # spans per turn, tool call and handoff; OTLP ex
 swarm.turn_tools = goober_tools.TurnTools(swarm)   # the swarm's tools as tool calls for opted-in Goobers (#116)
 if failure_issues.enabled(): swarm.reporter = failure_issues.FailureReporter()   # the swarm files its own failures (#98)
 bridge.checks = lambda: (issue_bridge.swarm_checks(swarm)
-                         + (selfdev.clone_checks(ws_mgr.root) if selfdev.SELF_REPO in bridge.config["target_repos"] else [])
                          + git_fs.target_repo_checks(ws_mgr, bridge.config["target_repos"])
+                         + (selfdev.clone_checks(ws_mgr.root) if selfdev.SELF_REPO in bridge.config["target_repos"] else [])
+                         + [check for repo in bridge.config["target_repos"]
+                            for check in selfdev.clone_checks(ws_mgr.root, repo=repo)]
                          + selfdev.git_push_checks())
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
