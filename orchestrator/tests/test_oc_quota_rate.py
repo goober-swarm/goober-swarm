@@ -43,6 +43,12 @@ class LogScan(unittest.TestCase):
         self.log.write_text(QUOTA.replace("some-free-model", "other-model") + "\n")
         self.assertEqual(A.oc_log_rate(snap, ["ses_1", "some-free-model"], self.d), "")
 
+    def test_a_quota_error_on_the_session_title_job_is_not_the_turns(self):
+        snap = A.oc_log_snapshot(self.d)
+        self.log.write_text('level=ERROR message="stream error" providerID=opencode modelID=some-free-model '
+                            'session.id=ses_1 small=true agent=title error.error="Free usage limit reached"\n')
+        self.assertEqual(A.oc_log_rate(snap, ["ses_1", "some-free-model"], self.d), "")
+
     def test_a_new_log_file_counts_from_its_start(self):
         snap = A.oc_log_snapshot(self.d)
         (self.d / "2026-12-23T171000.log").write_text(QUOTA + "\n")
