@@ -324,8 +324,9 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             async def slow(*a): await go.wait(); return await real(*a)
             w.swarm.submit_task = slow
             p.say(t="do", id="s", a="task.start", args={"goal": "x"}); p.say(t="do", id="s", a="task.start", args={"goal": "x"})
-            await asyncio.sleep(0.05); go.set(); await p.wait(lambda m: m.get("id") == "s"); await asyncio.sleep(0.05)
-            self.assertEqual(len(w.swarm.tasks), 1); self.assertEqual(sum(m.get("id") == "s" for m in p.got), 2)
+            await asyncio.sleep(0.05); self.assertFalse([m for m in p.got if m.get("id") == "s"], "both wait"); go.set()
+            await p.wait(lambda m: sum(x.get("id") == "s" for x in p.got) == 2, "two answers")
+            self.assertEqual([m["t"] for m in p.got if m.get("id") == "s"], ["ok", "ok"]); self.assertEqual(len(w.swarm.tasks), 1)
 
     async def test_everything_else_is_refused(self):
         async with world() as w:

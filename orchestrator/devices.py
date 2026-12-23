@@ -272,11 +272,11 @@ class Devices:
         no = lambda why: self._say(c, {"t": "no", "id": i, "why": why})
         if not f: return no("A paired device can't do that.")
         if not isinstance(args, dict): return no("That message was incomplete.")
+        if (a, i) in self.going: return self._spawn(self._answer(a, i, self.going[a, i]))
         done = self.s["done"].setdefault(a, [])
         for d in done:
             if d[0] == i:                          # asked again: the first answer, and it doesn't run twice
                 return self._say(c, d[1] or {"t": "no", "id": i, "why": "The swarm restarted while it did this. Look whether it happened before you try again."})
-        if (a, i) in self.going: return self._spawn(self._answer(a, i, self.going[a, i]))
         if sum(k[0] == a for k in self.going) >= BUSY: return no("Too much at once. Try again in a moment.")
         if name not in READS:
             now = time.time()
