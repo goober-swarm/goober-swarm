@@ -44,10 +44,10 @@ curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download
 
 This puts **Goober Swarm** in your Applications folder and opens it.
 
-**2. Click *Install*.** A Terminal window installs QEMU, Packer and xorriso with [Homebrew](https://brew.sh). If you
+**2. Click Install.** A Terminal window installs QEMU, Packer and xorriso with [Homebrew](https://brew.sh). If you
 don't have Homebrew, its own installer runs first and asks for your password.
 
-**3. Click *Build*.** This builds the VM. Keep the Mac plugged in, with the lid open.
+**3. Click Build.** This builds the VM. Keep the Mac plugged in, with the lid open.
 
 **4. The app opens in its own window** if you have Chrome, Chromium, Brave or Edge, and otherwise in your normal
 browser. Choose a password, then [sign in to your Goobers](webapp.html#auth).
