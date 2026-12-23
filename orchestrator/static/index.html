@@ -2245,7 +2245,7 @@ function renderSettings(d) {
   function build(task, run) {
     task = task || {}; run = run || null;
     const k = kind(task, run), face = faceName(task, run), v = voice(face, k);
-    const goal = shorten(cleanPrompt(task.goal), 90);
+    const goal = shorten(cleanPrompt(String(task.goal || '').split(/\r?\n/)[0]), 90);   // the title line only, not the issue body
     const result = shorten(cleanPrompt(task.result), 240);
     const asking = (task.asking && (task.asking.text || task.asking.question)) ||
       (task.question && (task.question.text || task.question)) || '';

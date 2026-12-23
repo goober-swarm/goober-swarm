@@ -38,6 +38,7 @@ call('failed', () => need().build(inp.failed));
 call('stuck', () => need().build(inp.stuck));
 call('needs_ask', () => need().build(inp.needs_ask));
 call('no_pr', () => need().build(inp.no_pr));
+call('done_body', () => need().build(inp.done_body));
 call('cmd_run', () => need().build(inp.cmd_task, inp.cmd_run));
 call('done_pr_again', () => need().build(inp.done_pr));
 call('voice_done_a', () => need().voice('WOBBLE', 'done'));
@@ -106,6 +107,13 @@ INPUTS = {
         "status": "pending",
         "cmd": f"curl -H 'Authorization: Bearer {SECRET}' https://example.com\n&& echo done",
     },
+    "done_body": {
+        "id": "task-8",
+        "goal": "GitHub issue #252 in owner/repo: Bridge: test other repos\n\nPart of #186. Can start now: nothing blocks it.",
+        "lead": "HONK",
+        "status": "DONE",
+        "result": "Gate updated.",
+    },
     "no_pr": {
         "id": "task-4242",
         "goal": "Clean up the temporary files",
@@ -170,6 +178,11 @@ class NotificationContract(unittest.TestCase):
         done = self.result("done_pr")
         self.assertNotIn("Task done", done["title"])
         self.assertNotIn("How to do this", done["title"])
+
+    def test_title_uses_only_the_goal_title_line(self):
+        title = self.result("done_body")["title"]
+        self.assertIn("Bridge: test other repos", title)
+        self.assertNotIn("Part of", title)
 
     def test_face_name_is_the_task_lead_or_command_agent(self):
         self.assertEqual(self.result("done_pr")["iconName"], "WOBBLE")
