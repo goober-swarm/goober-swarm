@@ -16,14 +16,14 @@ class TestImageSize(unittest.TestCase):
     def test_minimal_base_image_with_its_own_checksums(self):
         base = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/"
         # The OS layer downloads it; the CLI layer starts from the OS layer.
-        self.assertIn(f'iso_url          = "{base}ubuntu-24.04-minimal-cloudimg-amd64.img"', self.os_template)
+        self.assertIn(f'iso_url          = "{base}ubuntu-24.04-minimal-cloudimg-${{var.guest_arch}}.img"', self.os_template)
         self.assertIn(f'iso_checksum     = "file:{base}SHA256SUMS"', self.os_template)
         self.assertNotIn("noble-server-cloudimg", self.os_template + self.template)
         self.assertIn("iso_url          = var.os_image", self.template)
 
     def test_build_uses_host_cpu_and_writes_a_trimmed_compressed_image(self):
-        self.assertIn('qemuargs         = [["-cpu", "host"]]', self.template)
-        self.assertIn('qemuargs         = [["-cpu", "host"]]', self.os_template)
+        self.assertIn('qemuargs         = [["-cpu", local.cpu]]', self.template)
+        self.assertIn('qemuargs         = [["-cpu", local.cpu]]', self.os_template)
         self.assertIn('disk_discard       = "unmap"', self.os_template)
         self.assertIn("fstrim -av", self.os_template)
         for line in ('disk_discard       = "unmap"', 'disk_detect_zeroes = "unmap"', "disk_compression   = true"):

@@ -3,7 +3,7 @@
 <h1 align="center">Goober Swarm</h1>
 
 <p align="center"><b>A crew of 30+ AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
-<a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
+<a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Linux AppImage</a> · <a href="#macos-on-apple-silicon-experimental">⬇ macOS (Apple silicon, experimental)</a> ·
 <a href="https://goober-swarm.github.io/">Website</a> · <a href="https://goober-swarm.github.io/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
 
@@ -38,11 +38,33 @@ terminal one click away.
 
 ## Try it
 
-**Easiest:** download the [AppImage](https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage),
-`chmod +x` it and run it. On first run it installs what it needs, builds the VM on your machine (20–60 min), and opens
-the app in its own window. Closing the window shuts the VM down.
+The first start installs what it needs and builds the VM on your computer: 20-60 minutes and about 25 GB of disk.
+After that it starts in about a minute. Every step, updating and removing: [Install](https://goober-swarm.github.io/docs/install.html).
 
-**From source**, on Ubuntu, Linux Mint or Debian, with virtualization turned on:
+### Linux: AppImage
+
+For Ubuntu, Linux Mint and other Debian-based distros on x86_64, with virtualization turned on.
+[Download the AppImage](https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage), then:
+
+```bash
+chmod +x GooberSwarm-x86_64.AppImage
+./GooberSwarm-x86_64.AppImage
+```
+
+The app opens in its own window. Closing it shuts the VM down.
+
+### macOS on Apple silicon (experimental)
+
+For M1 and newer. Paste this in Terminal; it puts **Goober Swarm** in Applications and opens it:
+
+```bash
+curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
+```
+
+Quit it with Cmd-Q to shut the VM down. The Mac version is experimental: nobody has done a full run on a real Mac yet.
+[Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
+
+### From source (both)
 
 ```bash
 git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm
@@ -51,7 +73,9 @@ git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm
 ./vm.sh up      # start it
 ```
 
-Then open **http://127.0.0.1:5700**:
+### First steps
+
+The app is at **http://127.0.0.1:5700**. In it:
 
 1. **Goobers** tab → click **Auth** on the Goobers you want and follow along. Device codes get a copy button.
 2. Click **Health Check**. Working Goobers turn green.
@@ -72,8 +96,8 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://goob
 The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
 See [Development](https://goober-swarm.github.io/docs/development.html). After changing the code, run
 the tests (`python3 -m unittest discover -s orchestrator/tests`) and `python3 scripts/gen_docs.py` to regenerate the docs (they live in the
-[website repo](https://github.com/goober-swarm/goober-swarm.github.io); it regenerates them by itself every 30 minutes). `scripts/build_appimage.sh` builds the AppImage; pushing a
-`v*` tag publishes it as the (only) GitHub release.
+[website repo](https://github.com/goober-swarm/goober-swarm.github.io); it regenerates them by itself every 30 minutes). `scripts/build_appimage.sh` builds the AppImage and
+`scripts/build_macos_app.sh` the Mac app; pushing a `v*` tag publishes both as the (only) GitHub release.
 
 People and Goobers follow the same rules: [CONTRIBUTING.md](CONTRIBUTING.md), plus [AGENTS.md](AGENTS.md) for
 Goobers. Work happens on `main` only; open `goober` issues with native Status `Ready` are the swarm's queue. `prospect` issues are research records, not coding tasks.

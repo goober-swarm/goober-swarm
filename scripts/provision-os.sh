@@ -64,7 +64,7 @@ sudo apt-get update && sudo apt-get install -y nodejs
 echo "==> [STEP 4/5] Installing Google Chrome Stable"
 GC_HOST="dl.google.com"
 curl -fsSL "https://${GC_HOST}/linux/linux_signing_key.pub" | sudo gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg
-echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://${GC_HOST}/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.gpg] https://${GC_HOST}/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
 sudo apt-get update && sudo apt-get install -y google-chrome-stable
 
 cat << 'INNER_EOF' | sudo tee -a /etc/environment >/dev/null

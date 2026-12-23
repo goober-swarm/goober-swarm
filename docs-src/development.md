@@ -13,7 +13,9 @@
 | `scripts/provision.sh` | the image's CLI layer: agent CLIs, services, the swarm's root-owned files (rebuilt every build) |
 | `packer/` | Packer templates (`os.pkr.hcl` for the OS layer, `ai-vm.pkr.hcl` on top of it) and cloud-init |
 | `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
-| `.github/workflows/appimage.yml` | builds the AppImage and publishes it as the only release |
+| `scripts/macos/`, `scripts/build_macos_app.sh` | the Mac app's launcher, its installer and its build |
+| `.github/workflows/appimage.yml` | builds the AppImage, the Mac app and `goober-link`, and publishes them as the only release |
+| `.github/workflows/platforms.yml` | tests the arm64 image contents and the macOS host scripts |
 | `docs-src/` | prose for these docs (hand-written; the reference parts are read from the code) |
 
 ## Hot reload {#hot-reload}
@@ -48,9 +50,19 @@ when needed, starts the VM with `GOOBER_HEADLESS=1 ./vm.sh up`, opens the app in
 own profile (falling back to the default browser), and stops the VM when that window closes. `--down` stops the VM,
 `--dir` prints the data folder.
 
-Releasing: push a tag (`git tag v2.1.0 && git push origin v2.1.0`) or run the *AppImage release* workflow by hand. It
-builds the AppImage, publishes it, and **deletes every older release**, so
+Releasing: push a tag (`git tag v2.1.0 && git push origin v2.1.0`) or run the *Release* workflow by hand. It
+builds the AppImage and the Mac app, publishes them, and **deletes every older release**, so
 `releases/latest/download/GooberSwarm-x86_64.AppImage` always points at the newest one.
+
+## The Mac app {#macos}
+
+`scripts/build_macos_app.sh` packs the same scripts into `Goober Swarm.app` (`dist/GooberSwarm-macos-arm64.tar.gz`), with
+`scripts/macos/launcher` in the AppImage launcher's role. `scripts/macos/install.sh` is published as `install-macos.sh`.
+
+The VM always has the host's architecture: `vm.sh` picks arm64, UEFI and `hvf` on Apple silicon. Host scripts must run
+under macOS's bash 3.2, so no `mapfile` or `declare -A`. `GOOBER_ACCEL=tcg` emulates the processor for tests on machines
+without virtualization, such as GitHub's Macs, and is far too slow for anything else. So CI does not cover `hvf`: after
+changing how the VM starts, try it on a real Mac.
 
 ## Regenerating these docs {#docs}
 

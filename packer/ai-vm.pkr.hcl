@@ -40,6 +40,54 @@ variable "os_image" {
   description = "The OS layer built by packer/os.pkr.hcl (vm.sh build passes its absolute path)."
 }
 
+# The machine to build on and for; vm.sh sets these (PKR_VAR_*) to match the host. The guest always has the host's
+# architecture, so it runs on the host's CPU: amd64 with KVM on Linux, arm64 with Hypervisor.framework on a Mac (#274).
+variable "guest_arch" {
+  type        = string
+  default     = "amd64"
+  description = "Ubuntu's name for the architecture: amd64 or arm64."
+
+  validation {
+    condition     = contains(["amd64", "arm64"], var.guest_arch)
+    error_message = "The guest_arch must be amd64 or arm64."
+  }
+}
+
+variable "accelerator" {
+  type        = string
+  default     = "kvm"
+  description = "kvm (Linux), hvf (macOS) or tcg (software emulation: only for tests, many times slower)."
+}
+
+variable "firmware" {
+  type        = string
+  default     = ""
+  description = "UEFI firmware file for arm64 (amd64 boots with QEMU's own BIOS)."
+}
+
+variable "vm_memory" {
+  type    = number
+  default = 6144
+}
+
+variable "vm_cpus" {
+  type    = number
+  default = 4
+}
+
+variable "boot_timeout" {
+  type        = string
+  default     = "5m"
+  description = "How long the VM may take to answer SSH, and to shut down."
+}
+
+locals {
+  arm64 = var.guest_arch == "arm64"
+  # The host's CPU, as vm.sh up uses: with QEMU's default model some CLIs (agy, opencode, kilo) fail to install or run.
+  # Software emulation has no host CPU to pass through.
+  cpu = var.accelerator == "tcg" ? "max" : "host"
+}
+
 source "qemu" "ai_base" {
   # Starts from a copy of the OS layer (packer/os.pkr.hcl), which vm.sh build makes or reuses first. The copy is a
   # standalone image, not a backing-file chain, so the session overlay and a distributed image depend on one file only.
@@ -50,12 +98,16 @@ source "qemu" "ai_base" {
   vm_name          = "base-ai.qcow2"
   disk_size        = "35G"
   format           = "qcow2"
-  accelerator      = "kvm"
-  memory           = 6144
-  cpus             = 4
+  accelerator      = var.accelerator
+  memory           = var.vm_memory
+  cpus             = var.vm_cpus
   headless         = true
-  # The host's CPU, as vm.sh up uses: with QEMU's default model some CLIs (agy, opencode, kilo) fail to install or run.
-  qemuargs         = [["-cpu", "host"]]
+  qemuargs         = [["-cpu", local.cpu]]
+  # arm64 has no PC to imitate: QEMU's "virt" board, UEFI, and a SCSI CD drive for the cloud-init seed.
+  qemu_binary     = local.arm64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  machine_type    = local.arm64 ? "virt" : "pc"
+  firmware        = var.firmware
+  cdrom_interface = local.arm64 ? "virtio-scsi" : ""
   # Leave no freed blocks in the image (#61): the guest's fstrim reaches the qcow2, which is then compressed.
   disk_discard       = "unmap"
   disk_detect_zeroes = "unmap"
@@ -74,11 +126,11 @@ source "qemu" "ai_base" {
 
   ssh_username         = "aiuser"
   ssh_private_key_file = var.ssh_private_key_file
-  ssh_timeout          = "5m"
+  ssh_timeout          = var.boot_timeout
   # finalize-image.sh removes aiuser's sudo, checks the result and powers off. If any check fails it exits without
   # powering off, Packer times out waiting for shutdown, and no image is saved.
   shutdown_command = "sudo /usr/local/sbin/goober-finalize-image"
-  shutdown_timeout = "5m"
+  shutdown_timeout = var.boot_timeout
 }
 
 build {

@@ -80,11 +80,12 @@ if ! ./vm.sh status >/dev/null 2>&1; then
   GOOBER_HEADLESS=1 ./vm.sh up >"$DATA/vm-up.log" 2>&1 || { error "The VM did not start:\n$(tail -5 "$DATA/vm-up.log")"; exit 1; }
   started_here=1
 fi
-wait_ui() { for _ in $(seq 1 180); do curl -fs -m 2 "$URL/api/status" >/dev/null 2>&1 && return 0; echo "# Waiting for the swarm to wake up..."; sleep 1; done; return 1; }
+# The page itself, not /api/...: the API answers 401 until someone signs in.
+wait_ui() { for _ in $(seq 1 180); do curl -fs -m 2 "$URL/" >/dev/null 2>&1 && return 0; echo "# Waiting for the swarm to wake up..."; sleep 1; done; return 1; }
 if has zenity; then
   wait_ui | zenity --progress --pulsate --auto-close --no-cancel --title="$TITLE" --text="Starting the Goober Swarm VM..." 2>/dev/null
 fi
-curl -fs -m 2 "$URL/api/status" >/dev/null 2>&1 || wait_ui >/dev/null || { error "The web app did not come up at $URL.\nCheck $DATA/vm-up.log, or run ./vm.sh up in $DATA to see the VM console."; exit 1; }
+curl -fs -m 2 "$URL/" >/dev/null 2>&1 || wait_ui >/dev/null || { error "The web app did not come up at $URL.\nCheck $DATA/vm-up.log, or run ./vm.sh up in $DATA to see the VM console."; exit 1; }
 
 # ---------- 5. open the app in its own window; when it closes, offer to stop the VM ----------
 BROWSER=""

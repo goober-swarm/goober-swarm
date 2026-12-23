@@ -22,9 +22,40 @@ KNOWN_HOSTS="$KEY_DIR/vm_known_hosts"
 
 mkdir -p "$ROOT_DIR/images" "$ORCH_DIR"
 
+# ---------- this machine ----------
+# Runs on Linux (x86_64, KVM) and on Apple silicon Macs (Hypervisor.framework, #274). The guest always has the host's
+# architecture. macOS ships bash 3.2 and BSD tools, so this script avoids mapfile, declare -A and GNU-only flags.
+HOST_OS="$(uname -s)"
+case "$(uname -m)" in
+  arm64|aarch64) GUEST_ARCH=arm64; QEMU=qemu-system-aarch64 ;;
+  *)             GUEST_ARCH=amd64; QEMU=qemu-system-x86_64 ;;
+esac
+if [[ "$HOST_OS" == "Darwin" ]]; then
+  ACCEL="${GOOBER_ACCEL:-hvf}"
+  # The app starts this script with a minimal PATH; Homebrew lives here on Apple silicon.
+  export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+else
+  ACCEL="${GOOBER_ACCEL:-kvm}"
+fi
+# GOOBER_ACCEL=tcg emulates the CPU in software. It is for tests on machines without virtualization: far too slow to use.
+if [[ "$ACCEL" == "tcg" ]]; then CPU_MODEL=max; else CPU_MODEL=host; fi
+
+find_firmware() {  # prints the UEFI firmware an arm64 VM boots with (amd64 uses QEMU's own BIOS: prints nothing)
+  [[ "$GUEST_ARCH" == "arm64" ]] || return 0
+  local f
+  for f in "${GOOBER_FIRMWARE:-}" /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/share/AAVMF/AAVMF_CODE.fd \
+           /usr/share/qemu-efi-aarch64/QEMU_EFI.fd; do
+    if [[ -n "$f" && -f "$f" ]]; then echo "$f"; return 0; fi
+  done
+  return 1
+}
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+
 # ---------- host dependencies ----------
 # apt packages providing what this script needs on the host (packer comes from HashiCorp's apt repo).
-HOST_PKGS=(qemu-system-x86 qemu-utils xorriso python3 curl gpg wmctrl tigervnc-viewer)
+if [[ "$GUEST_ARCH" == "arm64" ]]; then QEMU_PKGS=(qemu-system-arm qemu-efi-aarch64); else QEMU_PKGS=(qemu-system-x86); fi
+HOST_PKGS=("${QEMU_PKGS[@]}" qemu-utils xorriso python3 curl gpg wmctrl tigervnc-viewer)
 
 check_deps() {  # usage: check_deps cmd...   -> exit with a hint if any is missing
   local missing=()
@@ -34,13 +65,47 @@ check_deps() {  # usage: check_deps cmd...   -> exit with a hint if any is missi
     echo "    Run './vm.sh deps' to install everything this project needs."
     exit 1
   fi
-  if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  if ! find_firmware >/dev/null; then
+    echo "[!] No UEFI firmware for arm64 VMs found (it comes with QEMU). Run './vm.sh deps'."
+    exit 1
+  fi
+  if [[ "$ACCEL" == "hvf" && "$(sysctl -n kern.hv_support 2>/dev/null)" != "1" ]]; then
+    echo "[!] This Mac does not offer hardware virtualization (kern.hv_support is not 1), so the VM can't run here."
+    exit 1
+  fi
+  if [[ "$ACCEL" == "kvm" ]] && [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
     echo "[!] No access to /dev/kvm. Enable virtualization in the BIOS, then: sudo usermod -aG kvm \$USER (and log in again)."
     exit 1
   fi
 }
 
+require_supported_mac() {
+  if [[ "$HOST_OS" == "Darwin" && "$GUEST_ARCH" != "arm64" ]]; then
+    echo "[!] Goober Swarm needs a Mac with Apple silicon (M1 or newer). Intel Macs are not supported."
+    exit 1
+  fi
+}
+
+cmd_deps_macos() {
+  if ! command -v brew >/dev/null 2>&1; then
+    echo "[*] Goober Swarm gets QEMU, Packer and xorriso from Homebrew, which this Mac doesn't have yet."
+    echo "    Starting Homebrew's own installer (https://brew.sh). It asks before it changes anything."
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  fi
+  local pkgs=()
+  command -v qemu-system-aarch64 >/dev/null 2>&1 || pkgs+=(qemu)
+  command -v xorriso >/dev/null 2>&1 || pkgs+=(xorriso)
+  command -v packer >/dev/null 2>&1 || pkgs+=(hashicorp/tap/packer)
+  if (( ${#pkgs[@]} )); then
+    echo "[*] Installing with Homebrew: ${pkgs[*]}"
+    brew install "${pkgs[@]}"
+  fi
+  (cd "$ROOT_DIR/packer" && packer init ai-vm.pkr.hcl)
+  echo "[+] Host dependencies installed. Next: ./vm.sh build && ./vm.sh up"
+}
+
 cmd_deps() {
+  if [[ "$HOST_OS" == "Darwin" ]]; then cmd_deps_macos; return; fi
   echo "[*] Installing host dependencies (sudo)..."
   sudo apt-get update
   sudo apt-get install -y "${HOST_PKGS[@]}"
@@ -69,15 +134,20 @@ ensure_key() {
 # Everything the OS layer is built from: a change to any of these rebuilds it.
 os_layer_hash() {
   cat "$ROOT_DIR/packer/os.pkr.hcl" "$ROOT_DIR/scripts/provision-os.sh" "$ROOT_DIR/packer/cloud-init/user-data.tftpl" \
-    "$SSH_KEY.pub" | sha256sum | cut -d' ' -f1 | tr -d '\n'
+    "$SSH_KEY.pub" | sha256 | cut -d' ' -f1 | tr -d '\n'
   echo "-dev_admin=$PKR_VAR_dev_admin"
 }
 
 cmd_build() {
-  check_deps qemu-system-x86_64 qemu-img packer xorriso python3 ssh-keygen
+  check_deps "$QEMU" qemu-img packer xorriso python3 ssh-keygen
   ensure_key
   export PKR_VAR_ssh_public_key; PKR_VAR_ssh_public_key="$(cat "$SSH_KEY.pub")"
   export PKR_VAR_ssh_private_key_file="$SSH_KEY"
+  export PKR_VAR_guest_arch="$GUEST_ARCH" PKR_VAR_accelerator="$ACCEL" PKR_VAR_firmware
+  PKR_VAR_firmware="$(find_firmware)"
+  if [[ -n "${GOOBER_VM_MEMORY:-}" ]]; then export PKR_VAR_vm_memory="$GOOBER_VM_MEMORY"; fi
+  if [[ -n "${GOOBER_VM_CPUS:-}" ]]; then export PKR_VAR_vm_cpus="$GOOBER_VM_CPUS"; fi
+  if [[ "$ACCEL" == "tcg" ]]; then export PKR_VAR_boot_timeout=40m; fi
   export PKR_VAR_dev_admin=false
   if [[ "${GOOBER_DEV_ADMIN:-0}" == "1" ]]; then
     PKR_VAR_dev_admin=true
@@ -139,26 +209,65 @@ data_drive() {  # the -drive arguments for the data disk, when there is one
   return 0
 }
 
+start_in_background() {  # macOS: QEMU's -daemonize forks, which Apple's frameworks don't survive
+  local log="$ROOT_DIR/images/vm.log"
+  rm -f "$PID_FILE" "$QMP_SOCK"
+  nohup "$QEMU" "$@" >"$log" 2>&1 </dev/null &
+  local pid=$!
+  for _ in {1..40}; do
+    kill -0 "$pid" 2>/dev/null || break
+    [[ -S "$QMP_SOCK" && -s "$PID_FILE" ]] && return 0
+    sleep 0.5
+  done
+  echo "[!] The VM did not start. From $log:"; tail -n 20 "$log"
+  kill "$pid" 2>/dev/null || true
+  return 1
+}
+
 cmd_up() {
   if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
     echo "[!] VM is already running (PID $(cat "$PID_FILE"))."
     exit 0
   fi
 
-  check_deps qemu-system-x86_64 qemu-img python3
+  check_deps "$QEMU" qemu-img python3
   cmd_init_state
   # GOOBER_HEADLESS=1: no VM console window (the AppImage uses this; everything happens in the web app)
   local display="gtk,gl=on"
-  [[ "${GOOBER_HEADLESS:-0}" == "1" ]] && display="none"
-  local data_args=(); mapfile -t data_args < <(data_drive)
+  # On a Mac the VM never gets a console window: QEMU's Cocoa window can't run in the background.
+  if [[ "${GOOBER_HEADLESS:-0}" == "1" || "$HOST_OS" == "Darwin" ]]; then display="none"; fi
+  local data_args=() machine_args=() arg
+  while IFS= read -r arg; do data_args+=("$arg"); done < <(data_drive)
+  if [[ "$GUEST_ARCH" == "arm64" ]]; then
+    machine_args=(-machine "virt,accel=$ACCEL" -bios "$(find_firmware)")
+    [[ "$display" == "none" ]] || machine_args+=(-device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device usb-tablet)
+  else
+    machine_args=(-accel "$ACCEL" -vga virtio)
+  fi
   [[ ${#data_args[@]} -gt 0 ]] || echo "[!] No data disk yet: a rebuild would wipe logins and work. './vm.sh rebuild' makes one from a backup."
   echo "[*] Starting AI Orchestrator VM (display: $display)..."
   # The source tree is shared read-only: the swarm runs it (and hot-reloads it) but a Goober's own CLI tools,
   # which run as aiuser, must not be able to change the running orchestrator (a stray test file landed there once).
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=none,id=system     -device virtio-blk-pci,drive=system,bootindex=0     "${data_args[@]}"     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
+  local qemu_args=(
+    -name "ai-orchestrator" "${machine_args[@]}" -cpu "$CPU_MODEL" -smp "${GOOBER_VM_CPUS:-4}" -m "${GOOBER_VM_MEMORY:-8192}"
+    -drive "file=$STATE_IMG,format=qcow2,if=none,id=system"
+    -device virtio-blk-pci,drive=system,bootindex=0
+    ${data_args[@]+"${data_args[@]}"}
+    -display "$display"
+    -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762"
+    -device virtio-net-pci,netdev=net0
+    -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr,readonly=on
+    -qmp "unix:$QMP_SOCK,server=on,wait=off"
+    -pidfile "$PID_FILE"
+  )
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    start_in_background "${qemu_args[@]}"
+  else
+    "$QEMU" "${qemu_args[@]}" -daemonize
+  fi
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
-  if [[ "$display" == "none" ]]; then
+  if [[ "$display" == "none" || "$HOST_OS" == "Darwin" ]]; then
     :
   elif command -v wmctrl >/dev/null 2>&1; then
     for _ in {1..15}; do
@@ -352,9 +461,10 @@ cmd_vnc() {
   vncviewer "$ADDR" >/dev/null 2>&1 &
 }
 
+require_supported_mac
 case "${1:-}" in
   deps)        cmd_deps ;;
-  check)       check_deps qemu-system-x86_64 qemu-img packer xorriso python3; echo "[+] Host dependencies OK" ;;
+  check)       check_deps "$QEMU" qemu-img packer xorriso python3; echo "[+] Host dependencies OK" ;;
   status)      if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then echo "running"; else echo "stopped"; exit 1; fi ;;
   vnc)         cmd_vnc ;;
   build)       cmd_build ;;
@@ -368,8 +478,8 @@ case "${1:-}" in
   clean)       cmd_clean ;;
   *)
     echo "Usage: $0 {deps|check|build|up|down|status|rebuild|backup|reset-state|clean|ssh|searxng|vnc}"
-    echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
-    echo "  check        only check that the host tools and KVM access are there"
+    echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access (macOS: with Homebrew)"
+    echo "  check        only check that the host tools and hardware virtualization are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
     echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
     echo "  status       is the VM running?"

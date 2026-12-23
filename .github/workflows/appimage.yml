@@ -1,6 +1,6 @@
-name: AppImage release
+name: Release
 
-# Builds the AppImage launcher and goober-link (the VM downloads it) and publishes them as the ONLY release (older releases and their tags are deleted, so
+# Builds the AppImage launcher, the Mac app and goober-link (the VM downloads it) and publishes them as the ONLY release (older releases and their tags are deleted, so
 # https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage is always the newest).
 # Run it by pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) or from the Actions tab.
 on:
@@ -16,7 +16,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  link-arm64:   # goober-link for the VM on Apple silicon Macs (#274)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            link/target
+          key: link-arm64-${{ hashFiles('link/Cargo.lock') }}
+      - run: |
+          cargo build --release --manifest-path link/Cargo.toml
+          mkdir -p dist && cp link/target/release/goober-link dist/goober-link-aarch64 && strip dist/goober-link-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goober-link-aarch64
+          path: dist/goober-link-aarch64
+          if-no-files-found: error
+
   release:
+    needs: link-arm64
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -44,12 +64,23 @@ jobs:
       - name: Build AppImage
         run: scripts/build_appimage.sh "${{ steps.v.outputs.tag }}"
 
+      - name: Build the Mac app
+        run: |
+          scripts/build_macos_app.sh "${{ steps.v.outputs.tag }}"
+          cp scripts/macos/install.sh dist/install-macos.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: goober-link-aarch64
+          path: dist
+
       - name: Publish and keep only this release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          gh release create "$TAG" dist/GooberSwarm-x86_64.AppImage dist/goober-link-x86_64 \
+          gh release create "$TAG" dist/GooberSwarm-x86_64.AppImage dist/GooberSwarm-macos-arm64.tar.gz dist/install-macos.sh \
+            dist/goober-link-x86_64 dist/goober-link-aarch64 \
             --target "$GITHUB_SHA" --title "Goober Swarm $TAG" --notes-file .github/release-notes.md --latest
           for t in $(gh release list --limit 200 --json tagName -q '.[].tagName'); do
             [[ "$t" == "$TAG" ]] || gh release delete "$t" --yes --cleanup-tag

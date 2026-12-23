@@ -40,20 +40,73 @@ variable "dev_admin" {
   description = "Add goober-admin (key-only SSH, sudo) for development. aiuser never keeps sudo."
 }
 
+# The machine to build on and for; vm.sh sets these (PKR_VAR_*) to match the host. The guest always has the host's
+# architecture, so it runs on the host's CPU: amd64 with KVM on Linux, arm64 with Hypervisor.framework on a Mac (#274).
+variable "guest_arch" {
+  type        = string
+  default     = "amd64"
+  description = "Ubuntu's name for the architecture: amd64 or arm64."
+
+  validation {
+    condition     = contains(["amd64", "arm64"], var.guest_arch)
+    error_message = "The guest_arch must be amd64 or arm64."
+  }
+}
+
+variable "accelerator" {
+  type        = string
+  default     = "kvm"
+  description = "kvm (Linux), hvf (macOS) or tcg (software emulation: only for tests, many times slower)."
+}
+
+variable "firmware" {
+  type        = string
+  default     = ""
+  description = "UEFI firmware file for arm64 (amd64 boots with QEMU's own BIOS)."
+}
+
+variable "vm_memory" {
+  type    = number
+  default = 6144
+}
+
+variable "vm_cpus" {
+  type    = number
+  default = 4
+}
+
+variable "boot_timeout" {
+  type        = string
+  default     = "5m"
+  description = "How long the VM may take to answer SSH, and to shut down."
+}
+
+locals {
+  arm64 = var.guest_arch == "arm64"
+  # The host's CPU, as vm.sh up uses: with QEMU's default model some CLIs (agy, opencode, kilo) fail to install or run.
+  # Software emulation has no host CPU to pass through.
+  cpu = var.accelerator == "tcg" ? "max" : "host"
+}
+
 source "qemu" "ai_os" {
   # Ubuntu's minimal cloud image (#61): same Ubuntu and apt, about 380 fewer packages than the server image.
-  iso_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
+  iso_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-${var.guest_arch}.img"
   iso_checksum     = "file:https://cloud-images.ubuntu.com/minimal/releases/noble/release/SHA256SUMS"
   disk_image       = true
   output_directory = "../images/os"
   vm_name          = "os-ai.qcow2"
   disk_size        = "35G"
   format           = "qcow2"
-  accelerator      = "kvm"
-  memory           = 6144
-  cpus             = 4
+  accelerator      = var.accelerator
+  memory           = var.vm_memory
+  cpus             = var.vm_cpus
   headless         = true
-  qemuargs         = [["-cpu", "host"]]
+  qemuargs         = [["-cpu", local.cpu]]
+  # arm64 has no PC to imitate: QEMU's "virt" board, UEFI, and a SCSI CD drive for the cloud-init seed.
+  qemu_binary     = local.arm64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  machine_type    = local.arm64 ? "virt" : "pc"
+  firmware        = var.firmware
+  cdrom_interface = local.arm64 ? "virtio-scsi" : ""
   # Trimmed but not compressed: this is a local intermediate, and compressing it would only slow both builds down.
   disk_discard       = "unmap"
   disk_detect_zeroes = "unmap"
@@ -71,9 +124,9 @@ source "qemu" "ai_os" {
 
   ssh_username         = "aiuser"
   ssh_private_key_file = var.ssh_private_key_file
-  ssh_timeout          = "5m"
+  ssh_timeout          = var.boot_timeout
   shutdown_command     = "sudo sh -c 'sync; fstrim -av || true; shutdown -P now'"
-  shutdown_timeout     = "5m"
+  shutdown_timeout     = var.boot_timeout
 }
 
 build {
