@@ -7,6 +7,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <title>Goober Swarm</title>
+<link rel="icon" href="/brand/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" href="/brand/icon-192.png" type="image/png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
 <style>
   /* Simple mobile view: one conversation between you and the swarm, plus a list of tasks (issue: mobile view). */
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -84,6 +87,8 @@
   .typing img { width:20px; height:20px; margin-right:-12px; border-radius:50%; background:#262624; }
   .dots::after { content:'•••'; letter-spacing:2px; animation:blink 1.2s infinite; margin-left:8px; }
   @keyframes blink { 50% { opacity:.3; } }
+  .authlogo { display:block; margin:-20px auto -14px; }
+  .emptylogo { display:inline-block; margin:-20px 0 -12px; }
   .empty { color:#8a8984; text-align:center; margin:auto; padding:30px; }
   #newpill { position:absolute; left:50%; transform:translateX(-50%); bottom:8px; display:none; border:0; border-radius:16px;
              padding:6px 14px; background:#4a4946; font-size:13px; }
@@ -171,6 +176,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg" alt=""></div>
 <div id="auth"><form id="authf" autocomplete="on">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="authlogo" src="/brand/logo-dark-animated-256.webp" width="160" height="160" alt="" /></picture>
   <h2 style="margin:0">Goober Swarm</h2>
   <div id="authtext" style="color:#a3a29c;font-size:14px">Enter your swarm password.</div>
   <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
@@ -460,7 +466,7 @@ function renderChat() {
   if (t && t.status === 'RUNNING' && !t.asking)
     html += `<div class="typing">${act.slice(0, 4).map(face).join('')}<span class="dots">${act.length ? '' : 'Thinking'}</span></div>`;
   if (t && t.view) html += `<div class="ms"><span>▶ <a href="/view/${escA(t.view)}" target="_blank">Open what the swarm built</a></span></div>`;
-  if (!t) html = `<div class="empty">🐝<br>Describe some work and the swarm takes it from there.<br><br>Tasks you started are under ☰.</div>`;
+  if (!t) html = `<div class="empty"><picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="emptylogo" src="/brand/logo-dark-animated-256.webp" width="200" height="200" alt="" /></picture><br>Describe some work and the swarm takes it from there.<br><br>Tasks you started are under ☰.</div>`;
   else if (!msgs.length) html = `<div class="empty">Loading…</div>`;
 
   const box = $('log'), keep = box.scrollTop;

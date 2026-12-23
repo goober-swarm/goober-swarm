@@ -1,4 +1,5 @@
 """Static contract checks for the simple mobile view (static/mobile.html, served at /m)."""
+import re
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,17 @@ class MobileUIContract(unittest.TestCase):
         self.assertIn('<details class="cm sys thinking">', desktop)
         self.assertIn("function thinkingGroup(", self.html)
         self.assertIn('<details class="g thinking">', self.html)
+
+    def test_brand_files_exist_and_only_those_are_used(self):
+        """Every /brand/ link in both views is a file the server knows and has; nothing else can be fetched there."""
+        main = (ROOT / "main.py").read_text()
+        block = re.search(r"BRAND_FILES = \{(.*?)\n\}", main, re.S).group(1)
+        known = set(re.findall(r'"([\w.-]+)": "image/', block))
+        used = set()
+        for page in ("index.html", "mobile.html"):
+            used |= set(re.findall(r"/brand/([\w.-]+)", (ROOT / "static" / page).read_text()))
+        self.assertEqual(used, known)
+        for name in known: self.assertTrue((ROOT / "static" / "brand" / name).is_file(), name)
 
     def test_phone_friendly(self):
         self.assertIn('name="viewport"', self.html)
