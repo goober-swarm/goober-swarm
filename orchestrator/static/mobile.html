@@ -262,10 +262,57 @@ function avatar(n) {
 }
 const face = n => `<img src="${avatar(n)}" alt="">`;
 
+
+// ---------- linkify (#265: URLs and issue refs become real links) ----------
+// LINKIFY:BEGIN
+(function () {
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const SELF_REPO = 'goober-swarm/goober-swarm';
+  function repoOf(repo) {
+    const r = String(repo || '').trim();
+    const m = r.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/);
+    return m ? m[1] : SELF_REPO;
+  }
+  function issueUrl(repo, num) { return 'https://github.com/' + repoOf(repo) + '/issues/' + String(num); }
+  function linkify(escaped, repo) {
+    const src = String(escaped ?? '');
+    const parts = src.split(/(<(?:code|pre)\b[\s\S]*?<\/(?:code|pre)>)/gi);
+    return parts.map((part, i) => {
+      if (i % 2) return part;
+      let out = part.replace(/https?:\/\/[^\s<"'`]+/g, (raw) => {
+        let url = raw, trail = '';
+        while (url.length > 1 && /[.,;:!?)\]]$/.test(url)) { trail = url.slice(-1) + trail; url = url.slice(0, -1); }
+        if (!/^https?:\/\//i.test(url)) return raw;
+        const safeHref = url.replace(/"/g, '&quot;');
+        return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
+      });
+      out = out.replace(/(^|[^A-Za-z0-9_\/=])((?:PR\s+#|issue\s+#|#)(\d+))\b/gi, (m, before, whole, num) => {
+        const href = issueUrl(repo, num).replace(/"/g, '&quot;');
+        return `${before}<a href="${href}" target="_blank" rel="noopener noreferrer">${whole}</a>`;
+      });
+      return out;
+    }).join('');
+  }
+  function linkifyPlain(text, repo) { return linkify(esc(text), repo); }
+  globalThis.SwarmLinkify = {esc, linkify, linkifyPlain, issueUrl, repoOf, SELF_REPO};
+})();
+// LINKIFY:END
+
 // ---------- tiny markdown: fenced code, inline code, bold ----------
-function md(text) {
-  return String(text).split(/```[\w-]*\n?/).map((p, i) => i % 2 ? `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>`
-    : `<p>${esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')}</p>`).join('');
+let currentTaskRepo = (globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm';
+function taskRepo(t) {
+  if (!t) return (globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm';
+  const r = t.repo || t.target_repo || (t.meta && (t.meta.repo || t.meta.target_repo)) || '';
+  if (r && globalThis.SwarmLinkify) return globalThis.SwarmLinkify.repoOf(r);
+  return r || ((globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm');
+}
+function md(text, repo) {
+  const r = repo || currentTaskRepo;
+  return String(text).split(/```[\w-]*\n?/).map((p, i) => {
+    if (i % 2) return `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>`;
+    let h = esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    return (globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkify(h, r) : h);
+  }).join('');
 }
 const long = (text, n) => text.length > n
   ? `${md(text.slice(0, n))}<details><summary>Show more</summary>${md(text.slice(n))}</details>` : md(text);
@@ -375,6 +422,7 @@ function thinkingGroup(group) {
 function renderChat() {
   if (!last) return;
   const t = sel && last.tasks.find(x => x.id === sel);
+  currentTaskRepo = taskRepo(t);
   $('ctitle').textContent = t ? firstLine(t.goal) : 'New task';
   const act = t ? (t.active || []) : [];
   $('csub').textContent = !t ? 'Tell the swarm what to do'
@@ -459,10 +507,10 @@ function renderTasks() {
   $('tasks').innerHTML = list.length ? list.map(t => {
     const ppl = t.kind === 'chat' ? (t.participants || []) : [t.lead, ...(t.active || [])].filter((x, i, a) => x && a.indexOf(x) === i);
     const need = t.asking ? `❓ ${esc(t.asking.agent)} asks you` : (t.pending || []).length ? `⚠ ${t.pending.length} to approve` : '';
-    const sub = need ? `<span class="flag">${need}</span>` : esc(t.status === 'RUNNING' ? (t.phase ? t.phase + '…' : 'Working…') : firstLine(t.result || t.status.toLowerCase()));
+    const sub = need ? `<span class="flag">${need}</span>` : (globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkifyPlain(t.status === 'RUNNING' ? (t.phase ? t.phase + '…' : 'Working…') : firstLine(t.result || t.status.toLowerCase()), taskRepo(t)) : esc(t.status === 'RUNNING' ? (t.phase ? t.phase + '…' : 'Working…') : firstLine(t.result || t.status.toLowerCase())));
     return `<button class="tk" onclick="openTask('${escA(t.id)}')">
       <span class="dot ${t.status} ${need ? 'ask' : ''}"></span>
-      <span class="body"><b>${esc(firstLine(t.goal))}</b><span class="sub">${sub}</span>
+      <span class="body"><b>${(globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkifyPlain(firstLine(t.goal), taskRepo(t)) : esc(firstLine(t.goal)))}</b><span class="sub">${sub}</span>
         <span class="meta">${ppl.slice(0, 5).map(face).join('')}<span style="margin-left:8px">${ago(t.created_at || 0)} ago${t.kind === 'chat' ? ' · conversation' : ''}</span></span></span>
     </button>`;
   }).join('') : `<div class="empty">Nothing here. Tap ✎ to start a task.</div>`;
