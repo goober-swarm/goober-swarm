@@ -1,6 +1,7 @@
 """The installable phone app (static/phone/, #282): its build, its messages (node) and its pages (Chromium).
 
-The node part is skipped without node, and the browser part without Playwright and a Chromium for it."""
+The node part is skipped without node, and the browser part without Playwright and a Chromium for it,
+unless PHONE_BROWSER=required: the website sets that before it publishes the app."""
 import importlib.util
 import json
 import os
@@ -60,7 +61,7 @@ class PhoneApp(unittest.TestCase):
         code, out = node(HERE / "phone" / "unit.mjs")
         self.assertEqual(code, 0, out)
 
-    @unittest.skipUnless(NODE and subprocess.run([NODE, "-e", BROWSER], capture_output=True).returncode == 0, "needs Playwright and Chromium")
+    @unittest.skipUnless(os.environ.get("PHONE_BROWSER") == "required" or NODE and subprocess.run([NODE, "-e", BROWSER], capture_output=True).returncode == 0, "needs Playwright and Chromium")
     def test_in_a_browser(self):
         with tempfile.TemporaryDirectory() as d:
             one, two, mod = Path(d, "one"), Path(d, "two"), builder()
