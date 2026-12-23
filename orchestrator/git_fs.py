@@ -27,7 +27,9 @@ def gh_user() -> str:
     except (OSError, subprocess.TimeoutExpired):
         return ""
     login = p.stdout.strip() if p.returncode == 0 else ""
-    if login: subprocess.run(["gh", "auth", "setup-git"], capture_output=True, timeout=10)
+    if login:
+        try: subprocess.run(["gh", "auth", "setup-git"], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired): pass   # a slow VM: the login is still known; set up next time
     return login
 
 
