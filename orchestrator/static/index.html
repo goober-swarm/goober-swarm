@@ -1883,6 +1883,13 @@ function faces(names, max) {
 const STATUS_LABEL = {RUNNING:'Running', PAUSED:'Paused', DONE:'Done', FAILED:'Failed', STALLED:'Stalled', MAX_STEPS:'Step limit',
   CANCELLED:'Cancelled', INTERRUPTED:'Interrupted', BLOCKED:'Blocked'};   // #75: words, not enums (the class keeps the enum)
 const RUN_MODE_LABEL = {off:'⛔ commands off', ask:'✋ ask me', all:'⚠ allow all'};
+function taskRepo(t) {
+  // #265: link issue refs to the task's target repo, falling back to the self repo.
+  if (!t) return (globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm';
+  const r = t.repo || t.target_repo || (t.meta && (t.meta.repo || t.meta.target_repo)) || '';
+  if (r && globalThis.SwarmLinkify) return globalThis.SwarmLinkify.repoOf(r);
+  return r || ((globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm');
+}
 function taskCard(t, d, full) {
   const now = Date.now() / 1000;
   const run = t.status === 'RUNNING', chat = t.kind === 'chat', live = run || t.status === 'PAUSED';
@@ -1921,7 +1928,7 @@ function taskCard(t, d, full) {
     <div class="top">
       ${full ? `<button aria-label="All tasks" class="back" onclick="showTab('tasks')" title="All tasks">←</button>` : ''}
       <span class="st st-${t.status}">${STATUS_LABEL[t.status] || esc(t.status)}</span>
-      <span class="goal ${full ? 'full' : ''}" title="${esc(t.goal)}">${esc(full ? t.goal : t.goal.split('\n')[0])}</span>
+      <span class="goal ${full ? 'full' : ''}" title="${esc(t.goal)}">${(globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkifyPlain(full ? t.goal : t.goal.split('\n')[0], taskRepo(t)) : esc(full ? t.goal : t.goal.split('\n')[0]))}</span>
       ${t.kind === 'demo' ? '<span class="kind">🎨 demo</span>' : ''}${t.kind === 'help' ? `<span class="kind" title="A help request from a friend's swarm: it runs in its own folder, and the changed files go back to them">🌌 for ${esc(t.verse_from || 'a friend')}</span>` : ''}
       ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
       <span class="acts">
@@ -1943,7 +1950,7 @@ function taskCard(t, d, full) {
       ${(t.files || []).length ? `<div class="files"><span class="meta">Files ${q('webapp.html#files')}</span>${t.files.map(f =>
         `<a href="/view/${encodeURI(f)}" target="_blank" title="Open ${esc(f)}">📄 ${esc(f)}</a>`).join('')}</div>` : ''}
     </details>` : ''}
-    ${!run && t.result ? `<div class="result">${esc(full ? t.result : t.result.slice(0, 160) + (t.result.length > 160 ? '…' : ''))}</div>` : ''}
+    ${!run && t.result ? `<div class="result">${(globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkifyPlain(full ? t.result : t.result.slice(0, 160) + (t.result.length > 160 ? '…' : ''), taskRepo(t)) : esc(full ? t.result : t.result.slice(0, 160) + (t.result.length > 160 ? '…' : '')))}</div>` : ''}
   </div>`;
 }
 
@@ -1957,12 +1964,21 @@ function renderTasks(d) {
     : '<div class="empty">No tasks here yet. Describe some work above, or try a 🎨 demo task.</div>';
 }
 
-function md(text) {  // tiny markdown: fenced code, inline code, bold
+function md(text, repo) {  // tiny markdown: fenced code, inline code, bold, then linkify (#265)
   const parts = String(text).split(/```[\w-]*\n?/);
-  return parts.map((p, i) => i % 2 ? `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>`
-    : esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')).join('');
+  const r = repo || (typeof currentTaskRepo !== 'undefined' ? currentTaskRepo : ((globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm'));
+  return parts.map((p, i) => {
+    if (i % 2) return `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>`;
+    let h = esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    return (globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkify(h, r) : h);
+  }).join('');
 }
 let copyStore = [];
+let currentTaskRepo = (globalThis.SwarmLinkify || {}).SELF_REPO || 'goober-swarm/goober-swarm';
+function linkified(text) {
+  return (globalThis.SwarmLinkify ? globalThis.SwarmLinkify.linkifyPlain(text, currentTaskRepo) : esc(text));
+}
+function linkifiedMd(text) { return md(text, currentTaskRepo); }
 function copyMsg(i, ev) {
   ev.stopPropagation();
   const text = copyStore[i] || '';
@@ -1984,8 +2000,8 @@ function bubble0(m) {
   const time = new Date(m.ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
   const k = m.kind;
   if (k === 'BLOCKED' && /^[⌛⛽🔑✗]/u.test(m.body))   // failures the orchestrator already handled: one quiet line
-    return `<div class="cm sys fail" title="${escA(m.body)}">${esc(m.body.length > 200 ? m.body.slice(0, 200) + '…' : m.body)} · ${time}</div>`;
-  if (k === 'BID') return `<div class="cm bid">${md(m.body)} <span class="meta">· ${time}</span></div>`;
+    return `<div class="cm sys fail" title="${escA(m.body)}">${linkified(m.body.length > 200 ? m.body.slice(0, 200) + '…' : m.body)} · ${time}</div>`;
+  if (k === 'BID') return `<div class="cm bid">${linkifiedMd(m.body)} <span class="meta">· ${time}</span></div>`;
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
     const open = last && last.pending_runs.some(r => r.id === rid);
@@ -1997,7 +2013,7 @@ function bubble0(m) {
   if (k === 'RUN') {
     if (/^[✓✗] /.test(m.body)) return `<div class="cm sys">${who(m.sender)} ${esc(m.body)} · ${time}</div>`;
     const [head, ...rest] = m.body.split('\n');
-    return `<div class="cm run">▶ ${who(m.sender)} <code>${esc(head.replace(/^RUN /, ''))}</code> · ${time}<details><summary>output</summary>${md(rest.join('\n'))}</details></div>`;
+    return `<div class="cm run">▶ ${who(m.sender)} <code>${esc(head.replace(/^RUN /, ''))}</code> · ${time}<details><summary>output</summary>${linkifiedMd(rest.join('\n'))}</details></div>`;
   }
   if (k === 'SHOT') {
     let s; try { s = JSON.parse(m.body); } catch (e) { s = {target:m.body, frames:[]}; }
@@ -2013,23 +2029,23 @@ function bubble0(m) {
         : `<figure><img loading="lazy" src="${f.src}" onclick="lightbox(this.src, ${escA(JSON.stringify(f.label))})"><figcaption>${esc(f.label)}</figcaption></figure>`).join('');
     const bad = [...(s.issues || []).map(x => '⚠ ' + x), ...(s.console || []).map(x => '🐞 ' + x)];
     return `<div class="cm shot ${m.sender === 'USER' ? 'user' : ''}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${head} · ${time} ${q('webapp.html#screenshots')}</div>
-      ${s.caption ? `<div class="txt">${md(s.caption)}</div>` : ''}${s.error ? `<div class="meta" style="color:#f85149">${esc(s.error)}</div>` : ''}
+      ${s.caption ? `<div class="txt">${linkifiedMd(s.caption)}</div>` : ''}${s.error ? `<div class="meta" style="color:#f85149">${linkified(s.error)}</div>` : ''}
       <div class="shots">${imgs}</div>
       ${bad.length ? `<ul class="issues">${bad.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : (fr.length && m.sender !== 'USER' ? '<div class="meta">✓ no layout issues found</div>' : '')}</div>`;
   }
-  if (k === 'ASK') return `<div class="cm ask"><div class="hd">❓ ${who(m.sender, 1)} asks you · ${time}</div><div class="txt">${md(m.body)}</div>
+  if (k === 'ASK') return `<div class="cm ask"><div class="hd">❓ ${who(m.sender, 1)} asks you · ${time}</div><div class="txt">${linkifiedMd(m.body)}</div>
     <div class="meta">Reply in the box below: your answer goes to ${esc(m.sender)}.</div></div>`;
   if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF'].includes(k)) {
     const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨', FETCH:'🌐', SEARCH:'🔎', DIFF:'±'}[k];
-    return `<div class="cm sys" title="${escA(m.body)}">${ic} ${who(m.sender)} ${k.toLowerCase()} ${esc(m.body.length > 160 ? m.body.slice(0, 160) + '…' : m.body)} · ${time}</div>`;
+    return `<div class="cm sys" title="${escA(m.body)}">${ic} ${who(m.sender)} ${k.toLowerCase()} ${linkified(m.body.length > 160 ? m.body.slice(0, 160) + '…' : m.body)} · ${time}</div>`;
   }
   const user = m.sender === 'USER' || m.sender === 'MCP_CLIENT';
   const cls = user ? 'user' : (k === 'DONE' ? 'ok' : (['BLOCKED', 'FAILED', 'STALLED', 'ERROR', 'MAX_STEPS'].includes(k) ? 'bad' : ''));
-  if (k === 'CHAT' && !user) return `<div class="cm chat" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} · ${time}</div>${md(m.body)}</div>`;
+  if (k === 'CHAT' && !user) return `<div class="cm chat" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} · ${time}</div>${linkifiedMd(m.body)}</div>`;
   const label = {TASK:'new task', SUBTASK:'subtask', CHAT:'says', PAUSED:'paused', RESUMED:'resumed', FOLLOWUP:'follow-up', DIRECT:'direct', DELEGATE:'delegates', DONE:'done', BLOCKED:'blocked', REPLY:'reply'}[k] || k.toLowerCase();
   const body = m.body.length > 900
-    ? `${md(m.body.slice(0, 500))}<details><summary>show all (${m.body.length} chars)</summary>${md(m.body.slice(500))}</details>`
-    : md(m.body);
+    ? `${linkifiedMd(m.body.slice(0, 500))}<details><summary>show all (${m.body.length} chars)</summary>${linkifiedMd(m.body.slice(500))}</details>`
+    : linkifiedMd(m.body);
   return `<div class="cm ${cls}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} → ${who(m.target)} · ${label} · ${time}</div>${body}</div>`;
 }
 
@@ -2086,6 +2102,7 @@ async function loadThread(tid) {  // a task's full history from the database, th
 function renderChat(d, fromThread) {
   const t = selTask && d.tasks.find(x => x.id === selTask);
   if (t && !fromThread) loadThread(t.id);
+  currentTaskRepo = taskRepo(t || (d.tasks && d.tasks[0]));
   const msgs = t ? (thread.tid === t.id ? thread.msgs : []) : d.feed;
   $('taskhead').innerHTML = t ? taskCard(t, d, true)
     : `<div class="tk" style="cursor:default"><b>Activity</b> <span class="meta">· everything the swarm says, across all tasks. Open a task
@@ -2149,6 +2166,54 @@ function renderSettings(d) {
       <input id="allowin" aria-label="Always allow pattern" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">
       <button class="mini" onclick="addAllow()">Add</button></div>`;
 }
+
+// ---------- linkify (#265: URLs and issue refs become real links) ----------
+// Pure helpers live between LINKIFY:BEGIN/END so the Python tests can run them in node.
+// LINKIFY:BEGIN
+(function () {
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const SELF_REPO = 'goober-swarm/goober-swarm';
+  function repoOf(repo) {
+    const r = String(repo || '').trim();
+    // accept "owner/repo" (optionally with github prefix noise stripped by caller)
+    const m = r.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/);
+    return m ? m[1] : SELF_REPO;
+  }
+  function issueUrl(repo, num) {
+    return 'https://github.com/' + repoOf(repo) + '/issues/' + String(num);
+  }
+  // Linkify already-escaped HTML. Skips <code>/<pre> blocks. Only http/https URLs.
+  function linkify(escaped, repo) {
+    const src = String(escaped ?? '');
+    const parts = src.split(/(<(?:code|pre)\b[\s\S]*?<\/(?:code|pre)>)/gi);
+    return parts.map((part, i) => {
+      if (i % 2) return part; // inside code/pre: leave alone
+      // URLs first (so we don't re-link inside hrefs we create)
+      let out = part.replace(/https?:\/\/[^\s<"'`]+/g, (raw) => {
+        let url = raw;
+        let trail = '';
+        while (url.length > 1 && /[.,;:!?)\]]$/.test(url)) { trail = url.slice(-1) + trail; url = url.slice(0, -1); }
+        // disallow non-http(s) schemes (defensive; regex already limits) and reject javascript:/data:
+        if (!/^https?:\/\//i.test(url)) return raw;
+        const safeHref = url.replace(/"/g, '&quot;');
+        return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
+      });
+      // Issue/PR refs: #256, PR #256, issue #237 (case-insensitive). Avoid matching inside href="..." or other attributes.
+      // We only link when not preceded by a word char, "/" or "=" (avoids URLs/attrs).
+      out = out.replace(/(^|[^A-Za-z0-9_\/=])((?:PR\s+#|issue\s+#|#)(\d+))\b/gi, (m, before, whole, num) => {
+        const href = issueUrl(repo, num).replace(/"/g, '&quot;');
+        return `${before}<a href="${href}" target="_blank" rel="noopener noreferrer">${whole}</a>`;
+      });
+      return out;
+    }).join('');
+  }
+  // Convenience: escape plain text then linkify.
+  function linkifyPlain(text, repo) {
+    return linkify(esc(text), repo);
+  }
+  globalThis.SwarmLinkify = {esc, linkify, linkifyPlain, issueUrl, repoOf, SELF_REPO};
+})();
+// LINKIFY:END
 
 // ---------- notifications (#264: the Goober's own face, name and outcome) ----------
 // Pure text/URL helpers live between NOTIFY:BEGIN/END so the Python tests can run them in node.
