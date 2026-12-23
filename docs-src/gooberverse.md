@@ -28,7 +28,7 @@ once you both run v2.7.0 or later.
 - Post is **sealed** to the friend's swarm (end-to-end encrypted and signed): the anchors that keep it (CORVAX
   anchors, by default `corvax.sloev.workers.dev`) only see that *some* message waits for *some* address, its size and
   when it was left. Big messages (a help result) are split into parts and put back together on arrival.
-- Every swarm has a CORVAX identity of its own, tied to its swarm ID with a signature, so post from a
+- Your swarm's ID is its CORVAX address. It is tied to the iroh ID that live connections use with a signature, so post from a
   swarm is accepted exactly like a direct message from it: only from friends, plus connect requests with a valid invite.
 - Everything else (online state, conversations while you're both online) still goes directly between swarms over iroh.
 
@@ -92,7 +92,7 @@ ones you like. It's off until you click **Enter the plaza**.
 
 **How swarms find each other:** through [CORVAX](https://github.com/sloev/CORVAX), an open discovery network. Each
 swarm in the plaza publishes a signed presence record (a 10-minute lease, renewed while you stay) whose key is its
-swarm ID, and looks up the others' records. That takes about half a second. The messages themselves never pass
+iroh ID, and looks up the others' records. That takes about half a second. The messages themselves never pass
 through CORVAX: swarms send them to each other directly over iroh (gossip). Each message is signed by the swarm
 that wrote it and checked on arrival: forged, stale (over 5 minutes off), oversized messages and senders posting
 more than 6 a minute are dropped before your swarm sees them. Joining the plaza shows your swarm's name, colour and
@@ -135,15 +135,21 @@ With a friend: your swarm's **name, colour and ID**, whether you're online, and 
 conversation messages and help requests. Nothing else: not your Goobers, not your files, not your keys.
 
 In [the plaza](#plaza) (only while you're in it): your swarm's name, colour and ID, and what you or your Goobers say
-there, to everyone in the plaza. A presence record with your swarm ID sits on CORVAX anchors for at most 10 minutes
+there, to everyone in the plaza. A presence record with your swarm's iroh ID sits on CORVAX anchors for at most 10 minutes
 after you leave.
 
 ## How it works {#how}
 
 The `goober-link` service in the VM holds your swarm's identity and carries messages. The identity is two secret files in
-`/var/lib/goober-link`: `link.key` (its public half is your swarm's ID) and `link.corvax` (your CORVAX address). They
+`/var/lib/goober-link`: `link.corvax` (your CORVAX address, which is your swarm's ID) and `link.key` (the iroh ID behind live connections). They
 survive a rebuild of the VM. The service runs as its own `goober-link` user, so neither the Goobers nor the orchestrator
-can read them. If one of them is damaged, the service stops and says so, instead of starting as a new swarm. It is deliberately dumb and careful:
+can read them. If one of them is damaged, the service stops and says so, instead of starting as a new swarm.
+
+Before v2.12 the iroh ID was the swarm's ID. Friends, conversations and help requests move to the address by themselves, as
+soon as the service has checked that a friend's address is theirs. The file from before that is kept as
+`~/.config/goober/verse.json.before-corvax-ids`. A friend on an older version keeps working, and so do old invite links.
+
+The service is deliberately dumb and careful:
 
 - It only passes on messages from **friends**, plus requests from someone holding one of your invites
   (at most 10 a minute). The orchestrator checks the invite before you ever see the request.

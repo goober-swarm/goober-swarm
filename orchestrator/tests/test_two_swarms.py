@@ -1,4 +1,6 @@
 """Whole exchanges between two swarms: two Verses, joined by the stand-in daemon in fake_link.py (#244)."""
+import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -27,8 +29,8 @@ class TwoSwarms(unittest.IsolatedAsyncioTestCase):
     async def befriend(self):
         """Bob uses Ann's invite, and she accepts."""
         await self.bob.verse.join(self.ann.verse.invite())
-        await self.ann.verse.decide(self.bob.id, True)
-        await until(lambda: self.ann.id in self.bob.s["friends"])
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        await until(lambda: self.bob.has(self.ann))
 
     def texts(self, side, room=None):
         rooms = side.s["rooms"]
@@ -39,28 +41,28 @@ class TestInvites(TwoSwarms):
     async def check_invite(self):
         link = self.ann.verse.invite()
         self.assertIn("Request sent", await self.bob.verse.join(link))
-        self.assertEqual(self.ann.s["requests"][self.bob.id]["name"], "bob")
+        self.assertEqual(self.ann.s["requests"][self.ann.id_of(self.bob)]["name"], "bob")
         self.assertEqual((self.ann.s["friends"], self.bob.s["friends"]), ({}, {}))   # nobody is a friend yet
-        await self.ann.verse.decide(self.bob.id, True)
-        await until(lambda: self.ann.id in self.bob.s["friends"])
-        self.assertEqual(self.ann.s["friends"][self.bob.id]["name"], "bob")
-        self.assertEqual(self.bob.s["friends"][self.ann.id]["name"], "ann")
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        await until(lambda: self.bob.has(self.ann))
+        self.assertEqual(self.ann.s["friends"][self.ann.id_of(self.bob)]["name"], "bob")
+        self.assertEqual(self.bob.s["friends"][self.bob.id_of(self.ann)]["name"], "ann")
         self.assertFalse(self.bob.s["joining"] or self.ann.s["requests"])
         return link
 
     async def test_corvax_link(self):
         link = await self.check_invite()
         self.assertIn(f"#cx.{self.ann.daemon.a}.", link)
-        self.assertEqual(self.ann.s["friends"][self.bob.id]["cx"], self.bob.daemon.cx)
-        self.assertEqual(self.bob.s["friends"][self.ann.id]["cx"], self.ann.daemon.cx)
+        self.assertEqual(self.ann.s["friends"][self.ann.id_of(self.bob)]["cx"], self.bob.daemon.cx)
+        self.assertEqual(self.bob.s["friends"][self.bob.id_of(self.ann)]["cx"], self.ann.daemon.cx)
 
     async def test_the_daemon_learns_what_addresses_friends_say_they_have(self):
         self.bob.verse.me["cx"] = None                  # no anchor answered yet, so it can't say
         await self.befriend()
         self.assertEqual(self.ann.daemon.claims, {})
         self.bob.verse.me["cx"] = self.bob.daemon.cx
-        await self.bob.verse.send(self.ann.id, self.bob.verse._hi())
-        await until(lambda: self.ann.daemon.claims == {self.bob.id: self.bob.daemon.cx})
+        await self.bob.verse.send(self.bob.id_of(self.ann), self.bob.verse._hi())
+        await until(lambda: self.ann.daemon.claims == {self.bob.daemon.id: self.bob.daemon.cx})
 
     async def test_endpoint_link(self):
         self.ann.verse.me["cx"] = None        # no anchor answered yet: the invite carries the ticket
@@ -68,38 +70,48 @@ class TestInvites(TwoSwarms):
 
     async def test_an_invite_works_once(self):
         link = await self.check_invite()
-        await self.bob.verse.remove(self.ann.id)
-        await until(lambda: self.bob.id not in self.ann.s["friends"])
+        await self.bob.verse.remove(self.bob.id_of(self.ann))
+        await until(lambda: not self.ann.has(self.bob))
         with self.assertRaisesRegex(RuntimeError, "already used"): await self.bob.verse.join(link)
         self.assertFalse(self.ann.s["requests"] or self.bob.s["joining"])
 
+    async def test_an_invite_repairs_a_friendship_only_one_side_has(self):
+        await self.befriend()
+        self.ann.s["friends"].clear()                  # she removed him, and he never heard
+        await self.ann.verse._sync_friends()
+        await self.bob.verse.join(self.ann.verse.invite())
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        self.assertTrue(self.ann.has(self.bob) and self.bob.has(self.ann))
+        room = await self.bob.verse.start_room(self.bob.id_of(self.ann), "Boats")
+        self.assertEqual(self.texts(self.ann, room), ["Let's talk about: Boats"])
+
     async def test_a_declined_knock_makes_no_friend(self):
         await self.bob.verse.join(self.ann.verse.invite())
-        await self.ann.verse.decide(self.bob.id, False)
+        await self.ann.verse.decide(self.ann.id_of(self.bob), False)
         self.assertEqual((self.ann.s["friends"], self.bob.s["friends"]), ({}, {}))
 
     async def test_a_stranger_cannot_talk(self):
-        self.assertEqual((await self.bob.verse.send(self.ann.id, {"t": "help", "req": "a" * 10}))["t"], "refused")
+        self.assertEqual((await self.bob.verse.send(self.bob.id_of(self.ann), {"t": "help", "req": "a" * 10}))["t"], "refused")
         self.assertEqual(self.ann.s["help"], {})
 
     async def test_plaza_invite(self):
         for side in (self.ann, self.bob): await side.verse.set_plaza(True, False, 6)
-        await until(lambda: self.bob.id in self.ann.verse.members and self.ann.id in self.bob.verse.members)
+        await until(lambda: self.bob.daemon.a in self.ann.verse.members and self.ann.daemon.a in self.bob.verse.members)
         await self.ann.verse.plaza_say("Hello all")
         await until(lambda: self.bob.s["plaza_msgs"])
         self.assertEqual(self.bob.s["plaza_msgs"][0]["text"], "Hello all")
-        await self.ann.verse.plaza_invite(self.bob.id)
-        self.assertEqual(self.bob.s["pinv"][self.ann.id]["name"], "ann")
-        await self.bob.verse.plaza_invite_answer(self.ann.id, True)
+        await self.ann.verse.plaza_invite(self.bob.daemon.a)
+        self.assertEqual(self.bob.s["pinv"][self.ann.daemon.a]["name"], "ann")
+        await self.bob.verse.plaza_invite_answer(self.ann.daemon.a, True)
         # Ann invited exactly this swarm, so she isn't asked again
-        await until(lambda: self.bob.id in self.ann.s["friends"] and self.ann.id in self.bob.s["friends"])
+        await until(lambda: self.ann.has(self.bob) and self.bob.has(self.ann))
         self.assertFalse(self.ann.s["requests"] or self.bob.s["pinv"] or self.bob.s["joining"])
 
 
 class TestConversations(TwoSwarms):
     async def test_both_directions(self):
         await self.befriend()
-        room = await self.ann.verse.start_room(self.bob.id, "Boats")
+        room = await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
         await self.bob.verse.say(room, "I like boats")
         await self.ann.verse.say(room, "Me too")
         want = ["Let's talk about: Boats", "I like boats", "Me too"]
@@ -111,7 +123,7 @@ class TestConversations(TwoSwarms):
     async def test_offline_friend_gets_it_later(self):
         await self.befriend()
         await self.bob.offline()
-        room = await self.ann.verse.start_room(self.bob.id, "Boats")
+        room = await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
         self.assertEqual(self.texts(self.ann), ["Let's talk about: Boats"])       # posted, so no "not delivered"
         self.assertEqual(self.bob.s["rooms"], {})
         await self.bob.start()
@@ -120,14 +132,14 @@ class TestConversations(TwoSwarms):
 
     async def test_offline_friend_without_a_post_address(self):
         await self.befriend()
-        self.ann.s["friends"][self.bob.id]["cx"] = None
         await self.bob.offline()
-        await self.ann.verse.start_room(self.bob.id, "Boats")
+        self.ann.s["friends"][self.ann.id_of(self.bob)]["cx"] = None
+        await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
         self.assertRegex(self.texts(self.ann)[-1], "Not delivered: timed out")
 
     async def test_a_lost_reply_shows_the_message_once(self):
         await self.befriend()
-        room = await self.ann.verse.start_room(self.bob.id, "Boats")
+        room = await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
         self.net.lose_replies = 1                 # it arrives live, the reply is lost, and it is posted too
         await self.ann.verse.say(room, "Once")
         self.assertEqual(self.net.lose_replies, 0)
@@ -137,7 +149,7 @@ class TestConversations(TwoSwarms):
     async def test_a_second_delivery_from_the_post_box_shows_once(self):
         await self.befriend()
         await self.bob.offline()
-        await self.ann.verse.start_room(self.bob.id, "Boats")
+        await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
         self.net.duplicate_post = True
         await self.bob.start()
         seen, on_say = [], self.bob.verse._on_say
@@ -153,7 +165,7 @@ class TestHelp(TwoSwarms):
         (self.ann.repo / "boat.py").write_text("print('bota')\n")
 
     async def ask(self):
-        await self.ann.verse.ask_help(self.bob.id, "Fix the typo", ["boat.py"])
+        await self.ann.verse.ask_help(self.ann.id_of(self.bob), "Fix the typo", ["boat.py"])
         return next(iter(self.ann.s["asks"]))
 
     async def accepted(self):
@@ -199,7 +211,7 @@ class TestHelp(TwoSwarms):
 
     async def test_offline_friend_gets_the_request_later(self):
         await self.bob.offline()
-        self.assertIn("waits in its post box", await self.ann.verse.ask_help(self.bob.id, "Fix the typo", ["boat.py"]))
+        self.assertIn("waits in its post box", await self.ann.verse.ask_help(self.ann.id_of(self.bob), "Fix the typo", ["boat.py"]))
         await self.bob.start()
         await until(lambda: self.bob.s["help"])
         self.assertEqual(list(self.bob.s["help"]), list(self.ann.s["asks"]))
@@ -208,12 +220,12 @@ class TestHelp(TwoSwarms):
 class TestRestart(TwoSwarms):
     async def test_everything_is_still_there(self):
         await self.befriend()
-        room = await self.ann.verse.start_room(self.bob.id, "Boats")
-        await self.ann.verse.ask_help(self.bob.id, "To Bob", [])
-        await self.bob.verse.ask_help(self.ann.id, "To Ann", [])
+        room = await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
+        await self.ann.verse.ask_help(self.ann.id_of(self.bob), "To Bob", [])
+        await self.bob.verse.ask_help(self.bob.id_of(self.ann), "To Ann", [])
         to_bob, to_ann = next(iter(self.ann.s["asks"])), next(iter(self.bob.s["asks"]))
         await self.ann.restart()
-        self.assertEqual(self.ann.s["friends"][self.bob.id]["name"], "bob")
+        self.assertEqual(self.ann.s["friends"][self.ann.id_of(self.bob)]["name"], "bob")
         self.assertEqual(self.texts(self.ann, room), ["Let's talk about: Boats"])
         self.assertEqual(self.ann.s["asks"][to_bob]["status"], "sent")
         # and they all still work
@@ -228,8 +240,171 @@ class TestRestart(TwoSwarms):
         await self.bob.verse.join(self.ann.verse.invite())
         await self.ann.restart()
         await self.bob.restart()
-        await self.ann.verse.decide(self.bob.id, True)
-        await until(lambda: self.ann.id in self.bob.s["friends"])
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        await until(lambda: self.bob.has(self.ann))
+
+
+class TestSwarmIds(TwoSwarms):
+    """A friend's ID is their CORVAX address once that is proven, and the iroh ID until then (#250)."""
+
+    async def old_state(self):
+        """Ann's verse.json as v2.11 wrote it, with something in every box."""
+        self.net.names_addresses = False
+        await self.befriend()
+        await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
+        await self.ann.verse.ask_help(self.ann.id_of(self.bob), "To Bob", [])
+        await self.bob.verse.ask_help(self.bob.id_of(self.ann), "To Ann", [])
+        await self.ann.offline()
+        b, s = self.bob.daemon.id, json.loads(self.ann.verse.path.read_text())
+        for f in s["friends"].values(): del f["iroh"]
+        s["said"] = {b: [1.0], "plaza": [2.0]}
+        s["friends"][b]["talk"] = {"on": True, "per_hour": 3, "rounds": 2}
+        s["requests"] = {"c" * 64: {"name": "Cy", "color": "#123456", "secret": "x", "at": 1, "cx": None}}
+        s["joining"] = {"d" * 64: {"at": 1}}
+        self.assertEqual(list(s["friends"]), [b])
+        self.ann.verse.path.write_text(json.dumps(s))
+        return s
+
+    def everything_is_under(self, sid, old):
+        s = self.ann.s
+        self.assertEqual(list(s["friends"]), [sid])
+        self.assertEqual((s["friends"][sid]["iroh"], s["friends"][sid]["talk"]), (self.bob.daemon.id, {"on": True, "per_hour": 3, "rounds": 2}))
+        self.assertEqual([r["friend"] for r in s["rooms"].values()] + [r["friend"] for r in s["asks"].values()] +
+                         [r["from"] for r in s["help"].values()], [sid] * 3)
+        self.assertEqual(s["said"], {sid: [1.0], "plaza": [2.0]})
+        self.assertEqual((list(s["requests"]), list(s["joining"])), (["c" * 64], ["d" * 64]))
+        for box in ("rooms", "asks", "help"): self.assertEqual(list(s[box]), list(old[box]))
+        self.assertEqual([f["id"] for f in self.ann.verse.state()["friends"]], [sid])
+
+    async def test_an_old_state_moves_to_the_address(self):
+        old = await self.old_state()
+        self.net.names_addresses = True
+        await self.ann.start()
+        await until(lambda: self.ann.id_of(self.bob) == self.bob.daemon.a)
+        self.everything_is_under(self.bob.daemon.a, old)
+        self.assertEqual(json.loads((self.ann.base / "verse.json.before-corvax-ids").read_text()), old)
+        # and it all still works
+        await self.ann.verse.say(next(iter(old["rooms"])), "Still there?")
+        self.assertEqual(self.texts(self.bob)[-1], "Still there?")
+        await self.ann.verse.decide_help(next(iter(old["help"])), False)
+        self.assertEqual(next(iter(self.bob.s["asks"].values()))["status"], "declined")
+        # a second start changes nothing
+        saved = self.ann.verse.path.read_text()
+        await self.ann.restart()
+        await until(lambda: self.ann.verse.peers)
+        self.assertEqual(self.ann.verse.path.read_text(), saved)
+
+    async def test_an_old_daemon_changes_nothing(self):
+        old = await self.old_state()
+        await self.ann.start()
+        await until(lambda: self.ann.verse.peers)
+        self.everything_is_under(self.bob.daemon.id, old)
+
+    async def test_the_address_comes_with_hi(self):
+        old = await self.old_state()
+        old["friends"][self.bob.daemon.id]["cx"] = None
+        self.ann.verse.path.write_text(json.dumps(old))
+        self.net.names_addresses = True
+        self.ann.daemon.proven.clear()                          # her daemon restarted too
+        await self.bob.offline()
+        await self.ann.start()
+        await until(lambda: self.ann.verse.peers)
+        self.everything_is_under(self.bob.daemon.id, old)       # nobody told us their address yet
+        await self.bob.start()
+        await self.bob.verse.send(self.bob.id_of(self.ann), self.bob.verse._hi())
+        await until(lambda: self.ann.id_of(self.bob) == self.bob.daemon.a)
+        self.everything_is_under(self.bob.daemon.a, old)
+
+    async def test_a_crash_while_saving_leaves_the_old_file(self):
+        await self.old_state()
+        before = self.ann.verse.path.read_text()
+        self.net.names_addresses = True
+        with mock.patch("pathlib.Path.replace", side_effect=OSError("crash")):
+            await self.ann.start()
+            await until(lambda: self.ann.verse.ws is None)
+        self.assertEqual(self.ann.verse.path.read_text(), before)
+        await self.ann.start()
+        await until(lambda: self.ann.id_of(self.bob) == self.bob.daemon.a)
+
+    async def test_a_friend_is_never_listed_twice(self):
+        await self.befriend()
+        a, v = self.bob.daemon.a, self.ann.verse
+        self.assertEqual(list(self.ann.s["friends"]), [a])
+        self.ann.s["friends"]["e" * 64] = {"iroh": "e" * 64, "name": "bob again", "color": "#123456"}
+        self.assertEqual(v._sid("e" * 64, a), a)                 # the same address at another iroh ID
+        self.assertEqual((list(self.ann.s["friends"]), self.ann.s["friends"][a]["name"]), ([a], "bob"))
+        self.assertEqual(v._iroh(a), "e" * 64)                   # that is where they are now
+
+    async def test_the_address_turns_up_while_a_request_is_on_its_way(self):
+        self.net.names_addresses = False
+        await self.befriend()
+        v, iroh, a = self.ann.verse, self.bob.daemon.id, self.bob.daemon.a
+        send = v.send_full
+        async def slow(*args, **kw):
+            res = await send(*args, **kw)
+            v._sid(iroh, a)
+            return res
+        with mock.patch.object(v, "send_full", slow): await v.ask_help(iroh, "Fix the typo", [])
+        self.assertEqual([x["friend"] for x in self.ann.s["asks"].values()], [a])
+
+    async def test_an_address_that_is_only_said_moves_nobody(self):
+        await self.befriend()
+        a, cy = self.bob.daemon.a, "c" * 64
+        self.ann.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456"}
+        await self.ann.verse._on_msg(cy, {"t": "hi", "name": "Cy", "cx": self.bob.daemon.cx})      # not in the daemon's words
+        self.assertEqual(sorted(self.ann.s["friends"]), sorted([a, cy]))
+        self.assertEqual(self.ann.s["friends"][a]["name"], "bob")
+
+
+class TestPlazaIds(TwoSwarms):
+    """In the plaza too, a swarm goes by its CORVAX address when it names one (#251)."""
+
+    async def meet(self):
+        for side in (self.ann, self.bob): await side.verse.set_plaza(True, False, 6)
+        await until(lambda: self.ann.verse.members and self.bob.verse.members)
+
+    async def says(self, side, text):
+        await side.verse.plaza_say(text)
+        await asyncio.sleep(0.02)
+
+    def heard(self): return [m["text"] for m in self.bob.s["plaza_msgs"]]
+
+    async def test_a_friend_is_recognised(self):
+        await self.befriend()
+        await self.meet()
+        (m,) = self.ann.verse.plaza_view()["members"]
+        self.assertEqual((m["id"], m["friend"]), (self.bob.daemon.a, True))
+        with self.assertRaisesRegex(ValueError, "already connected"): await self.ann.verse.plaza_invite(m["id"])
+
+    async def test_a_swarm_on_an_older_version_stays_visible(self):
+        self.net.names_addresses = False
+        await self.meet()
+        await self.says(self.ann, "Hello")
+        self.assertEqual(self.heard(), ["Hello"])
+        self.assertEqual(list(self.bob.verse.members), [self.ann.daemon.id])
+        await self.bob.verse.plaza_invite(self.ann.daemon.id)
+        await self.ann.verse.plaza_invite_answer(self.bob.daemon.id, True)
+        await until(lambda: self.ann.has(self.bob) and self.bob.has(self.ann))
+
+    async def test_a_muted_swarm_stays_muted(self):
+        self.net.names_addresses = False
+        await self.meet()
+        self.bob.verse.mute(self.ann.daemon.id, True)         # muted before anyone named an address
+        self.net.names_addresses = True
+        await self.says(self.ann, "with an address")
+        self.assertEqual(self.bob.s["muted"], {self.ann.daemon.a: "ann"})
+        await self.bob.restart()
+        self.bob.daemon.plaza = True
+        await self.says(self.ann, "after a restart")
+        self.net.names_addresses, self.bob.daemon.proven = False, set()
+        await self.says(self.ann, "without it again")
+        self.net.names_addresses, self.ann.daemon.id = True, "f" * 64
+        await self.says(self.ann, "at another iroh ID")
+        self.assertEqual((self.heard(), self.bob.verse.plaza_view()["members"]), ([], []))
+        self.bob.verse.mute(self.ann.daemon.a, False)
+        await self.says(self.ann, "forgiven")
+        self.assertEqual(self.heard(), ["forgiven"])
+        self.assertFalse(self.bob.s["muted"] or self.bob.s["muted_iroh"])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 `Net` stands in for everything between two orchestrators: each `Daemon` speaks the goober-link socket protocol (see the
 top of link/src/daemon.rs) to its own `Verse`, and passes messages to the other daemons under the real daemon's rules:
-only friends and knocks get through, a message for a swarm that can't be reached goes into its post box when the
+only friends and knocks get through, a swarm's CORVAX address is named once it is proven, a message for a swarm that can't be reached goes into its post box when the
 sender gave a post address, and the plaza reaches everyone in it except the sender.
 """
 import asyncio
@@ -26,6 +26,7 @@ class Net:
         self.daemons = {}
         self.lose_replies = 0      # the next n live messages arrive, but their reply doesn't
         self.duplicate_post = False      # deliver every posted message twice
+        self.names_addresses = True      # False: daemons from before they named CORVAX addresses
 
     def daemon(self, name: str) -> "Daemon":
         d = self.daemons[name] = Daemon(self, name)
@@ -48,6 +49,7 @@ class Daemon:
         self.online = False
         self.friends, self.plaza = set(), False
         self.claims = {}           # what the orchestrator says about friends' CORVAX addresses
+        self.proven = set()        # the swarms (iroh IDs) whose address it has checked
         self.box = []              # its post box: (from, body)
         self.sent = []             # every "send" its orchestrator asked for
         self._verdicts, self._next = {}, 0
@@ -71,6 +73,10 @@ class Daemon:
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 
+    def named(self, msg: dict, iroh: str) -> dict:
+        d = self.net.find("id", iroh)
+        return {**msg, "a": d.a} if d and iroh in self.proven and self.net.names_addresses else msg
+
     def tell(self, msg: dict): self._inbox.put_nowait(json.dumps(msg))
 
     async def up(self):
@@ -90,13 +96,15 @@ class Daemon:
 
     async def _post_arrives(self, frm: str, body: dict):
         await asyncio.sleep(0.01)      # the friends list comes first
-        if frm in self.friends or body.get("t") == "knock": await self._ask(frm, {**body, "by_post": True})
+        if frm in self.friends or body.get("t") == "knock":
+            self.proven.add(frm)
+            await self._ask(frm, {**body, "by_post": True})
 
     async def _ask(self, frm: str, body: dict) -> dict:
         self._next += 1
         ref, fut = self._next, asyncio.get_running_loop().create_future()
         self._verdicts[ref] = fut
-        self.tell({"t": "msg", "from": frm, "body": copy.deepcopy(body), "ref": ref})
+        self.tell(self.named({"t": "msg", "from": frm, "body": copy.deepcopy(body), "ref": ref}, frm))
         return await asyncio.wait_for(fut, 5)
 
     async def _receive(self, frm: str, body: dict) -> dict:
@@ -105,13 +113,18 @@ class Daemon:
 
     async def _handle(self, m: dict):
         t = m["t"]
-        if t == "friends": self.friends, self.claims = set(m["ids"]), m.get("cx", {})
+        if t == "friends":
+            self.friends, self.claims = set(m["ids"]), m.get("cx", {})
+            for d in [d for d in self.net.daemons.values() if d.id in self.friends]:
+                if self.claims.get(d.id) == d.cx: self.proven.add(d.id)
+                self.tell(self.named({"t": "peer", "id": d.id, "online": d.online, "path": "direct", "rtt_ms": 1}, d.id))
         elif t == "verdict":
             fut = self._verdicts.pop(m["ref"], None)
             if fut and not fut.done(): fut.set_result(m["reply"])
         elif t == "send": await self._send(m)
         elif t == "resolve":
             d = self.net.find("a", m["a"])
+            if d: self.proven.add(d.id)
             self.tell({"t": "resolved", "ref": m["ref"], "ok": True, "id": d.id, "x": d.x} if d else
                       {"t": "resolved", "ref": m["ref"], "ok": False, "error": "no record for that address (yet)"})
         elif t == "plaza":
@@ -120,7 +133,9 @@ class Daemon:
                 if d.plaza: d.tell({"t": "plaza_state", "on": True, "neighbors": sum(x.plaza for x in self.net.daemons.values()) - 1})
         elif t == "plaza_say":
             for d in self.net.daemons.values():
-                if d.plaza and d is not self: d.tell({"t": "plaza_msg", "from": self.id, "ts": 0, "body": copy.deepcopy(m["body"])})
+                if not d.plaza or d is self: continue
+                if self.net.names_addresses: d.proven.add(self.id)        # it is in the message, signed
+                d.tell(d.named({"t": "plaza_msg", "from": self.id, "ts": 0, "body": copy.deepcopy(m["body"])}, self.id))
             self.tell({"t": "plaza_sent", "ref": m["ref"], "ok": True})
 
     async def _send(self, m: dict):
@@ -130,14 +145,14 @@ class Daemon:
         if to is None: return self.tell({**done, "ok": False, "error": "not an ID or ticket"})
         if to.online:
             reply = await to._receive(self.id, m["body"])
-            if not self.net.lose_replies: return self.tell({**done, "ok": True, "reply": reply, "peer": to.id})
+            if not self.net.lose_replies: return self.tell(self.named({**done, "ok": True, "reply": reply, "peer": to.id}, to.id))
             self.net.lose_replies -= 1
         # not reachable, or no reply: the post box, like the real daemon
         box = self.net.find("a", (m.get("post") or {}).get("a", ""))
         if box is None: return self.tell({**done, "ok": False, "error": "no reply" if to.online else "timed out connecting"})
         if box.online: await box._post_arrives(self.id, m["body"])
         else: box.box.append((self.id, copy.deepcopy(m["body"])))
-        self.tell({**done, "ok": True, "reply": {"t": "ok", "posted": True}, "peer": to.id})
+        self.tell(self.named({**done, "ok": True, "reply": {"t": "ok", "posted": True}, "peer": to.id}, to.id))
 
 
 class Agents:
@@ -175,8 +190,11 @@ class Side:
         self.log = []
         self.verse = self._serving = None
 
-    @property
-    def id(self): return self.daemon.id
+    def id_of(self, other: "Side") -> str:
+        """The ID under which this swarm has the other one (its iroh ID when it doesn't know it)."""
+        return self.verse._known(other.daemon.id) or other.daemon.id
+
+    def has(self, other: "Side") -> bool: return self.id_of(other) in self.s["friends"]
 
     @property
     def s(self): return self.verse.s

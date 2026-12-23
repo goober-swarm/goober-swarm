@@ -231,6 +231,17 @@ fn addresses_are_told_once_they_are_proven() {
 }
 
 #[test]
+fn the_plaza_names_addresses_too() {
+    let (mut a, mut b) = pair();
+    for s in [&mut a, &mut b] { s.friends(&[]); s.say(json!({"t": "plaza", "on": true})); }
+    for s in [&mut a, &mut b] { while s.told("plaza_state")["neighbors"].as_i64().unwrap_or(0) == 0 {} }
+    a.say(json!({"t": "plaza_say", "ref": "p", "body": {"t": "say", "text": "hello all"}}));
+    assert_eq!(a.told("plaza_sent")["ok"], true);
+    let m = b.told("plaza_msg");
+    assert_eq!((&m["from"], &m["a"], &m["body"]["text"]), (&json!(a.id), &a.cx["a"], &json!("hello all")));
+}
+
+#[test]
 fn post_waits_for_a_friend_who_is_away() {
     let (mut a, mut b) = pair();
     a.friends(&[&b.id]);

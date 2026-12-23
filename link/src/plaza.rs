@@ -4,7 +4,10 @@
 //!
 //! Gossip only tells us which neighbour passed a message on, not who wrote it, so every message is signed with the
 //! swarm's own key and checked here: {"m": "<json: {from, ts, body}>", "sig": "<hex>"}. Unsigned, forged, stale
-//! (more than 5 minutes off) or oversized messages are dropped, and each sender may post at most a few a minute.
+//! (more than 5 minutes off) or oversized messages are dropped, and so are those that name a CORVAX address which isn't
+//! theirs. The address is in the signed text as "a", with "c", the address's own signature over the iroh ID: so both keys
+//! say that they belong together. Older swarms name none.
+//! and each sender may post at most a few a minute.
 //! Valid ones go to the orchestrator as {"t":"plaza_msg","from","ts","body"}; it decides what to show. The daemon
 //! never acts on what it receives.
 use std::{
@@ -15,6 +18,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
+use ::corvax::{crypto::Identity, text::key32};
 use iroh::{PublicKey, SecretKey, Signature};
 use iroh_gossip::{Event, Gossip, GossipSender, TopicId};
 
@@ -35,14 +39,17 @@ fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs
 pub struct Plaza {
     gossip: Gossip,
     key: SecretKey,
+    /// Our CORVAX address and its signature over our iroh ID.
+    address: (String, String),
     tell: Arc<dyn Fn(Value) + Send + Sync>,
     sender: Mutex<Option<GossipSender>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Plaza {
-    pub fn new(gossip: Gossip, key: SecretKey, tell: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
-        Plaza { gossip, key, tell, sender: Mutex::new(None), task: Mutex::new(None) }
+    pub fn new(gossip: Gossip, key: SecretKey, seed: [u8; 32], tell: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
+        let address = address_of(&Identity::new(seed), &key.public().to_string());
+        Plaza { gossip, key, address, tell, sender: Mutex::new(None), task: Mutex::new(None) }
     }
 
     pub async fn set(self: &Arc<Self>, on: bool) {
@@ -85,12 +92,14 @@ impl Plaza {
                     let ev = ev.ok_or_else(|| anyhow!("plaza stream ended"))?.map_err(|e| anyhow!("plaza: {e:?}"))?;
                     match ev {
                         Event::Received(msg) => {
-                            if let Some((from, ts, body)) = verify(&msg.content) {
+                            if let Some(Said { from, address, ts, body }) = verify(&msg.content) {
                                 let w = seen.entry(from.clone()).or_default();
                                 w.retain(|t| t.elapsed() < Duration::from_secs(60));
                                 if w.len() >= PER_MIN { continue; }
                                 w.push(Instant::now());
-                                (self.tell)(json!({"t": "plaza_msg", "from": from, "ts": ts, "body": body}));
+                                let mut v = json!({"t": "plaza_msg", "from": from, "ts": ts, "body": body});
+                                if let Some(a) = address { v["a"] = json!(a); }
+                                (self.tell)(v);
                             }
                         }
                         Event::NeighborUp(_) => { neighbors += 1; (self.tell)(json!({"t": "plaza_state", "on": true, "neighbors": neighbors})); }
@@ -115,7 +124,7 @@ impl Plaza {
 
     /// Sign and broadcast one message. Returns false when we're not in the plaza.
     pub async fn say(&self, body: Value) -> Result<()> {
-        let m = json!({"from": self.key.public().to_string(), "ts": now(), "body": body}).to_string();
+        let m = json!({"from": self.key.public().to_string(), "a": self.address.0, "c": self.address.1, "ts": now(), "body": body}).to_string();
         if m.len() > MAX_MSG { return Err(anyhow!("message too long")); }
         let sig = self.key.sign(m.as_bytes());
         let wire = json!({"m": m, "sig": hex(&sig.to_bytes())}).to_string();
@@ -133,8 +142,15 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
-/// (author, timestamp, body) if the message is well-formed, signed by its author and recent.
-fn verify(raw: &[u8]) -> Option<(String, u64, Value)> {
+/// Our address, and the proof that our iroh ID is with it.
+fn address_of(cx: &Identity, id: &str) -> (String, String) { (cx.address(), hex(&cx.sign(address_text(id).as_bytes()))) }
+fn address_text(id: &str) -> String { format!("goober-cx-plaza:{id}") }
+
+#[derive(Debug, PartialEq)]
+struct Said { from: String, address: Option<String>, ts: u64, body: Value }
+
+/// What was said, if the message is well-formed, recent, and signed by its author and by the address it names.
+fn verify(raw: &[u8]) -> Option<Said> {
     if raw.len() > 2 * MAX_MSG { return None; }
     let wire: Value = serde_json::from_slice(raw).ok()?;
     let m = wire.get("m")?.as_str()?;
@@ -145,7 +161,16 @@ fn verify(raw: &[u8]) -> Option<(String, u64, Value)> {
     key.verify(m.as_bytes(), &Signature::from_bytes(&sig)).ok()?;
     let ts = inner.get("ts")?.as_u64()?;
     if ts.abs_diff(now()) > SKEW { return None; }
-    Some((from.to_string(), ts, inner.get("body")?.clone()))
+    let address = match inner.get("a") {
+        None => None,
+        Some(a) => {
+            let a = a.as_str().filter(|a| a.len() == 52)?;
+            let sig: [u8; 64] = unhex(inner.get("c")?.as_str()?)?.try_into().ok()?;
+            if !::corvax::crypto::verify(&key32(a)?, &sig, address_text(from).as_bytes()) { return None; }
+            Some(a.to_string())
+        }
+    };
+    Some(Said { from: from.to_string(), address, ts, body: inner.get("body")?.clone() })
 }
 
 #[cfg(test)]
@@ -162,7 +187,23 @@ mod tests {
         let k = SecretKey::from_bytes(&[3; 32]);
         let from = k.public().to_string();
         let ts = now();
-        assert_eq!(verify(&wire(&k, &from, ts, json!({"hi": 1}))), Some((from, ts, json!({"hi": 1}))));
+        assert_eq!(verify(&wire(&k, &from, ts, json!({"hi": 1}))), Some(Said { from, address: None, ts, body: json!({"hi": 1}) }));
+    }
+
+    #[test]
+    fn an_address_needs_its_own_signature() {
+        let (k, thief) = (SecretKey::from_bytes(&[3; 32]), SecretKey::from_bytes(&[4; 32]));
+        let cx = Identity::new([5; 32]);
+        let said = |k: &SecretKey, a: Value, c: Value| {
+            let m = json!({"from": k.public().to_string(), "a": a, "c": c, "ts": now(), "body": 1}).to_string();
+            verify(json!({"m": m, "sig": hex(&k.sign(m.as_bytes()).to_bytes())}).to_string().as_bytes())
+        };
+        let (a, c) = address_of(&cx, &k.public().to_string());
+        assert_eq!(said(&k, json!(a), json!(c)).unwrap().address, Some(a.clone()));
+        assert_eq!(said(&thief, json!(a), json!(c)), None);                               // someone else's, copied
+        let other = Identity::new([6; 32]);
+        assert_eq!(said(&thief, json!(a), json!(address_of(&other, &thief.public().to_string()).1)), None);
+        for (a, c) in [(json!(a), json!(null)), (json!(7), json!(c)), (json!("x"), json!(c)), (json!(null), json!(c))] { assert_eq!(said(&k, a, c), None) }
     }
 
     #[test]
