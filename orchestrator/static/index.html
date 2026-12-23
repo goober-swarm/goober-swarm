@@ -2311,6 +2311,7 @@ function taskCard(t, d, full) {
     cnt('blocked') ? `<span style="color:#f85149">✗ ${cnt('blocked')} blocked</span>` : '',
     (t.files || []).length ? `📄 ${t.files.length} file${t.files.length > 1 ? 's' : ''}` : '',
     t.usage && t.usage.tokens ? `<span title="tokens the Goobers' CLIs reported for this task">🪙 ${t.usage.tokens.toLocaleString()} tokens</span>` : '',
+    t.consults ? `<span title="consults used (max 12)">💬 ${t.consults} consult${t.consults > 1 ? 's' : ''}</span>` : '',
     cnt('cancelled') ? `<span class="meta">⊘ ${cnt('cancelled')} cancelled</span>` : '',
     `⏱ ${dur}`,
     (t.jobs || []).some(j => j.state === 'running') ? `<span class="working">⚙ ${t.jobs.filter(j => j.state === 'running').length} long job</span>` : '',
@@ -2478,7 +2479,17 @@ function thinkingActivity(group) {
 function bubbles(msgs) {
   let html = '';
   for (let i = 0; i < msgs.length;) {
-    if (!isActivity(msgs[i])) { html += bubble(msgs[i++]); continue; }
+      if (msgs[i].kind === 'CONSULT') {
+        const c = msgs[i];
+        const r = msgs[i + 1];
+        if (r && r.kind === 'REPLY' && r.sender === c.target && r.target === c.sender) {
+          const t = new Date(c.ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+          html += `<div class="cm chat" style="border-left-color:${colorOf(c.sender)}"><div class="hd">${who(c.sender, 1)} asked ${who(c.target, 1)} · consult · ${t}</div><div class="txt">${linkifiedMd(c.body)}</div><div class="meta">→ ${who(r.sender, 1)}: ${linkifiedMd(r.body)}</div></div>`;
+          i += 2;
+          continue;
+        }
+      }
+      if (!isActivity(msgs[i])) { html += bubble(msgs[i++]); continue; }
     let j = i;
     while (j < msgs.length && isActivity(msgs[j])) j++;
     const group = msgs.slice(i, j);
