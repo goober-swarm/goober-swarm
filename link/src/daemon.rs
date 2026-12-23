@@ -70,12 +70,8 @@ struct Shared {
 impl Shared {
     fn tell(&self, v: Value) { let _ = self.to_orch.send(v.to_string()); }
 
-    /// A live connection to `addr`'s endpoint, reusing an open one.
-    async fn conn(&self, addr: EndpointAddr) -> Result<Connection> {
+    async fn dial(&self, addr: EndpointAddr) -> Result<Connection> {
         let id = addr.id;
-        if let Some(c) = self.conns.lock().await.get(&id) {
-            if c.close_reason().is_none() { return Ok(c.clone()); }
-        }
         let c = tokio::time::timeout(Duration::from_secs(20), self.ep.connect(addr, VERSE_ALPN)).await
             .map_err(|_| anyhow!("timed out connecting"))?
             .map_err(|e| anyhow!("connect: {e}"))?;
@@ -85,7 +81,18 @@ impl Shared {
 
     /// Send one JSON message and wait for the peer's JSON reply.
     async fn request(&self, addr: EndpointAddr, body: &Value) -> Result<Value> {
-        let c = self.conn(addr).await?;
+        let kept = self.conns.lock().await.get(&addr.id).filter(|c| c.close_reason().is_none()).cloned();
+        if let Some(c) = kept {
+            match Self::ask(&c, body).await {
+                // They were closing it just then (after a refusal, or a restart): use a new one. If they did get the
+                // message, they get it twice, and their orchestrator knows it by its ID.
+                Err(_) if c.close_reason().is_some() => {}
+                done => return done,
+            }
+        }
+        Self::ask(&self.dial(addr).await?, body).await
+    }
+    async fn ask(c: &Connection, body: &Value) -> Result<Value> {
         let (mut send, mut recv) = c.open_bi().await?;
         send.write_all(body.to_string().as_bytes()).await?;
         send.finish()?;
