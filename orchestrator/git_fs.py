@@ -246,7 +246,10 @@ class WorkspaceManager:
         """@GIT:ISSUE:n: an issue of the active repo, with its comments."""
         n = number.strip().lstrip("#")
         if not n.isdigit(): return "[GIT ERROR] @GIT:ISSUE:number (e.g. @GIT:ISSUE:47)"
-        if not (slug := self._slug()): return "[GIT ERROR] The active repo's origin isn't on GitHub."
+        # Use the active repo's slug when there is one; otherwise read the issue from Goober Swarm's own repo (issue #165).
+        slug = self._slug()
+        if not slug:
+            slug = selfdev.SELF_REPO
         # (`gh issue view --comments` prints only the comments: an issue without any came back empty, and the lead
         # of #44 blocked because it "couldn't see the issue")
         rc, out = self._gh(["issue", "view", n, "--repo", slug, "--json", "title,state,labels,body,comments"], timeout=60)

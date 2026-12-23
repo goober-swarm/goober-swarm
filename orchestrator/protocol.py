@@ -39,6 +39,7 @@ PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)", re.I)
 def pr_url_for_repo(text: str, repo: str):
     """Find a pull-request link for the task's own repository, never a merely mentioned foreign repo."""
     return next((match for match in PR_URL_RE.finditer(text or "") if match.group(1).lower() == repo.lower()), None)
+ISSUE_URL_RE = re.compile(r"github\.com/" + re.escape(selfdev.SELF_REPO) + r"/issues/(\d+)", re.I)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access|"
                           # HONK, task-1797000074838, after a dozen working @READs: "I am not able to submit or receive
@@ -1579,6 +1580,11 @@ class SwarmOrchestrator:
         """A work task on a git repo gets its own worktree and branch (goober/<task id>): tasks running at once used to
         share one checkout, so each one's @GIT:COMMIT took the others' half-done files and a @RUN saw them come and go
         (issues #47, #51 and #55 at once, 2026-12-13)."""
+        # A task whose goal names a Goober Swarm issue or pull request gets the swarm's own checkout (issue #165):
+        # the workspace may be empty on a fresh VM, so do not wait for the user to clone first.
+        goal = t.get("goal") or ""
+        if (ISSUE_URL_RE.search(goal) or pr_url_for_repo(goal, selfdev.SELF_REPO)) and selfdev.SELF_REPO:
+            t["repo"] = selfdev.SELF_REPO
         target_repo = t.get("repo") or ""
         if t.get("kind") != "work" or t.get("root") or (
                 again and not t.get("worktree") and "/" not in target_repo): return
