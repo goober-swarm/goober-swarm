@@ -40,6 +40,20 @@ class LeadRateWaitTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("waits for BLOOP", paused.body)
             self.assertIn("about 10 min", paused.body)
 
+    async def test_a_new_lead_that_hits_its_limit_on_the_handoff_is_not_waited_for(self):
+        # task-1797989320453: HONK errored, the lead went to OMNI, OMNI was rate-limited on its first turn and the
+        # task paused for OMNI's cooldown. A Goober that never answered as lead is handed on instead.
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            tid, t = self._task(h)
+            handoff = "[HANDOFF] You take over as LEAD from HONK, who returned ERROR."
+            self.assertTrue(await sw._reroute(P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", handoff), t,
+                                              "returned RATE"))
+            self.assertNotEqual(t["status"], "PAUSED")
+            self.assertNotIn("rate_wait_for", t)
+            self.assertNotEqual(t["lead"], "BLOOP")
+            self.assertEqual(len(h.messages(kind="REROUTE")), 1)
+
     async def test_it_resumes_when_the_cooldown_ends_not_after_the_stall_delay(self):
         async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
             sw = h.swarm
