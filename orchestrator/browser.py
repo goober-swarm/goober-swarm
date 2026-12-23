@@ -121,7 +121,10 @@ def normalize_steps(steps, limit: float = WAIT_LIMIT) -> Tuple[List[List[str]], 
             if _int_arg(timeout, WAIT_MS) > ms: notes.append(f"{verb} timeout capped at {ms} ms")
             clean.append([verb, target.strip(), str(ms)])
         elif verb == "idle":
-            clean.append(["idle", str(_clamped_ms(args[0] if args else None, 500, limit_ms))])
+            timeout = _clamped_ms(args[0] if args else None, WAIT_MS, limit_ms)
+            if _int_arg(args[0] if args else None, WAIT_MS) > timeout:
+                notes.append(f"idle timeout capped at {timeout} ms")
+            clean.append(["idle", str(timeout)])
         elif verb == "tab":
             sub = args[0].lower() if args else ""
             if sub in ("new", "open"):
@@ -170,16 +173,17 @@ async def _node(spec: dict) -> dict:
     except (ValueError, IndexError): return {"error": (err.decode() or "no output from shot.js")[-300:]}
 
 
-async def shoot(url: str, out_prefix: Path, size=(1280, 800), steps=(), full=False, settle: int = 700) -> dict:
+async def shoot(url: str, out_prefix: Path, size=(1280, 800), steps=(), full=False, settle: int = 700,
+                allow_remote: bool = False) -> dict:
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
     steps, _ = normalize_steps(list(steps))
     return await _node({"url": url, "out": str(out_prefix), "width": size[0], "height": size[1],
                         "steps": steps, "full": full, "settle": settle,
-                        "wait_limit": WAIT_LIMIT, "tabs": MAX_TABS})
+                        "wait_limit": WAIT_LIMIT, "tabs": MAX_TABS, "allow_remote": allow_remote})
 
 
 async def fetch(url: str) -> dict:
-    return await _node({"url": url, "mode": "fetch", "settle": 900})
+    return await _node({"url": url, "mode": "fetch", "settle": 900, "allow_remote": True})
 
 
 def digest_of(res: dict) -> dict:

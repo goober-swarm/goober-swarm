@@ -3,7 +3,8 @@ socket lookups are patched and files stay in a temporary folder.
 
 Standard library only:  python3 -m unittest discover -s orchestrator/tests -v
 """
-import os, socket, sys, tempfile, unittest
+import asyncio, os, socket, sys, tempfile, threading, unittest, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -237,8 +238,11 @@ class NormalizeSteps(unittest.TestCase):
         self.assertEqual(steps, [])
         self.assertTrue(any("needs a selector" in n for n in notes))
 
-    def test_idle_gets_a_default(self):
-        self.assertEqual(B.normalize_steps([["idle"]])[0], [["idle", "500"]])
+    def test_idle_gets_a_bounded_timeout(self):
+        self.assertEqual(B.normalize_steps([["idle"]])[0], [["idle", str(B.WAIT_MS)]])
+        steps, notes = B.normalize_steps([["idle", "90000"]])
+        self.assertEqual(steps, [["idle", "30000"]])
+        self.assertTrue(any("idle timeout capped at 30000 ms" in n for n in notes))
 
     def test_tab_new_switch_and_close(self):
         steps, notes = B.normalize_steps([["tab", "new", "http://localhost:8000/b"],
@@ -246,6 +250,12 @@ class NormalizeSteps(unittest.TestCase):
         self.assertEqual(steps, [["tab", "new", "http://localhost:8000/b"], ["tab", "switch", "2"],
                                  ["tab", "close", "2"], ["tab", "switch", "1"]])
         self.assertEqual(notes, [])
+
+    def test_tab_open_alias_is_normalized_and_checked(self):
+        steps, notes = B.normalize_steps([["tab", "open", "https://example.com"]])
+        self.assertEqual(steps, [["tab", "new", "https://example.com"]])
+        self.assertEqual(notes, [])
+        self.assertIn("use @FETCH", B.check_steps(steps, allow_remote=False))
 
     def test_tab_out_of_range_is_dropped(self):
         steps, notes = B.normalize_steps([["tab", "new"], ["tab", "5"]])
@@ -350,6 +360,106 @@ class ShootSpec(unittest.TestCase):
         self.assertEqual(seen["tabs"], B.MAX_TABS)
         self.assertEqual(seen["steps"], [["wait", "30000"], ["tab", "new"]])
         self.assertEqual(seen["width"], 1280)
+        self.assertFalse(seen["allow_remote"])
+
+    def test_fetch_marks_python_checked_remote_navigation(self):
+        import asyncio
+        seen = {}
+
+        async def fake(spec):
+            seen.update(spec)
+            return {}
+
+        with mock.patch.object(B, "_node", fake):
+            asyncio.run(B.fetch("https://example.com"))
+        self.assertEqual(seen["mode"], "fetch")
+        self.assertTrue(seen["allow_remote"])
+
+
+class ChromeShot(unittest.TestCase):
+    """Optional live check of shot.js against the VM's shared Chrome; skipped when Chrome is missing."""
+    @classmethod
+    def setUpClass(cls):
+        if not B.available():
+            raise unittest.SkipTest("node + puppeteer-core not installed")
+        cdp = os.environ.get("CHROME_DEBUG_URL", "http://127.0.0.1:9222")
+        try:
+            urllib.request.urlopen(cdp + "/json/version", timeout=1).close()
+        except Exception as e:
+            raise unittest.SkipTest(f"shared headless Chrome unavailable: {e}")
+
+        pages = {
+            "/a.html": """<!doctype html><title>Fixture A</title><body>
+              <h1>Page A</h1><button id="go">Sign in</button><input id="email" aria-label="Email">
+              <div id="late" hidden>Loaded late</div>
+              <script>console.error('boom from fixture'); fetch('/missing.json').catch(()=>{});
+              setTimeout(()=>{document.getElementById('late').hidden=false}, 150);</script></body>""",
+            "/b.html": "<!doctype html><title>Fixture B</title><body><h1>Page B</h1></body>",
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = pages.get(self.path)
+                if body is None:
+                    self.send_error(404, "missing fixture")
+                    return
+                data = body.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args):
+                pass
+
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.thread.join(timeout=2)
+
+    def test_accessibility_waits_tabs_and_diagnostics(self):
+        url = f"http://127.0.0.1:{self.port}/a.html"
+        steps, notes = B.normalize_steps([
+            ["waitfor", "#late", "1500"], ["waittext", "Loaded late", "1500"],
+            ["tab", "new", f"http://127.0.0.1:{self.port}/b.html"],
+            ["tab", "switch", "1"], ["click", "#go"], ["tab", "close", "2"],
+        ])
+        self.assertEqual(B.check_steps(steps, allow_remote=False), None)
+        with tempfile.TemporaryDirectory() as d:
+            res = asyncio.run(B.shoot(url, Path(d) / "s", steps=steps, settle=0))
+        self.assertNotIn("error", res)
+        text = B.digest_text(url, (1280, 800), res, notes)
+        d = B.digest_of(res)
+        self.assertEqual(d["title"], "Fixture A")
+        self.assertEqual(d["url"], url)
+        self.assertIn('button "Sign in" #go', text)
+        self.assertIn('focused: button "Sign in" #go', text)
+        self.assertTrue(any(w["kind"] == "selector" and w["ok"] for w in d["waits"]))
+        self.assertTrue(any(w["kind"] == "text" and w["ok"] for w in d["waits"]))
+        self.assertEqual(len(d["tabs"]), 1)
+        self.assertTrue(d["tabs"][0]["active"])
+        self.assertTrue(any("boom from fixture" in c for c in d["console"]))
+        self.assertTrue(any("404" in f and "missing.json" in f for f in d["failed_requests"]))
+
+    def test_js_guard_blocks_remote_and_orchestrator_navigation(self):
+        spec = {"url": f"http://127.0.0.1:{self.port}/a.html", "out": "/tmp/goober-browser-guard",
+                "settle": 0, "steps": [["tab", "new", "https://example.com/"],
+                                       ["tab", "new", "http://localhost:5700/"]]}
+        # /tmp is used by shot.js for frames; use a temp folder to avoid leftovers
+        with tempfile.TemporaryDirectory() as d:
+            spec["out"] = str(Path(d) / "guard")
+            res = asyncio.run(B._node(spec))
+        self.assertNotIn("error", res)
+        d = B.digest_of(res)
+        self.assertTrue(any("blocked navigation" in c for c in d["console"]))
+        self.assertFalse(any("example.com" in t["url"] or ":5700" in t["url"] for t in d["tabs"]))
 
 
 if __name__ == "__main__":

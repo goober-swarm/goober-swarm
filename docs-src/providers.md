@@ -340,35 +340,57 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 
 Browser v2 (issue #51) grows the scripted vocabulary and the digest without changing the existing invocation:
 `browser.shoot()` still calls `shot.js` with `{url, out, width, height, steps, full, settle}` and now adds
-`wait_limit` (seconds, `WAIT_LIMIT = 30`) and `tabs` (`MAX_TABS = 8`). `shot.js` stays read-only: no downloads,
-no uploads, no profile reuse, no writes to the page.
+`wait_limit` (seconds, `WAIT_LIMIT = 30`) and `tabs` (`MAX_TABS = 8`). `@SHOT` stays read-only: no downloads,
+no uploads, no logged-in profiles, no profile reuse, no writes to the page — only workspace files or local dev
+servers (`http://localhost:PORT`), and every `tab new` URL passes the same `check_url` as the main target.
+Existing `@FETCH` and public-page previews may navigate remotely only after Python's `check_url` approves them.
 
 New steps, normalised by `browser.normalize_steps()` before they leave Python (unknown verbs are dropped with a
 note; every wait is capped at `wait_limit`):
 
 | Step | Meaning |
 |---|---|
-| `waitfor SELECTOR [MS]` | wait until the selector exists/visible (default 5000 ms, capped) |
-| `waittext TEXT [MS]` | wait until the visible text appears (default 5000 ms, capped) |
-| `idle [MS]` | wait for network idle (default 500 ms, capped) |
-| `tab new URL` | open a tab (at most `MAX_TABS`; every URL goes through `check_url`, remote needs approval) |
+| `waitfor SELECTOR [MS]` | wait until the selector exists/visible (default 5000 ms, capped at `WAIT_LIMIT`) |
+| `waittext TEXT [MS]` | wait until the visible text appears (default 5000 ms, capped at `WAIT_LIMIT`) |
+| `idle [MS]` | wait for network idle (network quiet 500 ms; default timeout 5000 ms, capped at `WAIT_LIMIT`) |
+| `tab new URL` | open a tab with the given URL (at most `MAX_TABS = 8`; every URL goes through `check_url`) |
 | `tab switch N` / `tab N` | switch to tab N (1-based) |
 | `tab close [N]` | close tab N (default: the current one) |
+
+> **Note:** The `waitfor` step maps to Puppeteer's [`page.waitForSelector`](https://pptr.dev/api/puppeteer.page.waitforselector). See the official docs for full options (polling interval, hidden/visible states, timeout errors).
+
+The `a11y` field contains an accessibility snapshot (AXTree) with per-element stable IDs. Text-only models can
+operate on these ids directly:
+
+```
+a11y: [
+  {role: "button", name: "Sign in", id: "btn-sign-in", value: undefined, disabled: false, pressed: false},
+  {role: "checkbox", name: "Remember me", id: "chk-remember", checked: true, disabled: false}
+]
+```
+
+The `id` is a stable identifier (existing document id or a generated `goober-*` prefix) that survives reloads.
+
+Wait result fields:
+- `kind`: `"selector"` | `"text"` | `"idle"` (identifies the wait verb)
+- `target`: the selector or text waited for (for `idle`, the timeout in ms)
+- `ok`: `true` if the wait succeeded, `false` if it timed out
+- `ms`: elapsed milliseconds (actual time; capped at `wait_limit`)
 
 The result `digest` grows these optional fields; old `shot.js` output renders unchanged:
 
 ```
 url: string            final URL after redirects
 focused: {role,name,id?,value?,level?,flags…}   the focused element, a11y-shaped
-a11y: [{role,name,id?,value?,level?,checked?,selected?,expanded?,pressed?,disabled?,required?}]
+a11y: [{role,name,id?,value?,level?,gooberSelector?,checked?,selected?,expanded?,pressed?,disabled?,required?}]
 waits: [{kind,target,ok,ms}]    one row per wait step
 tabs:  [{title,url,active}]     tabs still open at the end (they are closed after the call)
 ```
 
 The text digest gains `final url:`, `focused:`, `NOTES:` (normalisation), `ACCESSIBILITY (…)` capped at
-`A11Y_LIMIT = 60` rows, `WAITS:` and `TABS (* = active):`, and keeps title, issues, console errors, failed
+`A11Y_LIMIT = 60` rows, `WAITS:` and `TABS (* = active):`, plus individual wait status lines, and keeps title, issues, console errors, failed
 requests, layout and visible text in their previous order. Tab URLs are checked with the same `check_url` used for
-the main target, so browser v2 adds no new remote reach.
+the main target, so browser v2 adds no new remote reach. Tab count is capped at `MAX_TABS` (8). Any step that reaches beyond the limit is dropped with a note.
 
 ### Web search: the VM's own SearXNG (#97) {#web-search}
 
