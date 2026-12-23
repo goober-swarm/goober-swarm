@@ -53,11 +53,11 @@ jobs:
           ! grep -E '^\[!\]' "$HOME/provision.log"
       - name: Every agent CLI starts on arm64
         run: |
-          failed=0
+          cd / && failed=0   # aiuser can't read the runner's own folder, and the Bun-based CLIs crash when they can't read theirs
           for bin in codex opencode copilot kilo grok vibe acli claude amp venice agy kiro-cli; do
             if out="$(sudo -u aiuser -H env PATH=/usr/bin:/bin:/usr/local/bin:/home/aiuser/.local/bin timeout 60 "$bin" --version 2>&1 </dev/null)"; then
               echo "ok    $bin: $(head -n1 <<<"$out")"
-            else echo "FAIL  $bin: $(tail -n3 <<<"$out")"; failed=1; fi
+            else echo "FAIL  $bin: $(tail -n25 <<<"$out")"; failed=1; fi
           done
           exit $failed
       - name: Start the swarm
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: This machine
         run: |
-          sw_vers; uname -m; /bin/bash --version | head -n1; sysctl hw.memsize hw.ncpu kern.hv_support; df -h /
+          sw_vers; uname -m; /bin/bash --version | head -n1; sysctl hw.memsize hw.ncpu; sysctl kern.hv_support || true; df -h /
       - name: The app and its installer
         run: |
           for f in vm.sh scripts/macos/launcher scripts/macos/install.sh; do /bin/bash -n "$f"; done
