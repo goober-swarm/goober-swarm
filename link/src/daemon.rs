@@ -143,7 +143,10 @@ impl ProtocolHandler for Verse {
                 json!({"t": "refused", "why": "not a friend of this swarm"})
             };
             if send.write_all(reply.to_string().as_bytes()).await.is_err() || send.finish().is_err() { break; }
-            if !friend && kind != "knock" && kind != "ping" { break; }
+            if !friend && kind != "knock" && kind != "ping" {
+                let _ = tokio::time::timeout(Duration::from_secs(5), send.stopped()).await;   // closing now would lose the reply
+                break;
+            }
         }
         Ok(())
     }

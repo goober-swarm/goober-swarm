@@ -125,7 +125,12 @@ impl Swarm {
         }
     }
 
-    fn friends(&mut self, ids: &[&str]) { self.say(json!({"t": "friends", "ids": ids})) }
+    /// Returns once the daemon knows: it takes lines in order, so it has read this one when it answers the next.
+    fn friends(&mut self, ids: &[&str]) {
+        self.say(json!({"t": "friends", "ids": ids}));
+        self.say(json!({"t": "resolve", "ref": "read", "a": ""}));
+        assert_eq!(self.told("resolved")["ref"], "read");
+    }
     fn send(&mut self, to: &str, body: Value, post: Option<&Value>) {
         let mut m = json!({"t": "send", "ref": "r", "to": to, "body": body});
         if let Some(p) = post { m["post"] = p.clone() }
@@ -156,7 +161,8 @@ fn two_swarms_meet_and_talk() {
 
     // a stranger is refused, and the orchestrator never hears of it
     b.send(&a.id, json!({"t": "say", "text": "psst"}), None);
-    assert_eq!(b.told("sent")["reply"]["t"], "refused");
+    let sent = b.told("sent");
+    assert_eq!(sent["reply"]["t"], "refused", "{sent}");
     assert!(!a.held.iter().any(|v| v["t"] == "msg"));
 
     // an invite by CORVAX address: found, and the knock gets through
