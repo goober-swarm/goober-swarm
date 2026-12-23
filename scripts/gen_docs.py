@@ -333,7 +333,7 @@ code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-s
 pre{background:var(--side);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;line-height:1.5}
 .layout{display:grid;grid-template-columns:290px 1fr;min-height:100vh}
 aside{background:var(--side);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow-y:auto;padding:18px 0}
-aside .brand{display:block;padding:0 20px 4px;font:700 18px ui-monospace,monospace;color:var(--blue)}
+aside .brand{display:flex;align-items:center;gap:8px;padding:0 20px 4px;font:700 18px ui-monospace,monospace;color:var(--blue)}
 aside .ver{padding:0 20px 12px;color:var(--dim);font-size:12px}
 aside input{margin:0 16px 12px;width:calc(100% - 32px);background:var(--panel);border:1px solid var(--line);color:var(--fg);
  border-radius:6px;padding:7px 10px;font:inherit;font-size:14px}
@@ -414,9 +414,11 @@ def page_html(stem, title, body, tocs, search_json):
     nxt = f"<a href='{PAGES[i+1][0]}.html'>{esc(PAGES[i+1][1])} →</a>" if i + 1 < len(PAGES) else "<span></span>"
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(title)} · Goober Swarm docs</title><style>{CSS}</style></head>
+<title>{esc(title)} · Goober Swarm docs</title>
+<link rel="icon" href="../favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="../icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png"><style>{CSS}</style></head>
 <body><div class="layout">
-<aside><a class="brand" href="index.html">GOOBER SWARM</a><div class="ver">documentation</div>
+<aside><a class="brand" href="index.html"><img src="../img/logo-dark-mark.png" width="28" height="28" alt="">GOOBER SWARM</a><div class="ver">documentation</div>
 <input id="q" type="search" placeholder="Search the docs…" aria-label="Search">
 <div id="results"></div><nav id="nav">{''.join(nav)}</nav></aside>
 <main><button id="menu" aria-label="Menu">☰ Menu</button>
