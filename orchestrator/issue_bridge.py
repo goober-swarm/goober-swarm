@@ -320,24 +320,10 @@ class IssueBridge:
                 f"that a person reviews and merges. Never push main.\n"
                 f"- Finish with: what changed, the commit SHA(s), what you tested, known limits, one next step.")
 
-    @property
-    def ownership_rng(self):
-        return self.rng
-
-    @ownership_rng.setter
-    def ownership_rng(self, value):
-        self.rng = value
-
     def _ownership_order(self):
-        """Ownership kinds for this pickup: the injected RNG's choice first, the other kind as fallback."""
-        rng = getattr(self, "rng", None) or random.Random()
-        try:
-            chosen = rng.choice(OWNERSHIP) if hasattr(rng, "choice") else rng(OWNERSHIP)
-        except TypeError:
-            chosen = rng()
-        if chosen not in OWNERSHIP:
-            chosen = OWNERSHIP[0]
-        return (chosen, next(label for label in OWNERSHIP if label != chosen))
+        """Ownership kinds for this pickup: a random kind first (self.rng, injectable for tests), the rest as fallback."""
+        chosen = self.rng.choice(OWNERSHIP)
+        return (chosen, *(label for label in OWNERSHIP if label != chosen))
 
     async def _pick_up(self) -> str:
         if self.state["started_today"] >= self.config["max_tasks_per_day"]: return "daily cap reached"
