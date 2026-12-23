@@ -32,3 +32,5 @@ jobs:
           key: link-test-${{ hashFiles('link/Cargo.lock') }}
       - name: Build and test goober-link
         run: cargo test --locked --manifest-path link/Cargo.toml
+      - name: Ten times in a row (temporary)
+        run: for i in $(seq 10); do cargo test --locked --manifest-path link/Cargo.toml --test two_daemons || exit 1; done
