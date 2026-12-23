@@ -67,7 +67,7 @@ WSL2 is a real Ubuntu userland on a Linux kernel, so most of the stack ports for
 wsl --install -d Ubuntu-24.04        # then, inside WSL:
 ./vm.sh deps && ./vm.sh check        # apt works; confirm /dev/kvm is readable
 ./vm.sh build                        # timed: must stay in the normal 20-60 min range, not TCG-slow
-./vm.sh up                           # GOOBER_HEADLESS=1; then open http://127.0.0.1:5700 from Windows
+./vm.sh up                           # no window; then open http://127.0.0.1:5700 from Windows
 ```
 
 If the spike passes, the deliverable is not an AppImage (Windows has no AppImage runtime) but a small zip +
