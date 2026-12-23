@@ -1,14 +1,16 @@
-"""Issue -> task bridge: the swarm picks up work from GitHub Project #3 (issue #14, H3/H6/H7).
+"""Issue -> task bridge: the swarm picks up work from a GitHub Project board (issue #14, H3/H6/H7).
 
-The project's Status field is the queue; `goober` and `prospect` labels describe ownership, not workflow. The bridge
-claims Ready work, comments its outcome and pushed commit(s), and moves completed work to In review or blockers to
-Blocked. Project number 0 retains the legacy label-driven queue. After each gated push (selfdev ledger) it watches
+The project's Status field is the queue; the configured owner labels (default `goober` and `prospect`) describe
+ownership, not workflow. The bridge claims Ready work, comments its outcome and pushed commit(s), and moves completed
+work to In review or blockers to Blocked. Project number 0 retains the legacy label-driven queue. After each gated push (selfdev ledger) it watches
 the commit's CI run; a red run is reverted with `git revert` (a new commit, never a force-push). Commits that reached
 `main` without the gate are watched too, but never reverted automatically. Events also go to `notify` (Telegram), if set.
 Switching on runs a preflight and is refused, with the reasons, unless every check passes.
 
 Safety: disabled by default; one issue at a time; daily cap; per-task time limit; kill switch (disable) stops picking up
-work and cancels the running bridge task. `human-led` issues are never taken. Config: ~/.config/goober/issue_bridge.json.
+work and cancels the running bridge task. Issues with the configured skip label (`human-led` by default) are never
+taken. Config: ~/.config/goober/issue_bridge.json (#238: owner labels, skip label, Status columns and legacy labels
+are settings too).
 Nothing here stores credentials: GitHub access is the VM's signed-in `gh`.
 """
 import asyncio, json, os, random, subprocess, time
@@ -18,14 +20,23 @@ from typing import Callable, List, Optional, Tuple
 import selfdev
 import project_board
 
-READY, PROGRESS, DONE, BLOCKED, HUMAN = "goober:ready", "goober:in-progress", "goober:done", "goober:blocked", "human-led"
 WRITERS = ("admin", "maintain", "write")
-OWNERSHIP = ("goober", "prospect")
+# Defaults for the bridge settings (#238): any repository, Project board, labels and columns can be configured.
+OWNER_LABELS = ["goober", "prospect"]   # ordered: implementation/agent-owned first, research-only second
+SKIP_LABEL = "human-led"                # issues carrying it are never taken or reviewed
+STATUS_COLUMNS = {"ready": "Ready", "in_progress": "In progress", "in_review": "In review",
+                  "blocked": "Blocked", "done": "Done"}
+LEGACY_STATUS_LABELS = {"ready": "goober:ready", "in_progress": "goober:in-progress",
+                        "done": "goober:done", "blocked": "goober:blocked"}   # project_number 0 mode
+# A finished task waits in in_review for a person, so its legacy label moves there too (as before #238).
+LEGACY_COLUMNS = {"ready": "ready", "in_progress": "in_progress", "done": "in_review", "blocked": "blocked"}
 CONFIG_DIR = Path(os.environ.get("GOOBER_BRIDGE_DIR", str(Path.home() / ".config" / "goober")))
 DEFAULTS = {"enabled": False, "poll_seconds": 300, "max_tasks_per_day": 3,
             "max_task_minutes": 120, "ci_wait_minutes": 45, "review": True, "auto_revert": True,
             "project_owner": "goober-swarm", "project_number": 3,
-            "target_repos": [selfdev.SELF_REPO]}
+            "target_repos": [selfdev.SELF_REPO],
+            "owner_labels": list(OWNER_LABELS), "skip_label": SKIP_LABEL,
+            "status_columns": dict(STATUS_COLUMNS), "legacy_status_labels": dict(LEGACY_STATUS_LABELS)}
 LIMITS = {"poll_seconds": (60, 3600), "max_tasks_per_day": (0, 20), "max_task_minutes": (10, 480),
           "ci_wait_minutes": (5, 240)}
 FOOTER = "\n\n---\n_Goober Swarm issue bridge (issue #14)._"
@@ -102,6 +113,36 @@ class IssueBridge:
                                 {"active": None, "day": "", "started_today": 0, "watch": [], "seen_heads": [], "unclaim": [],
                                  "triage": 0, "watch_since": 0.0, "preflight": None, "history": [], "last_tick": 0.0, "last_error": "", "reviewed": []})
 
+    # ------------------------------------------------------------ settings (#238)
+    @property
+    def owners(self) -> List[str]:
+        """Owner labels in order: implementation/agent-owned first, research-only second."""
+        return self.config["owner_labels"]
+
+    @property
+    def research_label(self) -> str: return self.config["owner_labels"][1]
+
+    @property
+    def skip_label(self) -> str: return self.config["skip_label"]
+
+    @property
+    def columns(self) -> dict: return self.config["status_columns"]
+
+    @property
+    def legacy(self) -> dict: return self.config["legacy_status_labels"]
+
+    @property
+    def ready_label(self) -> str: return self.config["legacy_status_labels"]["ready"]
+
+    @property
+    def progress_label(self) -> str: return self.config["legacy_status_labels"]["in_progress"]
+
+    @property
+    def done_label(self) -> str: return self.config["legacy_status_labels"]["done"]
+
+    @property
+    def blocked_label(self) -> str: return self.config["legacy_status_labels"]["blocked"]
+
     # ------------------------------------------------------------ persistence
     def _load(self, name: str, defaults: dict) -> dict:
         out = json.loads(json.dumps(defaults))
@@ -170,6 +211,26 @@ class IssueBridge:
             elif k == "project_owner":
                 if not isinstance(v, str) or not v.strip():
                     raise ValueError("project_owner must be a non-empty string")
+            elif k == "owner_labels":
+                if not isinstance(v, (list, tuple)) or len(v) != 2 or any(
+                        not isinstance(x, str) or not x.strip() for x in v):
+                    raise ValueError("owner_labels must be exactly two labels: [implementation, research]")
+                v = [x.strip() for x in v]
+                if v[0] == v[1]:
+                    raise ValueError("owner_labels must be two different labels")
+            elif k == "skip_label":
+                if not isinstance(v, str) or not v.strip():
+                    raise ValueError("skip_label must be a non-empty label name")
+                v = v.strip()
+            elif k in ("status_columns", "legacy_status_labels"):
+                required = STATUS_COLUMNS if k == "status_columns" else LEGACY_STATUS_LABELS
+                if not isinstance(v, dict) or set(v) != set(required):
+                    raise ValueError(f"{k} must map exactly {', '.join(sorted(required))}")
+                if any(not isinstance(x, str) or not x.strip() for x in v.values()):
+                    raise ValueError(f"{k} values must be non-empty names")
+                if len({x.strip() for x in v.values()}) != len(required):
+                    raise ValueError(f"{k} values must be different")
+                v = {key: x.strip() for key, x in v.items()}
             elif k == "project_number":
                 if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000:
                     raise ValueError("project_number must be an integer from 0 to 1000")
@@ -242,11 +303,12 @@ class IssueBridge:
         await self._api("POST", f"repos/{target}/issues/{n}/comments", {"body": text + FOOTER})
 
     async def _relabel(self, n: int, remove: List[str], add: List[str], repo: str = ""):
+        """Record an outcome: a Project Status move in board mode, status labels in legacy label mode."""
         target_repo = repo or self._active_repo()
         if self.config["project_number"]:
-            target = {READY: "Ready", PROGRESS: "In progress", DONE: "In review", BLOCKED: "Blocked"}
-            status = next((target[label] for label in add if label in target), None)
-            if status is not None and not await asyncio.to_thread(self.board.move, n, status, target_repo):
+            slot = next((slot for slot, name in self.legacy.items() if name in add), "")
+            status = self.columns.get(LEGACY_COLUMNS.get(slot, ""), "")
+            if status and not await asyncio.to_thread(self.board.move, n, status, target_repo):
                 raise RuntimeError(f"could not move issue #{n} to Project Status {status}")
             return
         r = target_repo
@@ -261,7 +323,7 @@ class IssueBridge:
         if not ok or not isinstance(events, list): return False
         who = ""
         for e in events:
-            if isinstance(e, dict) and e.get("event") == "labeled" and (e.get("label") or {}).get("name") == READY:
+            if isinstance(e, dict) and e.get("event") == "labeled" and (e.get("label") or {}).get("name") == self.ready_label:
                 who = (e.get("actor") or {}).get("login", "")
         if not who: return False
         ok, perm = await self._api("GET", f"repos/{r}/collaborators/{who}/permission")
@@ -276,7 +338,7 @@ class IssueBridge:
             while self.state["unclaim"]:            # issues whose task the kill switch stopped
                 pending = self.state["unclaim"].pop(0)
                 repo, n = (pending.get("repo", self.repo), pending["issue"]) if isinstance(pending, dict) else (self.repo, pending)
-                await self._relabel(n, [PROGRESS], [BLOCKED], repo=repo)
+                await self._relabel(n, [self.progress_label], [self.blocked_label], repo=repo)
                 await self._comment(n, "Stopped: the issue bridge was switched off while this was in progress. "
                                        "Any already-pushed branch remains available for review. Re-enable the issue when ready.", repo=repo)
             if not self.config["enabled"]: return "disabled"
@@ -294,8 +356,9 @@ class IssueBridge:
         repo = repo or self.repo
         n, title, body = issue["number"], issue.get("title", ""), (issue.get("body") or "")[:6000]
         labels = {(label or {}).get("name") for label in issue.get("labels") or []}
-        if (owner_label or ("prospect" if "prospect" in labels else "goober")) == "prospect":
-            return (f"GitHub prospect issue #{n} in {repo}: {title}\n\n{body}\n\n"
+        owner_label = owner_label or (self.research_label if self.research_label in labels else self.owners[0])
+        if owner_label == self.research_label:
+            return (f"GitHub {owner_label} issue #{n} in {repo}: {title}\n\n{body}\n\n"
                     f"---\nResearch this provider prospect; do not treat it as an implementation task. Verify each claim using "
                     f"primary sources, cite the source URLs, and document evidence, uncertainty, and conclusions in the "
                     f"requested repository document. Never run live provider probes, use private credentials, or spend "
@@ -322,8 +385,9 @@ class IssueBridge:
 
     def _ownership_order(self):
         """Ownership kinds for this pickup: a random kind first (self.rng, injectable for tests), the rest as fallback."""
-        chosen = self.rng.choice(OWNERSHIP)
-        return (chosen, *(label for label in OWNERSHIP if label != chosen))
+        owners = list(self.owners)
+        chosen = self.rng.choice(owners)
+        return (chosen, *(label for label in owners if label != chosen))
 
     async def _pick_up(self) -> str:
         if self.state["started_today"] >= self.config["max_tasks_per_day"]: return "daily cap reached"
@@ -335,7 +399,7 @@ class IssueBridge:
                 self.state["last_error"] = f"{type(e).__name__}: {str(e)[:200]}"
                 return "project queue error"
             in_review = {f"{getattr(item, 'repo', '') or self.repo}#{item.issue}"
-                          for item in items.values() if item.status == "In review"}
+                          for item in items.values() if item.status == self.columns["in_review"]}
             reviewed = self.state.get("reviewed")
             if not isinstance(reviewed, list): reviewed = []
             def reviewed_key(value):
@@ -345,7 +409,7 @@ class IssueBridge:
             reviewed_keys = {reviewed_key(value) for value in reviewed}
             self.state["reviewed"] = [value for value in reviewed if reviewed_key(value) in in_review]
 
-            # Board order is Project #3's manual Ready-column position: ProjectBoard.load keeps
+            # Board order is the Project's manual ready-column position: ProjectBoard.load keeps
             # GitHub's returned order in the dict, and the top of the column goes first. The RNG
             # picks an ownership kind for this pickup; its first Ready card in board order wins,
             # falling back to the other kind's first Ready card when it has none eligible.
@@ -356,8 +420,8 @@ class IssueBridge:
                         seen.add(id(entry)); ordered.append(entry)
             for item in ordered:
                 names = set(item.labels)
-                if (item.state != "OPEN" or item.status != "Ready" or HUMAN in names or
-                        not names.intersection(OWNERSHIP)):
+                if (item.state != "OPEN" or item.status != self.columns["ready"] or self.skip_label in names or
+                        not names.intersection(self.owners)):
                     continue
                 target_repo = getattr(item, "repo", "") or r
                 ok, issue = await self._api("GET", f"repos/{target_repo}/issues/{item.issue}")
@@ -367,20 +431,21 @@ class IssueBridge:
                 if not isinstance(issue, dict) or issue.get("state", "open") != "open" or "pull_request" in issue:
                     continue
                 current_labels = {(label or {}).get("name") for label in issue.get("labels") or []}
-                if HUMAN in current_labels or not current_labels.intersection(OWNERSHIP):
+                if self.skip_label in current_labels or not current_labels.intersection(self.owners):
                     continue
-                owner_label = next(label for label in OWNERSHIP if label in names)
+                owner_label = next(label for label in self.owners if label in names)
                 result = await self._start(issue, owner_label=owner_label, repo=target_repo)
                 if not result.startswith("claim lost"):
                     return result
 
             if self.config["review"]:
                 reviewed = {reviewed_key(value) for value in self.state["reviewed"]}
-                for item in items.values():   # board order, like Ready above
+                for item in items.values():   # board order, like the ready column above
                     names = set(item.labels)
                     item_repo = getattr(item, "repo", "") or self.repo
-                    if (item.state != "OPEN" or item.status != "In review" or HUMAN in names or
-                            not names.intersection(OWNERSHIP) or f"{item_repo}#{item.issue}" in reviewed):
+                    if (item.state != "OPEN" or item.status != self.columns["in_review"] or
+                            self.skip_label in names or not names.intersection(self.owners) or
+                            f"{item_repo}#{item.issue}" in reviewed):
                         continue
                     target_repo = getattr(item, "repo", "") or r
                     ok, issue = await self._api("GET", f"repos/{target_repo}/issues/{item.issue}")
@@ -390,22 +455,22 @@ class IssueBridge:
                     if not isinstance(issue, dict) or issue.get("state", "open") != "open" or "pull_request" in issue:
                         continue
                     current_labels = {(label or {}).get("name") for label in issue.get("labels") or []}
-                    if HUMAN in current_labels or not current_labels.intersection(OWNERSHIP):
+                    if self.skip_label in current_labels or not current_labels.intersection(self.owners):
                         continue
-                    owner_label = next(label for label in OWNERSHIP if label in names)
+                    owner_label = next(label for label in self.owners if label in names)
                     result = await self._start(issue, kind="review", owner_label=owner_label, repo=target_repo)
                     if not result.startswith("claim lost"):
                         return result
             return "nothing ready"
 
-        ok, issues = await self._api("GET", f"repos/{r}/issues?state=open&labels={READY}&sort=created&direction=asc"
-                                            f"&per_page=30")
+        ok, issues = await self._api("GET", f"repos/{r}/issues?state=open&labels={self.ready_label}&sort=created"
+                                            f"&direction=asc&per_page=30")
         if not ok:
             self.state["last_error"] = str(issues)[:200]
             return "github error"
         for issue in issues if isinstance(issues, list) else []:
             names = {(lb or {}).get("name") for lb in issue.get("labels") or []}
-            if "pull_request" in issue or HUMAN in names or PROGRESS in names: continue
+            if "pull_request" in issue or self.skip_label in names or self.progress_label in names: continue
             if not await self._labelled_by_writer(issue["number"]): continue
             return await self._start(issue)
         return "nothing ready"
@@ -421,17 +486,17 @@ class IssueBridge:
             items = await asyncio.to_thread(self.board.load)
             item = items.get((repo.lower(), n)) if self.board.multi_repo else items.get(n)
             labels = set(item.labels) if item else set()
-            expected_status = "Ready" if kind == "work" else "In review"
-            if (item is None or item.state != "OPEN" or item.status != expected_status or HUMAN in labels or
-                    not labels.intersection(OWNERSHIP)):
+            expected_status = self.columns["ready"] if kind == "work" else self.columns["in_review"]
+            if (item is None or item.state != "OPEN" or item.status != expected_status or self.skip_label in labels or
+                    not labels.intersection(self.owners)):
                 return f"claim lost #{n}"
-            owner_label = next(label for label in OWNERSHIP if label in labels)
-            await self._relabel(n, [READY], [PROGRESS], repo=repo)
+            owner_label = next(label for label in self.owners if label in labels)
+            await self._relabel(n, [self.ready_label], [self.progress_label], repo=repo)
         if kind == "review":
             goal = (f"Review the {owner_label} issue #{n} in {repo}: {issue.get('title', '')}\n\n"
                     f"{(issue.get('body') or '')[:6000]}\n\n"
-                    f"For goober work, inspect the code, tests, and linked pull request. For prospect work, check the "
-                    f"evidence, primary-source URLs, claims, and conclusions. Do not edit, commit, or push anything. "
+                    f"For implementation work, inspect the code, tests, and linked pull request. For research work, "
+                    f"check the evidence, primary-source URLs, claims, and conclusions. Do not edit, commit, or push anything. "
                     f"Report concrete findings with file/line or source URL, or say it looks right.")
         else:
             goal = self._goal(issue, owner_label=owner_label, repo=repo)
@@ -439,7 +504,9 @@ class IssueBridge:
             tid = await self.swarm.submit_task(goal, free_only=True, source=f"{'review' if kind == 'review' else 'issue'} #{n}",
                                                limits={"turns": 80}, repo=repo)   # one issue = a small change (#117)
         except Exception:
-            if project_mode: await self._relabel(n, [PROGRESS], [READY if kind == "work" else DONE], repo=repo)
+            if project_mode:
+                await self._relabel(n, [self.progress_label],
+                                    [self.ready_label if kind == "work" else self.done_label], repo=repo)
             raise
         active = {"issue": n, "repo": repo, "task": tid, "started": time.time(), "title": issue.get("title", "")[:120]}
         if project_mode:
@@ -447,7 +514,7 @@ class IssueBridge:
         self.state["active"] = active
         self.state["started_today"] += 1
         self._log("started", issue=n, repo=repo, task=tid, kind=kind)
-        if not project_mode: await self._relabel(n, [READY], [PROGRESS], repo=repo)
+        if not project_mode: await self._relabel(n, [self.ready_label], [self.progress_label], repo=repo)
         task_type = "review" if kind == "review" else "work"
         await self._comment(n, f"Picked up by the swarm as a {task_type} task `{tid}` (free Goobers only). The work is tracked in "
                                f"Project Status In progress; I'll link its result here.", repo=repo)
@@ -463,31 +530,31 @@ class IssueBridge:
         if t and t.get("status") in ("RUNNING", "PAUSED"):
             if time.time() - a["started"] > self.config["max_task_minutes"] * 60:
                 self.swarm.cancel_task(a["task"])
-                return await self._close(BLOCKED, f"Stopped: the task ran longer than {self.config['max_task_minutes']} "
+                return await self._close(self.blocked_label, f"Stopped: the task ran longer than {self.config['max_task_minutes']} "
                                                   f"minutes (the bridge's limit).")
             return "working"
         pushes = self._pushes_for(a["task"], a["started"])
         status, result = (t or {}).get("status", "GONE"), ((t or {}).get("result") or "").strip()[:3000]
         if a.get("kind") == "review":
-            return await self._close(DONE, f"Review finished ({status}).\n\n{result or '(no findings reported)'}")
-        if a.get("project") and a.get("owner_label") == "prospect":
+            return await self._close(self.done_label, f"Review finished ({status}).\n\n{result or '(no findings reported)'}")
+        if a.get("project") and a.get("owner_label") == self.research_label:
             links = sorted({e.get("pr") or e.get("branch") for e in pushes if _on_branch(e)})
             extra = f"\n\nPull request: {', '.join(links)}" if links else ""
-            return await self._close(DONE, f"Research finished ({status}).{extra}\n\n"
+            return await self._close(self.done_label, f"Research finished ({status}).{extra}\n\n"
                                            f"{result or '(no findings reported)'}")
         if prs := [e for e in pushes if _on_branch(e)]:
             links = sorted({e.get("pr") or e.get("branch") for e in prs})
-            return await self._close(DONE, f"Pull request for review: {', '.join(links)} (its commits passed the "
+            return await self._close(self.done_label, f"Pull request for review: {', '.join(links)} (its commits passed the "
                                            f"pre-push gate; a person merges it).\n\n**Result ({status}):**\n"
                                            f"{result or '(no summary)'}")
         if pushes:
             shas = ", ".join(f"`{c[:10]}`" for e in pushes for c in e.get("commits", []))
             for e in pushes: self._watch(e, a["issue"])
-            return await self._close(DONE, f"Landed on `main`: {shas} (passed the pre-push gate). CI is being "
+            return await self._close(self.done_label, f"Landed on `main`: {shas} (passed the pre-push gate). CI is being "
                                            f"watched; a red run is reverted automatically.\n\n**Result ({status}):**\n"
                                            f"{result or '(no summary)'}",
                                      review=[c for e in pushes for c in e.get("commits") or [e["head"]]])
-        return await self._close(BLOCKED, f"The task ended **{status}** without a commit pushed for review (no pull request).\n\n"
+        return await self._close(self.blocked_label, f"The task ended **{status}** without a commit pushed for review (no pull request).\n\n"
                                           f"{result or '(no summary)'}")
 
     async def _close(self, label: str, text: str, review: List[str] = ()) -> str:
@@ -495,8 +562,8 @@ class IssueBridge:
         n = a["issue"]
         repo = a.get("repo", self.repo)
         self._log("finished", issue=n, repo=repo, task=a["task"], outcome=label)
-        await self._relabel(n, [PROGRESS], [label], repo=repo)
-        if a.get("project") and a.get("kind") == "review" and label == DONE:
+        await self._relabel(n, [self.progress_label], [label], repo=repo)
+        if a.get("project") and a.get("kind") == "review" and label == self.done_label:
             reviewed = self.state.get("reviewed")
             if not isinstance(reviewed, list): reviewed = []
             repo = a.get("repo", self.repo)
@@ -597,20 +664,20 @@ class IssueBridge:
             msg += " Auto-revert is off: a person needs to fix or revert it."
         self._log("red", sha=sha[:12], issue=n, gated=gated)
         if n:
-            await self._relabel(n, [DONE, PROGRESS], [BLOCKED])
+            await self._relabel(n, [self.done_label, self.progress_label], [self.blocked_label])
             await self._comment(n, msg)
         if "[REVERT OK]" not in msg: await self._triage(msg)     # still red: people need to know
         await self._say(msg + (f" (#{n})" if n else ""))
 
     async def _triage(self, text: str):
-        """Report on the one open `human-led` triage issue, opening it if there is none."""
+        """Report on the one open skip-label (human-led by default) triage issue, opening it if there is none."""
         r, n = self.repo, self.state.get("triage") or 0
         if n:
             ok, iss = await self._api("GET", f"repos/{r}/issues/{n}")
             if not ok or not isinstance(iss, dict) or iss.get("state") != "open": n = 0
         if not n:
             ok, iss = await self._api("POST", f"repos/{r}/issues", {"title": TRIAGE_TITLE, "body": TRIAGE_BODY + FOOTER,
-                                                                  "labels": [HUMAN]})
+                                                                  "labels": [self.skip_label]})
             n = iss.get("number", 0) if ok and isinstance(iss, dict) else 0
             self.state["triage"] = n
         if n: await self._comment(n, text)

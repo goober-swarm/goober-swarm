@@ -164,6 +164,52 @@ class ProjectBoardTests(unittest.TestCase):
         self.assertEqual(items[("other/repo", 11)].status, "In progress")
         self.assertEqual(items[("goober-swarm/goober-swarm", 11)].status, "Ready")
 
+    def test_a_user_owned_project_falls_back_from_organization_to_user(self):
+        """#238: organization(login:) returns null for a user account; user(login:) is tried next."""
+        class UserOwnedGH(FakeGH):
+            def __init__(self):
+                super().__init__()
+                self.roots = []
+
+            def graphql(self, query, variables):
+                self.roots.append("user" if "user(login:" in query else "organization")
+                self.calls.append((query, dict(variables)))
+                if "mutation" in query:
+                    return True, {"data": {"updateProjectV2ItemFieldValue": {
+                        "projectV2Item": {"id": self.mutation_item_id}}}}
+                project = {
+                    "id": "project-7",
+                    "viewerCanUpdate": True,
+                    "fields": {"nodes": [{
+                        "id": "field-status", "name": "Status",
+                        "options": [{"id": "todo-id", "name": "Todo"},
+                                    {"id": "doing-id", "name": "Doing"}],
+                    }]},
+                    "items": {"nodes": [
+                        {"id": "item-11", "content": self.content(11),
+                         "fieldValues": {"nodes": [{"name": "Todo", "field": {"id": "field-status"}}]}},
+                    ], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+                }
+                if "organization(login:" in query:
+                    return True, {"data": {"organization": None}}   # a user login has no organization
+                return True, {"data": {"user": {"projectV2": project}}}
+
+        gh = UserOwnedGH()
+        board = project_board.ProjectBoard(gh, owner="alice", number=7)
+        items = board.load()
+        self.assertEqual(gh.roots, ["organization", "user"])   # the org root is tried first
+        self.assertEqual(set(items), {11})
+        self.assertEqual(board.project_id, "project-7")
+        self.assertEqual(board.status_options, {"Todo": "todo-id", "Doing": "doing-id"})
+        self.assertTrue(board.move(11, "Doing"))
+        self.assertEqual(items[11].status, "Doing")
+
+    def test_an_organization_owned_project_never_queries_the_user_root(self):
+        self.board.load()
+        self.assertTrue(self.gh.calls)
+        self.assertTrue(all("organization(login:" in query and "user(login:" not in query
+                            for query, _ in self.gh.calls))
+
 
 if __name__ == "__main__":
     unittest.main()
