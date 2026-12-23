@@ -667,6 +667,41 @@ def _log_cause(line: str) -> str:
     return _sanitize_log(json.dumps(kept_obj, ensure_ascii=False)) if kept_obj else ""
 
 
+OC_QUOTA_POLL = 15   # seconds: how often a silent OpenCode turn looks in OpenCode's log for a quota error (#302)
+
+
+def oc_log_snapshot(log_dir: Optional[Path] = None) -> Dict[str, int]:
+    """The size of each OpenCode log file now, so a later look reads only what this turn added."""
+    d = Path(log_dir) if log_dir else OC_LOG_DIR
+    try: return {str(p): p.stat().st_size for p in d.iterdir() if p.is_file() and p.suffix == ".log"}
+    except OSError: return {}
+
+
+def oc_log_rate(snapshot: Dict[str, int], keys, log_dir: Optional[Path] = None) -> str:
+    """A rate-limit or used-up-quota error that OpenCode logged since `snapshot` for one of `keys` (this turn's session
+    id or model), sanitized, or ''. OpenCode retries these quietly, so the turn itself only goes silent, and the
+    orchestrator used to call it a TIMEOUT and burn the next Goober's quota the same way (#302)."""
+    keys = [k for k in keys if k]
+    if not keys: return ""
+    d = Path(log_dir) if log_dir else OC_LOG_DIR
+    try: files = [p for p in d.iterdir() if p.is_file() and p.suffix == ".log"]
+    except OSError: return ""
+    for p in files:
+        start = snapshot.get(str(p), 0)
+        try:
+            if p.stat().st_size <= start: continue
+            with p.open("rb") as f:
+                f.seek(max(start, p.stat().st_size - _OC_LOG_MAX_BYTES))
+                text = f.read(_OC_LOG_MAX_BYTES).decode("utf-8", "replace")
+        except OSError:
+            continue
+        for ln in reversed(text.splitlines()):
+            low = ln.lower()
+            if any(k in ln for k in keys) and any(pat in low for pat in RATE_PATTERNS):
+                return _sanitize_log(ln)
+    return ""
+
+
 def oc_log_cause(ref: str, log_dir: Optional[Path] = None) -> str:
     """What OpenCode itself logged for `ref`, sanitized, or ''. Reads local files only: never probes the server."""
     if not ref: return ""
@@ -869,6 +904,23 @@ class AgentManager:
         texts: List[str] = []
         errs: List[str] = []
         stats: dict = {}
+        log_from = oc_log_snapshot()   # taken before the request: only this turn's log lines count
+        quota = {"why": ""}
+
+        def _quota_keys():   # this turn's session id once it has one, and the model id (OpenCode logs both)
+            return [a.conversation_id, model, model.split("/", 1)[-1]]
+
+        async def _watch_quota():
+            # OpenCode retries a rate limit or a used-up quota without saying anything. While the turn is silent,
+            # look in its log; on such an error end the turn as RATE now instead of waiting out the idle timeout.
+            while p.returncode is None:
+                await asyncio.sleep(OC_QUOTA_POLL)
+                if time.time() - a.last_activity < OC_QUOTA_POLL: continue   # it is talking
+                why = await asyncio.to_thread(oc_log_rate, log_from, _quota_keys())
+                if why:
+                    quota["why"] = why
+                    self._kill(p)
+                    return
 
         async def _stdout():
             while line := await p.stdout.readline():
@@ -897,15 +949,20 @@ class AgentManager:
                 txt = line.decode("utf-8", "replace")
                 errs.append(txt)
                 a.push_bytes(b"\x1b[31m" + _crlf(txt) + b"\x1b[0m")
+        watcher = asyncio.ensure_future(_watch_quota())
         try:
             await self._while_active(a, asyncio.gather(_stdout(), _stderr(), p.wait()), timeout, timeout * HARD_FACTOR)
         except asyncio.TimeoutError:
             self._kill(p)
+            why = quota["why"] or await asyncio.to_thread(oc_log_rate, log_from, _quota_keys())
+            if why: return "RATE", self._quota_out(why)
             if a.conversation_id:   # a grown session is the usual reason free models stall: start fresh next turn
                 self._save_conversation(a, "")
             return "TIMEOUT", "".join(texts).strip()   # what it wrote before the cut: complete tags are salvaged
         finally:
             a.proc = None
+            watcher.cancel()
+        if quota["why"]: return "RATE", self._quota_out(quota["why"])
         tok = stats.get("tokens") or {}
         a.push_bytes("\x1b[90m[{} · exit {} · {} tok in / {} out · cost {}]\x1b[0m\r\n".format(
             model, p.returncode, tok.get("input", "?"), tok.get("output", "?"), stats.get("cost", "?")).encode())
@@ -921,6 +978,12 @@ class AgentManager:
         return classify(1, err), err
 
     # ---------- env / secrets ----------
+    @staticmethod
+    def _quota_out(why: str) -> str:
+        """The turn's output for a quota error found in OpenCode's log: names it as a rate limit for classify()/
+        reset_secs() and keeps the provider's own words (they may say when it resets)."""
+        return f"OpenCode logged a rate limit or used-up quota (it retries quietly, so the turn went silent): {why}"
+
     def _migrate_env(self):
         old = Path(self.ws_dir) / ".env"
         if old.exists() and not ENV_FILE.exists():
