@@ -54,6 +54,14 @@ class TestInvites(TwoSwarms):
         self.assertEqual(self.ann.s["friends"][self.bob.id]["cx"], self.bob.daemon.cx)
         self.assertEqual(self.bob.s["friends"][self.ann.id]["cx"], self.ann.daemon.cx)
 
+    async def test_the_daemon_learns_what_addresses_friends_say_they_have(self):
+        self.bob.verse.me["cx"] = None                  # no anchor answered yet, so it can't say
+        await self.befriend()
+        self.assertEqual(self.ann.daemon.claims, {})
+        self.bob.verse.me["cx"] = self.bob.daemon.cx
+        await self.bob.verse.send(self.ann.id, self.bob.verse._hi())
+        await until(lambda: self.ann.daemon.claims == {self.bob.id: self.bob.daemon.cx})
+
     async def test_endpoint_link(self):
         self.ann.verse.me["cx"] = None        # no anchor answered yet: the invite carries the ticket
         self.assertIn(f"#{self.ann.daemon.ticket}.", await self.check_invite())

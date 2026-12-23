@@ -34,7 +34,7 @@ pub struct Post {
 }
 
 /// A message that arrived by post, from a verified swarm (iroh ID).
-pub struct Arrived { pub from: PublicKey, pub body: Value }
+pub struct Arrived { pub from: PublicKey, pub address: String, pub body: Value }
 
 impl Post {
     /// Start: join the anchors, publish our Beacon (with g and b), listen to our inboxes. Arrivals go to `tell`.
@@ -63,7 +63,7 @@ impl Post {
                 let whole = if let Some(m) = body.get("m") { Some(m.clone()) } else if let Some(p) = body.get("p") {
                     reassemble(&mut parts, &from, p)
                 } else { None };
-                if let Some(b) = whole { tell(Arrived { from: sender, body: b }) }
+                if let Some(b) = whole { tell(Arrived { from: sender, address: from, body: b }) }
             }
         });
         let p = peer.clone();
@@ -105,16 +105,16 @@ impl Post {
         }).await?
     }
 
-    /// An invite address: the iroh ID and CORVAX x key behind it (from its Beacon, with the bind checked).
-    pub async fn resolve(&self, address: &str) -> Result<(PublicKey, String)> {
+    /// The iroh ID and CORVAX x key behind an address (from its Beacon, with the bind checked). None: no record found.
+    pub async fn resolve(&self, address: &str) -> Result<Option<(PublicKey, String)>> {
         let peer = self.peer.clone();
         let a = address.to_string();
-        let b = tokio::task::spawn_blocking(move || peer.resolve(&a)).await?.ok_or_else(|| anyhow!("no record for that address (yet)"))?;
+        let Some(b) = tokio::task::spawn_blocking(move || peer.resolve(&a)).await? else { return Ok(None) };
         let g = b.field("g").first().cloned().unwrap_or_default();
         let sig = b.field("b").first().cloned().unwrap_or_default();
         let id = verify_bind(address, &json!({"g": g, "b": sig})).ok_or_else(|| anyhow!("that address isn't a Goober Swarm"))?;
         let x = b.x_pub().ok_or_else(|| anyhow!("record has no x key"))?;
-        Ok((id, hex(&x)))
+        Ok(Some((id, hex(&x))))
     }
 }
 

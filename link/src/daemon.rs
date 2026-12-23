@@ -18,8 +18,9 @@
 //!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
 //!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
-//!   orchestrator -> daemon: {"t":"friends","ids":[...]} (friends, plus swarms we asked to join)
-//!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID or ticket,"body","post"?:{"a","x"}}
+//!   msg, peer and sent also carry "a", that swarm's CORVAX address, once its signature is checked (book.rs).
+//!   orchestrator -> daemon: {"t":"friends","ids":[...],"cx"?:{ID:{"a","x"}}} (friends, plus swarms we asked to join; cx: the CORVAX addresses they say they have)
+//!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID, ticket or CORVAX address,"body","post"?:{"a","x"}}
 //!                           | {"t":"resolve","ref","a"} (an invite's CORVAX address -> iroh ID and x key)
 //!                           | {"t":"plaza","on"} | {"t":"plaza_say","ref","body"}
 use std::{
@@ -32,14 +33,14 @@ use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
 use iroh::{PublicKey, SecretKey};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, Notify};
 use tokio::net::UnixStream;
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 /// Longest line either side accepts: messages are at most 256 KiB of JSON (matches the orchestrator's MAX_LINE).
 const MAX_LINE: usize = 1024 * 1024;
 
-use crate::{corvax::Corvax, devices::Devices, net::{self, Answer, Links, Target}, plaza::Plaza, post::{Arrived, Post}};
+use crate::{book::Book, corvax::Corvax, devices::Devices, net::{self, Answer, Links, Target}, plaza::Plaza, post::{Arrived, Post}};
 
 const PING_EVERY: Duration = Duration::from_secs(30);
 const KNOCKS_PER_MIN: usize = 10;
@@ -50,6 +51,10 @@ struct Shared {
     /// The orchestrator has told us who our friends are. Until then nobody can be judged: post waits, and a swarm that
     /// connects gets no answer, so it leaves its message in our post box.
     ready: watch::Sender<bool>,
+    /// CORVAX addresses: std's mutex, never held across an await.
+    book: std::sync::Mutex<Book>,
+    /// Something about friends changed: look at them again now.
+    look: Notify,
     to_orch: mpsc::UnboundedSender<String>,
     knocks: Mutex<Vec<Instant>>,
     verdicts: Mutex<HashMap<u64, oneshot::Sender<Value>>>,   // knocks waiting for the orchestrator's answer
@@ -62,12 +67,47 @@ struct Shared {
 impl Shared {
     fn tell(&self, v: Value) { let _ = self.to_orch.send(v.to_string()); }
 
+    /// Add a swarm's CORVAX address to what we say about it, once it is proven.
+    fn with_address(&self, mut v: Value, id: &PublicKey) -> Value {
+        if let Some(a) = self.book.lock().unwrap().address(id) { v["a"] = json!(a); }
+        v
+    }
+    fn proven(&self, id: PublicKey, a: &str) { if self.book.lock().unwrap().prove(id, a) { self.look.notify_one(); } }
+
+    /// The swarm behind a CORVAX address and the key to seal post to, from the address's signed record. None: no record.
+    async fn resolve(&self, a: &str) -> Result<Option<(PublicKey, String)>> {
+        let post = self.post.lock().await.clone().ok_or_else(|| anyhow!("CORVAX isn't connected yet"))?;
+        let found = post.resolve(a).await?;
+        if let Some((id, _)) = &found { self.proven(*id, a); }
+        Ok(found)
+    }
+
+    /// Where a message goes: an iroh ID, a ticket, or a CORVAX address, which also says where to leave post.
+    async fn target(&self, to: &str) -> Result<(Target, Option<Value>)> {
+        if ::corvax::text::key32(to).is_none() || to.len() != 52 { return Ok((Target::parse(to)?, None)) }
+        let listed = |id: Option<PublicKey>| { let b = self.book.lock().unwrap(); id.and_then(|id| Some((id, b.post_key(&id, to)?.to_string()))) };
+        let known = self.book.lock().unwrap().swarm(to);
+        let (id, x) = match listed(known) {
+            Some(k) => k,
+            // A record that names another swarm wins from the friends list, and one that is wrong is an error. Only
+            // when there is no record at all does the friends list have to do.
+            None => match self.resolve(to).await? {
+                Some(found) => found,
+                None => {
+                    let claimed = self.book.lock().unwrap().claimed(to);
+                    listed(claimed).ok_or_else(|| anyhow!("no record for that address (yet)"))?
+                }
+            },
+        };
+        Ok((id.into(), Some(json!({"a": to, "x": x}))))
+    }
+
     /// Hand a message to the orchestrator and wait for its answer (a refusal if it stays silent).
     async fn ask_orch(&self, from: &PublicKey, body: Value) -> Value {
         let r = self.next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.verdicts.lock().await.insert(r, tx);
-        self.tell(json!({"t": "msg", "from": from.to_string(), "body": body, "ref": r}));
+        self.tell(self.with_address(json!({"t": "msg", "from": from.to_string(), "body": body, "ref": r}), from));
         let v = tokio::time::timeout(Duration::from_secs(10), rx).await;
         self.verdicts.lock().await.remove(&r);
         v.ok().and_then(|x| x.ok()).unwrap_or(json!({"t": "refused", "why": "the swarm didn't answer"}))
@@ -102,7 +142,12 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let ids: HashSet<PublicKey> = v.get("ids").and_then(|a| a.as_array()).into_iter().flatten()
                 .filter_map(|x| x.as_str().and_then(|x| x.parse().ok())).collect();
             s.links.close_except(|id| ids.contains(id), "unfriended").await;
-            *s.friends.lock().await = ids;
+            s.book.lock().unwrap().claim(&v["cx"]);
+            let mut now = s.friends.lock().await;
+            if *now != ids { s.look.notify_one(); }
+            *now = ids;
+            drop(now);
+            tokio::spawn(check_addresses(s.clone()));
             s.ready.send_replace(true);
         }
         Some("verdict") => {
@@ -133,11 +178,14 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let body = v.get("body").cloned().unwrap_or(json!({}));
             let post_to = v.get("post").cloned();
             tokio::spawn(async move {
-                let to = Target::parse(&to);
-                let peer = to.as_ref().map(|t| t.id().to_string()).unwrap_or_default();
-                let res = match to { Ok(t) => s.links.request(t, &body).await, Err(e) => Err(e) };
-                match res {
-                    Ok(reply) => s.tell(json!({"t": "sent", "ref": r, "ok": true, "reply": reply, "peer": peer})),
+                let (to, found) = match s.target(&to).await {
+                    Ok(t) => t,
+                    Err(e) => return s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": e.to_string()})),
+                };
+                let (peer, post_to) = (to.id(), post_to.or(found));
+                let sent = |reply: Value| s.with_address(json!({"t": "sent", "ref": r, "ok": true, "reply": reply, "peer": peer.to_string()}), &peer);
+                match s.links.request(to, &body).await {
+                    Ok(reply) => s.tell(sent(reply)),
                     Err(e) => {
                         // Not reachable now: leave it in their post boxes, when we know their CORVAX keys.
                         let post = s.post.lock().await.clone();
@@ -145,7 +193,7 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
                                       post_to.as_ref().and_then(|p| p.get("x")).and_then(|x| x.as_str()).unwrap_or(""));
                         match post {
                             Some(p) if !a.is_empty() => match p.send(a, x, &body).await {
-                                Ok(()) => s.tell(json!({"t": "sent", "ref": r, "ok": true, "reply": {"t": "ok", "posted": true}, "peer": peer})),
+                                Ok(()) => s.tell(sent(json!({"t": "ok", "posted": true}))),
                                 Err(e2) => s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": format!("{e}; post: {e2}")})),
                             },
                             _ => s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": e.to_string()})),
@@ -158,10 +206,9 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let r = v.get("ref").cloned().unwrap_or(json!(null));
             let a = v.get("a").and_then(|x| x.as_str()).unwrap_or("").to_string();
             tokio::spawn(async move {
-                let post = s.post.lock().await.clone();
-                let res = match post { Some(p) => p.resolve(&a).await, None => Err(anyhow!("CORVAX isn't connected yet")) };
-                match res {
-                    Ok((id, x)) => s.tell(json!({"t": "resolved", "ref": r, "ok": true, "id": id.to_string(), "x": x})),
+                match s.resolve(&a).await {
+                    Ok(None) => s.tell(json!({"t": "resolved", "ref": r, "ok": false, "error": "no record for that address (yet)"})),
+                    Ok(Some((id, x))) => s.tell(json!({"t": "resolved", "ref": r, "ok": true, "id": id.to_string(), "x": x})),
                     Err(e) => s.tell(json!({"t": "resolved", "ref": r, "ok": false, "error": e.to_string()})),
                 }
             });
@@ -189,16 +236,24 @@ async fn start_post(s: Arc<Shared>, key: SecretKey, seed: [u8; 32]) {
         }
     }
     let _ = s.ready.subscribe().wait_for(|r| *r).await;
+    tokio::spawn(check_addresses(s.clone()));
     while let Some(a) = rx.recv().await {
         let kind = a.body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let friend = s.friends.lock().await.contains(&a.from);
         if friend || (kind == "knock" && s.knock_allowed().await) {
+            s.proven(a.from, &a.address);
             let mut body = a.body;
             if let Some(o) = body.as_object_mut() { o.insert("by_post".into(), json!(true)); }
             let s2 = s.clone();
             tokio::spawn(async move { s2.ask_orch(&a.from, body).await; });
         }
     }
+}
+
+/// See if the addresses that friends say they have are theirs.
+async fn check_addresses(s: Arc<Shared>) {
+    let open = s.book.lock().unwrap().open();
+    for (_, a) in open { let _ = s.resolve(&a).await; }        // it notes whose address it is, whoever that may be
 }
 
 /// Ping every friend; report who is online and how we reach them.
@@ -212,11 +267,11 @@ async fn presence(s: Arc<Shared>) {
                 let ok = s.links.request(id.into(), &json!({"t": "ping"})).await.is_ok();
                 let path = if ok { s.links.path(&id).await } else { String::new() };
                 if !ok { s.links.forget(&id).await; }
-                s.tell(json!({"t": "peer", "id": id.to_string(), "online": ok, "path": path,
-                              "rtt_ms": if ok { t.elapsed().as_millis() as u64 } else { 0 }}));
+                s.tell(s.with_address(json!({"t": "peer", "id": id.to_string(), "online": ok, "path": path,
+                                             "rtt_ms": if ok { t.elapsed().as_millis() as u64 } else { 0 }}), &id));
             });
         }
-        tokio::time::sleep(PING_EVERY).await;
+        let _ = tokio::time::timeout(PING_EVERY, s.look.notified()).await;
     }
 }
 
@@ -226,7 +281,7 @@ pub async fn run(key: SecretKey, seed: [u8; 32], socket: String) -> Result<()> {
     let gossip = links.gossip();
     let ptx = tx.clone();
     let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
-    let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false),
+    let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), book: Default::default(), look: Notify::new(),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
                               next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
     let me = s.clone();

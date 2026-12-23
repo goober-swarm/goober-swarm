@@ -47,6 +47,7 @@ class Daemon:
         self.cx = {"a": self.a, "x": self.x}
         self.online = False
         self.friends, self.plaza = set(), False
+        self.claims = {}           # what the orchestrator says about friends' CORVAX addresses
         self.box = []              # its post box: (from, body)
         self.sent = []             # every "send" its orchestrator asked for
         self._verdicts, self._next = {}, 0
@@ -104,7 +105,7 @@ class Daemon:
 
     async def _handle(self, m: dict):
         t = m["t"]
-        if t == "friends": self.friends = set(m["ids"])
+        if t == "friends": self.friends, self.claims = set(m["ids"]), m.get("cx", {})
         elif t == "verdict":
             fut = self._verdicts.pop(m["ref"], None)
             if fut and not fut.done(): fut.set_result(m["reply"])
