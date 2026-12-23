@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-HOST_SCRIPTS = ("vm.sh", "scripts/macos/launcher", "scripts/macos/install.sh")
+HOST_SCRIPTS = ("vm.sh", "scripts/macos/install.sh")
 
 
 def read(path):
@@ -67,10 +67,10 @@ class TestImageArchitecture(unittest.TestCase):
 class TestLaunchers(unittest.TestCase):
     def test_they_wait_for_a_page_that_needs_no_login(self):
         # /api/... answers 401 to a launcher, which made it give up on a swarm that was running fine.
-        for path in ("scripts/appimage/AppRun", "scripts/macos/launcher"):
-            text = read(path)
-            self.assertIn('"$URL/"', text, path)
-            self.assertNotIn("$URL/api", text, path)
+        text = read("scripts/appimage/AppRun")
+        self.assertIn('"$URL/"', text)
+        self.assertNotIn("$URL/api", text)
+        self.assertIn('appURL = URL(string: "http://127.0.0.1:5700/")!', read("scripts/macos/app/main.swift"))
 
 
 class TestMacApp(unittest.TestCase):
@@ -80,8 +80,25 @@ class TestMacApp(unittest.TestCase):
         for text in (build, install, release):
             self.assertIn("GooberSwarm-macos-arm64.tar.gz", text)
         self.assertIn("dist/install-macos.sh", release)
-        self.assertIn("LSArchitecturePriority", build)
+        self.assertIn("needs: [link-arm64, mac-app]", release)   # a release without the Mac app would remove it
+        self.assertIn("MIN_MACOS=15.0", build)
+        self.assertIn("< 15 ))", install)
         self.assertTrue(re.search(r"main .*\n?\Z", install), "install.sh must do nothing until its last line")
+
+    def test_a_mac_needs_no_tools_of_its_own(self):
+        # Without Apple's command line tools /usr/bin/python3 is only a dialog, and the app promises no Homebrew.
+        show = 'echo "${RUN_TOOLS[*]} | ${BUILD_TOOLS[*]}"'
+        out = TestHostScripts().fake_host("Darwin", "arm64", show).stdout
+        self.assertEqual(out, "qemu-system-aarch64 qemu-img | qemu-system-aarch64 qemu-img packer ssh-keygen\n")
+
+    def test_the_progress_bar_knows_the_builds_own_words(self):
+        app = read("scripts/macos/app/main.swift")
+        said = read("vm.sh") + read("packer/os.pkr.hcl") + read("packer/ai-vm.pkr.hcl")
+        for words in ("Downloading Packer", "Building the OS layer", "Building the base image", "Base image ready"):
+            self.assertIn(words, app)
+            self.assertIn(words, said)
+        for path in ("scripts/provision-os.sh", "scripts/provision.sh"):
+            self.assertRegex(read(path), r"==> \[STEP 1/\d+\] \w")
 
 
 if __name__ == "__main__":

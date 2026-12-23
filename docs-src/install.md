@@ -4,7 +4,7 @@ So the download is small, and the first start takes 20-60 minutes. After that it
 | | Linux | macOS (experimental) |
 |---|---|---|
 | Computer | x86_64 with virtualization on (KVM) | Apple silicon, M1 or newer. Not Intel Macs |
-| System | Ubuntu, Linux Mint or another Debian-based distro | macOS 13 or newer |
+| System | Ubuntu, Linux Mint or another Debian-based distro | macOS 15 or newer |
 | Memory | 16 GB recommended (the VM uses 8 GB) | 16 GB recommended (the VM uses 8 GB) |
 | Free disk | about 25 GB | about 25 GB |
 | You get | an AppImage | `Goober Swarm.app` |
@@ -42,18 +42,15 @@ If the file doesn't start at all, try `./GooberSwarm-x86_64.AppImage --appimage-
 curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
 ```
 
-This puts **Goober Swarm** in your Applications folder and opens it.
+This puts **Goober Swarm** in your Applications folder and opens it. That was the only Terminal step.
 
-**2. Click Install.** A Terminal window installs QEMU, Packer and xorriso with [Homebrew](https://brew.sh). If you
-don't have Homebrew, its own installer runs first and asks for your password.
+**2. Click Set up.** The app builds the VM and shows how far it is. Keep the Mac plugged in, with the lid open. The app
+brings everything it needs, so no Homebrew and no password.
 
-**3. Click Build.** This builds the VM. Keep the Mac plugged in, with the lid open.
+**3. The web app opens in the same window.** Choose a password, then [sign in to your Goobers](webapp.html#auth).
 
-**4. The app opens in its own window** if you have Chrome, Chromium, Brave or Edge, and otherwise in your normal
-browser. Choose a password, then [sign in to your Goobers](webapp.html#auth).
-
-**Stop:** quit the window with Cmd-Q (closing it with the red button leaves the VM running). In your normal browser,
-click *Stop the VM* in the dialog instead. Your logins and work are kept.
+**Stop:** close the window or press Cmd-Q, and choose *Stop and Quit*. With *Keep Working in the Background* the swarm goes
+on without a window. Your logins and work are kept either way.
 
 **Start again:** open Goober Swarm from Applications or Spotlight.
 
@@ -68,7 +65,7 @@ Works on both systems:
 ```bash
 git clone https://github.com/goober-swarm/goober-swarm
 cd goober-swarm
-./vm.sh deps     # host tools (Linux: apt and KVM access, asks for sudo; macOS: Homebrew)
+./vm.sh deps     # host tools (Linux: apt and KVM access, asks for sudo; macOS: QEMU with Homebrew)
 ./vm.sh build    # the VM image with every CLI (takes a while)
 ./vm.sh up       # start the VM
 ```
@@ -78,7 +75,8 @@ Open **http://127.0.0.1:5700**. `./vm.sh down` stops the VM. See [all commands](
 ## Update {#update}
 
 Quit Goober Swarm first. On Linux, download the new AppImage and run it. On a Mac, run the install command again.
-That updates the app. To also get the newest agent CLIs, rebuild the VM; your logins, settings and work are kept:
+That updates the app. To also get the newest agent CLIs, rebuild the VM; your logins, settings and work are kept. On a Mac,
+choose *Rebuild the Swarm's Computer* in the Goober Swarm menu. On Linux:
 
 ```bash
 cd ~/.local/share/goober-swarm && ./vm.sh rebuild

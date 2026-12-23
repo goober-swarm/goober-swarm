@@ -11,6 +11,14 @@ main() {
     echo "    On Linux, use the AppImage: https://goober-swarm.github.io/#download"
     exit 1
   fi
+  if (( $(sw_vers -productVersion | cut -d. -f1) < 15 )); then
+    echo "[!] Goober Swarm needs macOS 15 or newer. This Mac has $(sw_vers -productVersion)."
+    exit 1
+  fi
+  if pgrep -f "Goober Swarm.app/Contents/" >/dev/null; then
+    echo "[!] Goober Swarm is running. Quit it and stop the swarm, then run this again."
+    exit 1
+  fi
   local base="https://github.com/goober-swarm/goober-swarm/releases/latest/download"
   if [[ -n "${GOOBER_VERSION:-}" ]]; then
     base="https://github.com/goober-swarm/goober-swarm/releases/download/$GOOBER_VERSION"

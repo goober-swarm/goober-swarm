@@ -39,8 +39,27 @@ jobs:
           path: dist/goober-link-aarch64
           if-no-files-found: error
 
+  mac-app:   # never publish without it: the release replaces the older one. No Mac free? Re-run this job.
+    runs-on: macos-15   # the oldest macOS the app supports; Homebrew's QEMU is built for the machine it is installed on
+    env: {HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: brew install qemu
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then VERSION="$GITHUB_REF_NAME"; fi
+          scripts/build_macos_app.sh "${VERSION:-build-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: dist/GooberSwarm-macos-arm64.tar.gz
+          if-no-files-found: error
+
   release:
-    needs: link-arm64
+    needs: [link-arm64, mac-app]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -73,10 +92,13 @@ jobs:
       - name: Build AppImage
         run: scripts/build_appimage.sh "${{ steps.v.outputs.tag }}"
 
-      - name: Build the Mac app
-        run: |
-          scripts/build_macos_app.sh "${{ steps.v.outputs.tag }}"
-          cp scripts/macos/install.sh dist/install-macos.sh
+      - name: The Mac app's installer
+        run: cp scripts/macos/install.sh dist/install-macos.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: dist
 
       - uses: actions/download-artifact@v4
         with:

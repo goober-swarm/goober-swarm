@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Goober Swarm</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#9aa4af; --go:#238636; --blue:#58a6ff; --bad:#f85149; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:40px 24px; background:var(--bg); color:var(--fg);
+         font:15px/1.55 -apple-system, sans-serif; -webkit-user-select:none; cursor:default; }
+  main { width:min(560px, 100%); }
+  .logo { display:block; width:132px; height:132px; margin:0 auto 12px; }
+  h1 { margin:0 0 8px; font-size:26px; text-align:center; }
+  p { margin:0 0 14px; color:var(--dim); } p.lead { text-align:center; }
+  ul { margin:0 0 20px; padding:16px 20px; list-style:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  li { display:flex; justify-content:space-between; gap:16px; padding:3px 0; } li span { color:var(--dim); } li.bad b { color:var(--bad); }
+  .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  button { font:600 15px -apple-system, sans-serif; color:#fff; background:var(--go); border:0; border-radius:22px; padding:10px 24px; }
+  button.plain { background:none; border:1px solid var(--line); color:var(--fg); }
+  button:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+  .bar { height:10px; border-radius:5px; background:var(--panel); border:1px solid var(--line); overflow:hidden; margin:22px 0 10px; }
+  .bar i { display:block; height:100%; width:0; background:var(--go); transition:width .6s; }
+  .bar.busy i { width:30%; animation:slide 1.4s infinite ease-in-out; }
+  @keyframes slide { from { margin-left:-30%; } to { margin-left:100%; } }
+  @media (prefers-reduced-motion: reduce) { .bar.busy i { animation:none; width:100%; opacity:.5; } }
+  .status { display:flex; justify-content:space-between; gap:16px; } .status span:last-child { color:var(--dim); white-space:nowrap; }
+  pre { margin:18px 0; height:210px; overflow:auto; padding:12px; background:#010409; border:1px solid var(--line); border-radius:10px;
+        font:11px/1.5 ui-monospace, monospace; color:var(--dim); white-space:pre-wrap; overflow-wrap:anywhere; -webkit-user-select:text; cursor:text; }
+  [hidden] { display:none !important; }
+</style>
+<main>
+  <img class="logo" src="logo.png" alt="">
+  <h1 id="title"></h1>
+  <p id="text" class="lead"></p>
+  <ul id="facts" hidden></ul>
+  <div id="progress" hidden>
+    <div class="bar" id="bar" role="progressbar" aria-labelledby="step"><i id="fill"></i></div>
+    <div class="status"><span id="step" role="status"></span><span id="time"></span></div>
+  </div>
+  <pre id="log" hidden></pre>
+  <div class="row" id="buttons"></div>
+</main>
+<script>
+  // The app calls show({title, text, facts, progress, step, time, log, buttons}); clicks go back as an action name.
+  const $ = id => document.getElementById(id);
+  let details = false, shown = '', now;
+  const send = action => webkit.messageHandlers.setup.postMessage(action);
+  function show(s) {
+    now = s;
+    $('title').textContent = s.title; $('text').textContent = s.text || ''; $('text').hidden = !s.text;
+    $('facts').hidden = !s.facts;
+    $('facts').replaceChildren(...(s.facts || []).map(f => {
+      const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
+      a.textContent = f.name; b.textContent = f.value; li.className = f.bad ? 'bad' : ''; li.append(a, b); return li;
+    }));
+    $('progress').hidden = s.progress === undefined;
+    $('bar').classList.toggle('busy', s.progress === -1);
+    $('fill').style.width = s.progress >= 0 ? s.progress + '%' : '';
+    if (s.progress >= 0) $('bar').setAttribute('aria-valuenow', s.progress); else $('bar').removeAttribute('aria-valuenow');
+    $('step').textContent = s.step || ''; $('time').textContent = s.time || '';
+    const log = $('log'), atEnd = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
+    log.hidden = !(s.log && (details || s.failed));
+    if (log.textContent !== (s.log || '')) { log.textContent = s.log || ''; if (atEnd) log.scrollTop = log.scrollHeight; }
+    const buttons = [...(s.buttons || [])];
+    if (s.log && !s.failed) buttons.push({action: '', label: details ? 'Hide details' : 'Show details'});
+    const key = JSON.stringify(buttons);     // redrawing buttons on every progress update would drop the focus
+    if (key === shown) return;
+    shown = key;
+    $('buttons').replaceChildren(...buttons.map((b, i) => {
+      const el = document.createElement('button');
+      el.textContent = b.label; el.className = i || !b.action ? 'plain' : '';
+      el.onclick = () => { if (b.action) return send(b.action); details = !details; show(now); $('log').scrollTop = 1e9; };
+      return el;
+    }));
+  }
+  send('ready');
+</script>
