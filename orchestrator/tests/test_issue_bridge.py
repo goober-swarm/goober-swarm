@@ -581,6 +581,126 @@ class ProjectMode(unittest.TestCase):
         self.assertEqual(len(self.swarm.submitted), 1)
 
 
+class ConfigurableBridge(unittest.TestCase):
+    """#238: the bridge works on anyone's repository, board, labels and columns, not just goober-swarm's."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.gh, self.swarm = FakeGH(), FakeSwarm()
+        self.b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
+                                repo="alice/app")
+
+    def configure(self, **changes):
+        self.b.update_config({"project_owner": "alice", "project_number": 7, "target_repos": ["alice/app"],
+                              "owner_labels": ["agent", "research"], "skip_label": "needs-human",
+                              "status_columns": {"ready": "Todo", "in_progress": "Doing", "in_review": "Review",
+                                                 "blocked": "Stuck", "done": "Shipped"}, **changes})
+        self.board = FakeBoard()
+        self.board.multi_repo = True
+        self.b.board = self.board
+        self.b.update_config({"enabled": True}, preflight=[{"name": "test", "ok": True, "detail": "ok"}])
+
+    def card(self, n, status="Todo", labels=("agent",), state="OPEN"):
+        self.board.items[("alice/app", n)] = types.SimpleNamespace(
+            issue=n, state=state, labels=tuple(labels), status=status, repo="alice/app")
+        self.gh.issues.append(issue(n, labels=labels))
+
+    def tick(self):
+        return asyncio.run(self.b.tick())
+
+    def test_custom_labels_columns_and_repository_drive_pickup_and_moves(self):
+        self.configure()
+        self.card(6, status="Ready")        # the old default column is not special any more
+        self.assertEqual(self.tick(), "nothing ready")
+        self.card(5)
+        self.assertEqual(self.tick(), "started #5")
+        self.assertEqual(self.board.moves, [("alice/app", 5, "Doing")])
+        self.assertEqual(self.b.state["active"]["owner_label"], "agent")
+        self.assertEqual(self.swarm.submitted[-1][2]["repo"], "alice/app")
+        SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40], "task": "task-1",
+                        "branch": "agent/task-1", "pr": "https://github.com/alice/app/pull/9"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE", result="Implemented it.")
+        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertEqual(self.board.moves, [("alice/app", 5, "Doing"), ("alice/app", 5, "Review")])
+        self.assertEqual(self.board.items[("alice/app", 5)].status, "Review")
+
+    def test_a_failed_task_moves_to_the_configured_blocked_column(self):
+        self.configure()
+        self.card(8)
+        self.assertEqual(self.tick(), "started #8")
+        self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
+        self.assertEqual(self.tick(), "closed #8 as goober:blocked")
+        self.assertEqual(self.board.moves[-1], ("alice/app", 8, "Stuck"))
+
+    def test_the_configured_skip_label_is_never_taken(self):
+        self.configure()
+        self.card(6, labels=("agent", "needs-human"))
+        self.card(7)
+        self.assertEqual(self.tick(), "started #7")
+        self.assertEqual(self.b.state["active"]["issue"], 7)
+
+    def test_the_second_owner_label_is_research_only(self):
+        self.configure()
+        self.b.rng = types.SimpleNamespace(choice=lambda seq: "research")
+        self.card(9, labels=("research",))
+        self.assertEqual(self.tick(), "started #9")
+        self.assertEqual(self.b.state["active"]["owner_label"], "research")
+        self.assertIn("Research this provider prospect", self.swarm.submitted[-1][1])
+        self.assertNotIn("Land it with", self.swarm.submitted[-1][1])
+
+    def test_review_pickup_uses_the_configured_in_review_column(self):
+        self.configure()
+        self.card(9, status="Review", labels=("research",))
+        self.assertEqual(self.tick(), "started #9")
+        self.assertEqual(self.b.state["active"]["kind"], "review")
+        self.assertEqual(self.board.moves, [("alice/app", 9, "Doing")])
+
+    def test_legacy_label_mode_uses_the_configured_status_labels(self):
+        self.b.update_config({"project_number": 0, "target_repos": ["alice/app"],
+                              "legacy_status_labels": {"ready": "agent:todo", "in_progress": "agent:doing",
+                                                       "done": "agent:shipped", "blocked": "agent:stuck"}})
+        self.b.update_config({"enabled": True}, preflight=[{"name": "test", "ok": True, "detail": "ok"}])
+        self.gh.issues.append(issue(5, labels=("agent:todo",)))
+        self.gh.events[5] = [{"event": "labeled", "label": {"name": "agent:todo"}, "actor": {"login": "maint"}}]
+        self.gh.perms["maint"] = "write"
+        self.assertEqual(self.tick(), "started #5")
+        self.assertTrue(any("agent%3Atodo" in c[1] for c in self.gh.posted("/labels")))
+        self.assertTrue(any(c[2] == {"labels": ["agent:doing"]} for c in self.gh.posted("/labels")))
+        self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
+        self.assertEqual(self.tick(), "closed #5 as agent:stuck")
+        self.assertTrue(any(c[2] == {"labels": ["agent:stuck"]} for c in self.gh.posted("/labels")))
+
+    def test_new_settings_are_validated_strictly(self):
+        for bad in ({"owner_labels": ["agent"]}, {"owner_labels": ["agent", "agent"]},
+                    {"owner_labels": "agent"}, {"owner_labels": ["agent", ""]},
+                    {"skip_label": ""}, {"skip_label": 3},
+                    {"status_columns": {"ready": "Todo"}},
+                    {"status_columns": {"ready": "Todo", "in_progress": "Doing", "in_review": "Review",
+                                        "blocked": "Stuck", "done": ""}},
+                    {"status_columns": {"ready": "Todo", "in_progress": "Doing", "in_review": "Review",
+                                        "blocked": "Stuck", "done": "Done", "extra": "X"}},
+                    {"legacy_status_labels": {"ready": "x", "in_progress": "y", "done": "z"}},
+                    {"legacy_status_labels": {"ready": "same", "in_progress": "same", "done": "z",
+                                              "blocked": "w"}}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.b.update_config(bad)
+
+    def test_settings_persist_and_the_board_gets_the_repo_allowlist(self):
+        self.b.update_config({"project_owner": "alice", "project_number": 7,
+                              "target_repos": ["alice/app", "bob/tools"],
+                              "owner_labels": ["agent", "research"], "skip_label": "needs-human",
+                              "status_columns": {"ready": "Todo", "in_progress": "Doing", "in_review": "Review",
+                                                 "blocked": "Stuck", "done": "Shipped"}})
+        self.assertEqual(self.b.board.repos, {"alice/app", "bob/tools"})
+        self.assertEqual((self.b.board.owner, self.b.board.number), ("alice", 7))
+        again = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
+                               repo="alice/app")
+        self.assertEqual(again.config["owner_labels"], ["agent", "research"])
+        self.assertEqual(again.config["skip_label"], "needs-human")
+        self.assertEqual(again.config["status_columns"]["ready"], "Todo")
+
+
 class FreeOnly(unittest.TestCase):
     def test_free_only_tasks_exclude_paid_goobers(self):
         cfg = lambda lp: types.SimpleNamespace(config=types.SimpleNamespace(logs_prompts=lp))

@@ -1,4 +1,4 @@
-"""GitHub Projects v2 client for the swarm's Project #3 task queue."""
+"""GitHub Projects v2 client for the swarm's Project task queue: organization- or user-owned (#238)."""
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
@@ -42,9 +42,11 @@ class ProjectBoard:
         return result.get("data", result)
 
     def load(self) -> Dict[object, Item]:
+        # __OWNER__ is the GraphQL root field: organization(login:) first, then user(login:) for a user-owned
+        # Project (#238). Both take the same $owner variable, so the selection below is shared.
         query = """
         query($owner: String!, $number: Int!, $after: String) {
-          organization(login: $owner) {
+          __OWNER__(login: $owner) {
             projectV2(number: $number) {
               id
               viewerCanUpdate
@@ -95,10 +97,14 @@ class ProjectBoard:
         status_options: Dict[str, str] = {}
         first_page = True
 
+        owner_type = "organization"
         while True:
-            data = self._graphql(query, variables)
-            organization = data.get("organization") or {}
-            project = organization.get("projectV2")
+            data = self._graphql(query.replace("__OWNER__", owner_type), variables)
+            owner = data.get(owner_type) or {}
+            project = owner.get("projectV2")
+            if not isinstance(project, dict) and first_page and owner_type == "organization":
+                owner_type = "user"   # a Project owned by a user account, not an organization (#238)
+                continue
             if not isinstance(project, dict):
                 raise RuntimeError(f"GitHub ProjectV2 {self.owner}/{self.number} was not found")
             if first_page:
