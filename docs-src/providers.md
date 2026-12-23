@@ -355,6 +355,8 @@ note; every wait is capped at `wait_limit`):
 | `tab switch N` / `tab N` | switch to tab N (1-based) |
 | `tab close [N]` | close tab N (default: the current one) |
 
+> **Note:** The `waitfor` step maps to Puppeteer's `page.waitForSelector`. See the official docs: https://pptr.dev/api/puppeteer.page.waitforselector
+
 The result `digest` grows these optional fields; old `shot.js` output renders unchanged:
 
 ```

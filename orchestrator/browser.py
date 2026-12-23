@@ -121,7 +121,10 @@ def normalize_steps(steps, limit: float = WAIT_LIMIT) -> Tuple[List[List[str]], 
             if _int_arg(timeout, WAIT_MS) > ms: notes.append(f"{verb} timeout capped at {ms} ms")
             clean.append([verb, target.strip(), str(ms)])
         elif verb == "idle":
-            clean.append(["idle", str(_clamped_ms(args[0] if args else None, 500, limit_ms))])
+            timeout = _clamped_ms(args[0] if args else None, WAIT_MS, limit_ms)
+            if _int_arg(args[0] if args else None, WAIT_MS) > timeout:
+                notes.append(f"idle timeout capped at {timeout} ms")
+            clean.append(["idle", str(timeout)])
         elif verb == "tab":
             sub = args[0].lower() if args else ""
             if sub in ("new", "open"):

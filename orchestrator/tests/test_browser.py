@@ -237,8 +237,11 @@ class NormalizeSteps(unittest.TestCase):
         self.assertEqual(steps, [])
         self.assertTrue(any("needs a selector" in n for n in notes))
 
-    def test_idle_gets_a_default(self):
-        self.assertEqual(B.normalize_steps([["idle"]])[0], [["idle", "500"]])
+    def test_idle_gets_a_bounded_timeout(self):
+        self.assertEqual(B.normalize_steps([["idle"]])[0], [["idle", str(B.WAIT_MS)]])
+        steps, notes = B.normalize_steps([["idle", "90000"]])
+        self.assertEqual(steps, [["idle", "30000"]])
+        self.assertTrue(any("idle timeout capped at 30000 ms" in n for n in notes))
 
     def test_tab_new_switch_and_close(self):
         steps, notes = B.normalize_steps([["tab", "new", "http://localhost:8000/b"],
@@ -246,6 +249,12 @@ class NormalizeSteps(unittest.TestCase):
         self.assertEqual(steps, [["tab", "new", "http://localhost:8000/b"], ["tab", "switch", "2"],
                                  ["tab", "close", "2"], ["tab", "switch", "1"]])
         self.assertEqual(notes, [])
+
+    def test_tab_open_alias_is_normalized_and_checked(self):
+        steps, notes = B.normalize_steps([["tab", "open", "https://example.com"]])
+        self.assertEqual(steps, [["tab", "new", "https://example.com"]])
+        self.assertEqual(notes, [])
+        self.assertIn("use @FETCH", B.check_steps(steps, allow_remote=False))
 
     def test_tab_out_of_range_is_dropped(self):
         steps, notes = B.normalize_steps([["tab", "new"], ["tab", "5"]])
