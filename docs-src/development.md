@@ -46,7 +46,7 @@ The egress proxy is the exception to hot reload: it runs from a root-owned copy 
 `scripts/build_appimage.sh` packs the git-tracked scripts (no VM images) with a launcher (`scripts/appimage/AppRun`)
 into `dist/GooberSwarm-x86_64.AppImage`. It downloads `appimagetool` into `.tools/` the first time. The launcher
 copies the scripts to `~/.local/share/goober-swarm`, runs `./vm.sh deps` and `./vm.sh build` in a terminal window
-when needed, starts the VM with `GOOBER_HEADLESS=1 ./vm.sh up`, opens the app in Chrome/Chromium `--app` mode with its
+when needed, starts the VM with `./vm.sh up`, opens the app in Chrome/Chromium `--app` mode with its
 own profile (falling back to the default browser), and stops the VM when that window closes. `--down` stops the VM,
 `--dir` prints the data folder.
 

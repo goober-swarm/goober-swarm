@@ -232,10 +232,13 @@ cmd_up() {
 
   check_deps "$QEMU" qemu-img python3
   cmd_init_state
-  # GOOBER_HEADLESS=1: no VM console window (the AppImage uses this; everything happens in the web app)
-  local display="gtk,gl=on"
+  # No VM console window by default: everything happens in the web app. With a GTK window, a switched-off or locked
+  # screen can stall QEMU's main loop, which also serves the VM's disks and shared folder, so the app stops answering
+  # (2026-12-23). GOOBER_WINDOW=1 (or GOOBER_HEADLESS=0) opens the window for debugging the VM's console.
+  local display="none"
+  if [[ "${GOOBER_WINDOW:-0}" == "1" || "${GOOBER_HEADLESS:-1}" == "0" ]]; then display="gtk,gl=on"; fi
   # On a Mac the VM never gets a console window: QEMU's Cocoa window can't run in the background.
-  if [[ "${GOOBER_HEADLESS:-0}" == "1" || "$HOST_OS" == "Darwin" ]]; then display="none"; fi
+  if [[ "$HOST_OS" == "Darwin" ]]; then display="none"; fi
   local data_args=() machine_args=() arg
   while IFS= read -r arg; do data_args+=("$arg"); done < <(data_drive)
   if [[ "$GUEST_ARCH" == "arm64" ]]; then
@@ -282,7 +285,7 @@ cmd_up() {
     echo "[!] Tip: './vm.sh deps' installs wmctrl, which auto-places the VM window on Desktop 2."
   fi
 
-  echo "[+] VM running${GOOBER_HEADLESS:+ (headless)}!"
+  echo "[+] VM running$([[ "$display" == "none" ]] && echo " (no window)")!"
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
   echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
   echo "    SSH into VM       : ./vm.sh ssh   (key only; './vm.sh ssh admin' on GOOBER_DEV_ADMIN=1 builds)"
@@ -481,7 +484,7 @@ case "${1:-}" in
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access (macOS: with Homebrew)"
     echo "  check        only check that the host tools and hardware virtualization are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
-    echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
+    echo "  up / down    start / gracefully stop the VM (no window; GOOBER_WINDOW=1 up: with a console window)"
     echo "  status       is the VM running?"
     echo "  rebuild      rebuild the base image; logins, settings, tasks and work stay on the data disk"
     echo "  backup       save logins, settings, tasks and work to images/state-backups/ (VM running)"
