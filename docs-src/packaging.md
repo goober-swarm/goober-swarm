@@ -18,7 +18,7 @@ overlay disk, and the host never runs model CLIs directly. It is also exactly wh
 
 > ⚠ This page is the feasibility study behind gap 6 of the handover plan (issue #14), not a promise. Every route
 > below names the spike that must pass before anything is announced or shipped. Nothing here changes the Linux
-> AppImage, which stays the only packaged artifact until a route graduates.
+> AppImage. macOS on Apple silicon has graduated, as a [preview](install.html#macos) (#274).
 
 ## What works today: Linux x86_64 {#linux}
 
@@ -28,7 +28,7 @@ app in its own window. Two honest gaps already *on* Linux:
 
 - `./vm.sh deps` is apt-only (`qemu-system-x86 qemu-utils xorriso ...` plus Packer from HashiCorp's apt repo).
   Fedora, Arch or NixOS users must install those by hand; `./vm.sh check` verifies them but cannot install them.
-- the image is x86_64, so an arm64 Linux host has the same problem as Apple Silicon below.
+- there is no arm64 AppImage. The image itself builds for arm64 since #274, so an arm64 host can try it from source.
 
 ## Route 1: a remote swarm — works today, zero code {#remote}
 
@@ -75,21 +75,14 @@ PowerShell script that does what `AppRun` does: unpack scripts to `%LOCALAPPDATA
 a visible terminal, and open the browser. WSLg supplies the GUI pieces zenity needs. If it fails, Windows waits
 for Route 4 — say so honestly instead of shipping an emulator-slow experience.
 
-## Route 3: macOS with QEMU/HVF {#macos}
+## Route 3: macOS on Apple silicon {#macos}
 
-QEMU accelerates natively on macOS through Hypervisor.framework (`-accel hvf`), and Homebrew provides qemu,
-packer and xorriso — so no KVM-equivalent blocker. The port is moderate, not trivial:
+Available as a preview since #274: [install it](install.html#macos). QEMU runs an arm64 build of the VM through
+Hypervisor.framework (`-accel hvf`), Homebrew provides the host tools, and `Goober Swarm.app` does what the AppImage does.
+How it is built and tested: [development](development.html#macos).
 
-- `vm.sh`: swap the KVM flag for hvf, replace `apt-get` with `brew install`, keep the port forwards and the 9p
-  mount (9p virtfs works on macOS hosts — Lima and UTM used it for years — but it is slower than Linux and
-  `security_model=mapped-xattr` on APFS needs a close look in the spike).
-- `AppRun` dialogs: zenity/kdialog do not exist on macOS; use `osascript` displays or a tiny menu-bar helper.
-  Chrome/Chromium `--app` mode works the same; Safari is not an `--app` target.
-- **Apple Silicon is a separate project**: HVF accelerates arm64 guests only, so today's x86_64 image falls back
-  to TCG and is unusable. It needs an arm64 base image (a Packer build against an arm64 Ubuntu ISO) and every
-  agent CLI re-verified for arm64 — a per-CLI check the registry's runtime records would have to carry.
-
-Verdict: Intel Macs are a credible medium-sized port; Apple Silicon waits for the arm64 image work.
+Still open: a first full run on a real Mac, because GitHub's Macs can't nest VMs, and an app notarized by Apple, which
+needs a paid developer account and would allow a normal download. Intel Macs are not planned.
 
 ## Route 4: native Windows without WSL {#native-windows}
 
@@ -104,8 +97,7 @@ someone actually needs it; until then it stays a paragraph, not a project.
   saying "Windows needs WSL2, here is the one command to check your machine".
 - The VM stays the default isolation boundary. The VM-less variant in Route 1 is a documented escape hatch, not
   the product.
-- The AppImage remains the Linux x86_64 artifact; other platforms get their own artifact only when their route
-  graduates, so `releases/latest` keeps meaning "the Linux build" until then.
+- The AppImage remains the Linux x86_64 artifact; other platforms get their own artifact when their route graduates.
 
 ## Order of attack {#order}
 
@@ -113,11 +105,10 @@ someone actually needs it; until then it stays a paragraph, not a project.
 |---|---|---|---|---|
 | 1 | [Remote swarm](#remote) | a "connect to a remote swarm" doc + login-screen URL field | tiny | none: Tailscale already ships |
 | 2 | [Windows / WSL2](#windows) | the spike above, then a zip + `goober-swarm.ps1` | small | `/dev/kvm` missing on some machines |
-| 3 | [macOS / Intel](#macos) | `vm.sh` + `AppRun` port, same AppImage job | medium | 9p on APFS quirks |
-| 4 | arm64 base image | Packer arm64 build + per-CLI verification | medium | unknown arm64 coverage of agent CLIs |
-| 5 | [Native Windows](#native-windows) | only if route 2 fails and demand exists | large | 9p replacement for hot reload |
+| 3 | [macOS / Apple silicon](#macos) | done, as a preview: the app and the arm64 image | - | `hvf` not yet run on a real Mac |
+| 4 | [Native Windows](#native-windows) | only if route 2 fails and demand exists | large | 9p replacement for hot reload |
 
-Route 1 is doc-and-one-widget work and unblocks the most people; routes 2-4 are each gated on one named spike.
+Route 1 is doc-and-one-widget work and unblocks the most people; the Windows routes are each gated on one named spike.
 Nothing here touches the orchestrator's code path, which is why this page is prose in `docs-src/` and not a
 promise in a release note.
 

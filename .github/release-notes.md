@@ -1,18 +1,22 @@
-**Download `GooberSwarm-x86_64.AppImage`**, make it executable and run it:
+**Linux** (Ubuntu, Linux Mint and other Debian-based distros on x86_64, with KVM): download `GooberSwarm-x86_64.AppImage`, then
 
 ```bash
 chmod +x GooberSwarm-x86_64.AppImage
 ./GooberSwarm-x86_64.AppImage
 ```
 
-The AppImage is a small launcher (Ubuntu, Linux Mint and other Debian-based distros with KVM). On first run it:
+**macOS on Apple silicon** (M1 or newer, preview): paste in Terminal
 
-1. installs the host tools it needs (QEMU, Packer, xorriso; asks for your password in a terminal),
-2. builds the Goober Swarm VM on your machine (20-60 min, about 25 GB of disk; no VM images are downloaded from here),
-3. starts the VM and opens the web app in its own window. Closing the window shuts the VM down.
+```bash
+curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
+```
 
-After that it starts in under a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
+Both are small launchers. On first run they:
 
-Prefer the terminal? `git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm && ./vm.sh deps && ./vm.sh build && ./vm.sh up`.
+1. install the host tools they need (QEMU, Packer, xorriso; may ask for your password in a terminal),
+2. build the Goober Swarm VM on your computer (20-60 min, about 25 GB of disk; no VM images are downloaded from here),
+3. start the VM and open the web app. Closing the window (Mac: Cmd-Q) shuts the VM down.
 
-Docs: https://goober-swarm.github.io/docs/ · Like it? ☕ https://buymeacoffee.com/sloev
+After that it starts in about a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
+
+Install, update and remove, step by step: https://goober-swarm.github.io/docs/install.html · Like it? ☕ https://buymeacoffee.com/sloev
