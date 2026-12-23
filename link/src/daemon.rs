@@ -24,19 +24,13 @@
 //!                           | {"t":"plaza","on"} | {"t":"plaza_say","ref","body"}
 use std::{
     collections::{HashMap, HashSet},
-    str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
-use iroh::{
-    endpoint::Connection,
-    protocol::{AcceptError, ProtocolHandler, Router},
-    Endpoint, EndpointAddr, EndpointId, SecretKey,
-};
-use iroh_tickets::endpoint::EndpointTicket;
+use iroh::{PublicKey, SecretKey};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::net::UnixStream;
@@ -45,19 +39,17 @@ use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 /// Longest line either side accepts: messages are at most 256 KiB of JSON (matches the orchestrator's MAX_LINE).
 const MAX_LINE: usize = 1024 * 1024;
 
-use crate::{corvax::Corvax, devices::Devices, net, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
+use crate::{corvax::Corvax, devices::Devices, net::{self, Answer, Links, Target}, plaza::Plaza, post::{Arrived, Post}};
 
-const MAX_MSG: usize = 256 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(30);
 const KNOCKS_PER_MIN: usize = 10;
 
 struct Shared {
-    ep: Endpoint,
-    friends: Mutex<HashSet<EndpointId>>,
+    links: Arc<Links>,
+    friends: Mutex<HashSet<PublicKey>>,
     /// The orchestrator has told us who our friends are. Until then nobody can be judged: post waits, and a swarm that
     /// connects gets no answer, so it leaves its message in our post box.
     ready: watch::Sender<bool>,
-    conns: Mutex<HashMap<EndpointId, Connection>>,
     to_orch: mpsc::UnboundedSender<String>,
     knocks: Mutex<Vec<Instant>>,
     verdicts: Mutex<HashMap<u64, oneshot::Sender<Value>>>,   // knocks waiting for the orchestrator's answer
@@ -70,39 +62,8 @@ struct Shared {
 impl Shared {
     fn tell(&self, v: Value) { let _ = self.to_orch.send(v.to_string()); }
 
-    async fn dial(&self, addr: EndpointAddr) -> Result<Connection> {
-        let id = addr.id;
-        let c = tokio::time::timeout(Duration::from_secs(20), self.ep.connect(addr, VERSE_ALPN)).await
-            .map_err(|_| anyhow!("timed out connecting"))?
-            .map_err(|e| anyhow!("connect: {e}"))?;
-        self.conns.lock().await.insert(id, c.clone());
-        Ok(c)
-    }
-
-    /// Send one JSON message and wait for the peer's JSON reply.
-    async fn request(&self, addr: EndpointAddr, body: &Value) -> Result<Value> {
-        let kept = self.conns.lock().await.get(&addr.id).filter(|c| c.close_reason().is_none()).cloned();
-        if let Some(c) = kept {
-            match Self::ask(&c, body).await {
-                // They were closing it just then (after a refusal, or a restart): use a new one. If they did get the
-                // message, they get it twice, and their orchestrator knows it by its ID.
-                Err(_) if c.close_reason().is_some() => {}
-                done => return done,
-            }
-        }
-        Self::ask(&self.dial(addr).await?, body).await
-    }
-    async fn ask(c: &Connection, body: &Value) -> Result<Value> {
-        let (mut send, mut recv) = c.open_bi().await?;
-        send.write_all(body.to_string().as_bytes()).await?;
-        send.finish()?;
-        let reply = tokio::time::timeout(Duration::from_secs(20), recv.read_to_end(MAX_MSG)).await
-            .map_err(|_| anyhow!("no reply"))??;
-        Ok(serde_json::from_slice(&reply).unwrap_or(json!({})))
-    }
-
     /// Hand a message to the orchestrator and wait for its answer (a refusal if it stays silent).
-    async fn ask_orch(&self, from: &EndpointId, body: Value) -> Value {
+    async fn ask_orch(&self, from: &PublicKey, body: Value) -> Value {
         let r = self.next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.verdicts.lock().await.insert(r, tx);
@@ -121,47 +82,16 @@ impl Shared {
     }
 }
 
-#[derive(Clone)]
-struct Verse(Arc<Shared>);
-
-impl std::fmt::Debug for Verse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Verse") }
-}
-
-impl ProtocolHandler for Verse {
-    async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
-        let s = &self.0;
-        let from = conn.remote_id();
-        loop {
-            let Ok((mut send, mut recv)) = conn.accept_bi().await else { break };
-            let Ok(raw) = recv.read_to_end(MAX_MSG).await else { break };
-            let body: Value = serde_json::from_slice(&raw).unwrap_or(json!(null));
-            let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if !*s.ready.borrow() { break }
-            let friend = s.friends.lock().await.contains(&from);
-            let reply = if kind == "ping" {
-                json!({"t": "pong"})                       // presence: answered here, never forwarded
-            } else if kind == "knock" && !friend {
-                if s.knock_allowed().await { s.ask_orch(&from, body).await }
-                else { json!({"t": "refused", "why": "too many requests; try again in a minute"}) }
-            } else if friend {
-                s.ask_orch(&from, body).await
-            } else {
-                json!({"t": "refused", "why": "not a friend of this swarm"})
-            };
-            if send.write_all(reply.to_string().as_bytes()).await.is_err() || send.finish().is_err() { break; }
-            if !friend && kind != "knock" && kind != "ping" {
-                let _ = tokio::time::timeout(Duration::from_secs(5), send.stopped()).await;   // closing now would lose the reply
-                break;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn parse_target(to: &str) -> Result<EndpointAddr> {
-    if let Ok(id) = EndpointId::from_str(to) { return Ok(id.into()); }
-    Ok(EndpointTicket::from_str(to).map_err(|e| anyhow!("not an ID or ticket: {e}"))?.into())
+/// A message from another swarm: who may say what.
+async fn arrived(s: Arc<Shared>, from: PublicKey, body: Value) -> Answer {
+    let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("");
+    if !*s.ready.borrow() { return Answer::Nothing }
+    let friend = s.friends.lock().await.contains(&from);
+    if kind == "ping" { return Answer::Reply(json!({"t": "pong"})) }        // presence: answered here, never forwarded
+    if friend { return Answer::Reply(s.ask_orch(&from, body).await) }
+    if kind != "knock" { return Answer::Refuse(json!({"t": "refused", "why": "not a friend of this swarm"})) }
+    if !s.knock_allowed().await { return Answer::Reply(json!({"t": "refused", "why": "too many requests; try again in a minute"})) }
+    Answer::Reply(s.ask_orch(&from, body).await)
 }
 
 async fn handle_orch(s: Arc<Shared>, text: String) {
@@ -169,10 +99,9 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
     if s.devices.get().is_some_and(|d| d.handle(&mut v)) { return }
     match v.get("t").and_then(|t| t.as_str()) {
         Some("friends") => {
-            let ids: HashSet<EndpointId> = v.get("ids").and_then(|a| a.as_array()).into_iter().flatten()
-                .filter_map(|x| x.as_str().and_then(|x| EndpointId::from_str(x).ok())).collect();
-            let mut conns = s.conns.lock().await;
-            conns.retain(|id, c| { let keep = ids.contains(id); if !keep { c.close(0u32.into(), b"unfriended"); } keep });
+            let ids: HashSet<PublicKey> = v.get("ids").and_then(|a| a.as_array()).into_iter().flatten()
+                .filter_map(|x| x.as_str().and_then(|x| x.parse().ok())).collect();
+            s.links.close_except(|id| ids.contains(id), "unfriended").await;
             *s.friends.lock().await = ids;
             s.ready.send_replace(true);
         }
@@ -204,9 +133,9 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let body = v.get("body").cloned().unwrap_or(json!({}));
             let post_to = v.get("post").cloned();
             tokio::spawn(async move {
-                let addr = parse_target(&to);
-                let peer = addr.as_ref().map(|a| a.id.to_string()).unwrap_or_default();
-                let res = match addr { Ok(a) => s.request(a, &body).await, Err(e) => Err(e) };
+                let to = Target::parse(&to);
+                let peer = to.as_ref().map(|t| t.id().to_string()).unwrap_or_default();
+                let res = match to { Ok(t) => s.links.request(t, &body).await, Err(e) => Err(e) };
                 match res {
                     Ok(reply) => s.tell(json!({"t": "sent", "ref": r, "ok": true, "reply": reply, "peer": peer})),
                     Err(e) => {
@@ -275,14 +204,14 @@ async fn start_post(s: Arc<Shared>, key: SecretKey) {
 /// Ping every friend; report who is online and how we reach them.
 async fn presence(s: Arc<Shared>) {
     loop {
-        let ids: Vec<EndpointId> = s.friends.lock().await.iter().cloned().collect();
+        let ids: Vec<PublicKey> = s.friends.lock().await.iter().cloned().collect();
         for id in ids {
             let s = s.clone();
             tokio::spawn(async move {
                 let t = Instant::now();
-                let ok = s.request(id.into(), &json!({"t": "ping"})).await.is_ok();
-                let path = if ok { s.conns.lock().await.get(&id).map(path_of).unwrap_or_default() } else { String::new() };
-                if !ok { s.conns.lock().await.remove(&id); }
+                let ok = s.links.request(id.into(), &json!({"t": "ping"})).await.is_ok();
+                let path = if ok { s.links.path(&id).await } else { String::new() };
+                if !ok { s.links.forget(&id).await; }
                 s.tell(json!({"t": "peer", "id": id.to_string(), "online": ok, "path": path,
                               "rtt_ms": if ok { t.elapsed().as_millis() as u64 } else { 0 }}));
             });
@@ -292,16 +221,16 @@ async fn presence(s: Arc<Shared>) {
 }
 
 pub async fn run(key: SecretKey, socket: String) -> Result<()> {
-    let ep = net::endpoint(&key, vec![VERSE_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()]).await?;
+    let links = Links::bind(key.clone(), net::VERSE).await?;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let gossip = iroh_gossip::Gossip::builder().spawn(ep.clone());
+    let gossip = links.gossip();
     let ptx = tx.clone();
     let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
-    let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), conns: Mutex::new(HashMap::new()),
+    let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
                               next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
-    let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone()))
-        .accept(iroh_gossip::ALPN, gossip.clone()).spawn();
+    let me = s.clone();
+    links.serve(Arc::new(move |from, body| Box::pin(arrived(me.clone(), from, body))), Some(gossip));
     tokio::spawn(presence(s.clone()));
     tokio::spawn(start_post(s.clone(), key.clone()));
     let dtx = s.to_orch.clone();
@@ -309,7 +238,7 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
         Ok(d) => { let _ = s.devices.set(d); }
         Err(e) => eprintln!("devices: {e}; the phone app can't connect"),       // the Gooberverse works without
     }
-    eprintln!("gooberverse: id {}", ep.id());
+    eprintln!("gooberverse: id {}", links.id());
 
     // Keep the orchestrator connection up (it restarts on every code change): reconnect every 3s.
     loop {
@@ -320,7 +249,7 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
                 let mut wrx = FramedRead::new(rd, LinesCodec::new_with_max_length(MAX_LINE));
                 let mut wtx = FramedWrite::new(wr, LinesCodec::new_with_max_length(MAX_LINE));
                 let cx = s.post.lock().await.as_ref().map(|p| json!({"a": p.address(), "x": p.x_hex()}));
-                let hello = json!({"t": "hello", "id": ep.id().to_string(), "ticket": EndpointTicket::new(ep.addr()).to_string(), "cx": cx});
+                let hello = json!({"t": "hello", "id": links.id().to_string(), "ticket": links.ticket(), "cx": cx});
                 if wtx.send(hello.to_string()).await.is_err() { continue; }
                 if let Some(d) = s.devices.get() { if wtx.send(d.hello().to_string()).await.is_err() { continue; } }
                 loop {
