@@ -560,42 +560,64 @@ class WorkspaceManager:
             return True, "documentation-only change; diff check passed"
 
         root = self.active_repo
-        commands = []
-        if (root / "go.mod").is_file():
-            commands = [["go", "test", "./..."]]
-        elif (root / "Cargo.toml").is_file():
-            commands = [["cargo", "test", "--locked", "--offline"]]
-        elif (root / "package.json").is_file():
-            try:
-                package = json.loads((root / "package.json").read_text(encoding="utf-8"))
-                if (package.get("scripts") or {}).get("test"):
-                    commands = [["npm", "test"]]
-            except (OSError, ValueError):
-                return False, "package.json is unreadable; refusing to push untested code"
-        elif (root / "pyproject.toml").is_file() or (root / "setup.cfg").is_file() or (root / "tests").is_dir() or (root / "test").is_dir():
-            config = ""
-            for config_file in (root / "pyproject.toml", root / "setup.cfg"):
-                if config_file.is_file():
-                    try:
-                        config += config_file.read_text(encoding="utf-8")
-                    except OSError:
-                        return False, f"{config_file.name} is unreadable; refusing to push untested code"
-            test_root = root / ("tests" if (root / "tests").is_dir() else "test")
-            test_files = list(test_root.rglob("test*.py")) if test_root.is_dir() else []
-            if not test_files:
-                return False, "Python project has no discoverable test files; refusing to push untested code"
-            pytest_style = "[tool.pytest" in config or "[tool:pytest]" in config
-            if not pytest_style:
-                for test_file in test_files[:100]:
-                    try:
-                        source = test_file.read_text(encoding="utf-8", errors="replace")
-                    except OSError:
-                        continue
-                    if "import pytest" in source or "def test_" in source:
-                        pytest_style = True
-                        break
-            commands = [["python3", "-m", "pytest", "-q"]] if pytest_style else [
-                ["python3", "-m", "unittest", "discover", "-s", test_root.name]]
+        verify_note = ""
+        changed_verify = [p for p in files if p == ".goober/verify" or p.endswith("/.goober/verify")]
+        if changed_verify:
+            verify_note = " NOTE: this task changes .goober/verify; review that file carefully."
+
+        # Read .goober/verify from the default branch (not the gated commit) so a task cannot weaken its own checks.
+        commands: List[list] = []
+        verify_source = ""
+        rc, verify_paths = self._git(["ls-tree", "-r", "--name-only", f"origin/{base}", "--", ".goober/verify"])
+        if rc != 0:
+            return False, f"cannot inspect .goober/verify on origin/{base}: {verify_paths[-300:]}"
+        has_verify = any(line.strip() == ".goober/verify" for line in verify_paths.splitlines())
+        if has_verify:
+            rc, content = self._git(["show", f"origin/{base}:.goober/verify"])
+            if rc != 0:
+                return False, f"cannot read .goober/verify from origin/{base}: {content[-300:]}"
+            verify_lines = [ln.strip() for ln in content.splitlines()]
+            verify_cmds = [ln for ln in verify_lines if ln and not ln.startswith("#")]
+            if not verify_cmds:
+                return False, f".goober/verify exists on origin/{base} but defines no commands; refusing to push untested code"
+            commands = [["sh", "-lc", cmd] for cmd in verify_cmds]
+            verify_source = f"from origin/{base}:.goober/verify"
+        else:
+            if (root / "go.mod").is_file():
+                commands = [["go", "test", "./..."]]
+            elif (root / "Cargo.toml").is_file():
+                commands = [["cargo", "test", "--locked", "--offline"]]
+            elif (root / "package.json").is_file():
+                try:
+                    package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+                    if (package.get("scripts") or {}).get("test"):
+                        commands = [["npm", "test"]]
+                except (OSError, ValueError):
+                    return False, "package.json is unreadable; refusing to push untested code"
+            elif (root / "pyproject.toml").is_file() or (root / "setup.cfg").is_file() or (root / "tests").is_dir() or (root / "test").is_dir():
+                config = ""
+                for config_file in (root / "pyproject.toml", root / "setup.cfg"):
+                    if config_file.is_file():
+                        try:
+                            config += config_file.read_text(encoding="utf-8")
+                        except OSError:
+                            return False, f"{config_file.name} is unreadable; refusing to push untested code"
+                test_root = root / ("tests" if (root / "tests").is_dir() else "test")
+                test_files = list(test_root.rglob("test*.py")) if test_root.is_dir() else []
+                if not test_files:
+                    return False, "Python project has no discoverable test files; refusing to push untested code"
+                pytest_style = "[tool.pytest" in config or "[tool:pytest]" in config
+                if not pytest_style:
+                    for test_file in test_files[:100]:
+                        try:
+                            source = test_file.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        if "import pytest" in source or "def test_" in source:
+                            pytest_style = True
+                            break
+                commands = [["python3", "-m", "pytest", "-q"]] if pytest_style else [
+                    ["python3", "-m", "unittest", "discover", "-s", test_root.name]]
         if not commands:
             return False, "code changed but no supported existing test suite was found; refusing to push"
 
@@ -607,29 +629,40 @@ class WorkspaceManager:
         src, home = tmp / "src", tmp / "home"
         home.mkdir()
         env = selfdev._gate_env(str(home))
+        total_timeout = 600.0
+        deadline = time.monotonic() + total_timeout
 
-        def run_step(command: list, cwd: Path, timeout: int = 600) -> Tuple[bool, str]:
+        def remaining() -> float:
+            return deadline - time.monotonic()
+
+        def run_step(command: list, cwd: Path, timeout: float = 0) -> Tuple[bool, str]:
+            limit = min(timeout, remaining()) if timeout > 0 else remaining()
+            if limit <= 0:
+                return False, f"{' '.join(command)} timed out (overall gate limit {total_timeout:.0f}s exceeded)"
             try:
-                result = subprocess.run(command, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
-            except (OSError, subprocess.TimeoutExpired) as e:
+                result = subprocess.run(command, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=limit)
+            except subprocess.TimeoutExpired:
+                return False, f"{' '.join(command)} timed out after {limit:.0f}s"
+            except OSError as e:
                 return False, f"{' '.join(command)} could not complete: {e}"
             if result.returncode != 0:
-                output = ((result.stdout or "") + (result.stderr or ""))[-1200:]
-                return False, f"{' '.join(command)} failed: {output}"
+                tail = "\n".join(((result.stdout or "") + (result.stderr or "")).splitlines()[-10:])[-1200:]
+                return False, f"{' '.join(command)} failed (exit {result.returncode}): {tail}"
             return True, ""
 
         try:
             ok, why = run_step(["git", "clone", "--quiet", "--no-local", "--no-checkout", str(root), str(src)], tmp, 300)
             if not ok:
-                return False, f"fresh credential-free clone failed: {why}"
+                return False, f"fresh credential-free clone failed: {why}{verify_note}"
             ok, why = run_step(["git", "checkout", "--quiet", "--detach", gated_sha], src, 120)
             if not ok:
-                return False, f"checkout of gated commit failed: {why}"
+                return False, f"checkout of gated commit failed: {why}{verify_note}"
             for command in commands:
                 ok, why = run_step(command, src)
                 if not ok:
-                    return False, why
-            return True, f"passed in a fresh credential-free clone: {'; '.join(' '.join(c) for c in commands)}"
+                    return False, f"{why}{verify_note}"
+            source = f" ({verify_source})" if verify_source else ""
+            return True, f"passed{source} in a fresh credential-free clone: {'; '.join(' '.join(c) for c in commands)}{verify_note}"
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
