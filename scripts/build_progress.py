@@ -135,6 +135,8 @@ def main():
                     tracker.set_progress(48, "SSH connected — running provision.sh...")
                 elif "gracefully halting" in low or "shutting down" in low:
                     tracker.set_progress(98, f"Shutting down VM & finalizing {image}...")
+                elif "converting hard drive" in low:
+                    tracker.set_progress(99, f"Compressing {image} (a few minutes, no output until it is done)...")
                 elif "builds finished" in low and "no artifacts" not in low:
                     tracker.set_progress(100, f"Build complete! {image} ready.")
 
