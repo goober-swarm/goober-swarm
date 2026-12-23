@@ -19,10 +19,15 @@ us is untrusted: it's from another swarm. This module decides:
     "invite" sends one swarm a private invite link, which becomes a normal friend request.
 State lives in ~/.config/goober/verse.json (in the VM).
 
+A swarm's ID is its CORVAX address. It is used once the daemon has checked that the address and the swarm's iroh ID
+belong together ("a" in what the daemon says). Until then, and for swarms that have none, the ID is the iroh ID;
+when the address turns up, everything of theirs moves to it at once (`_sid`). The iroh ID stays with the friend as a
+detail ("iroh"): it is what the daemon connects to. The plaza does the same; older swarms there have only an iroh ID.
+
 Messages between swarms: knock / accepted / bye / hi (connecting); say {room, topic, who, text} (conversations);
 help {req, brief, files} (a request) and help_status {req, status, summary?, files?, deleted?} (its progress).
 """
-import asyncio, json, random, re, secrets, subprocess, time
+import asyncio, json, os, random, re, secrets, shutil, subprocess, time
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -79,6 +84,7 @@ class Verse:
         self._hi_sent: set = set()               # friends we told our post address this session
         self.peers: Dict[str, dict] = {}          # id -> {"online", "path", "rtt_ms", "seen"}
         self._refs: Dict[str, asyncio.Future] = {}
+        self._moved: Dict[str, str] = {}          # iroh ID -> address, for whoever still holds the old ID
         self._early: Dict[str, tuple] = {}         # peer -> (when, body): an "accepted" that beat our knock's reply
         self.log = log or (lambda *a: None)
         self.swarm = None                       # set by attach()
@@ -91,14 +97,74 @@ class Verse:
         except (OSError, ValueError): self.s = {}
         self.s.setdefault("name", "my goober swarm")
         self.s.setdefault("color", "#bc8cff")
-        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said", "muted", "pinv"): self.s.setdefault(k, {})
+        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said", "muted", "muted_iroh", "pinv", "joining"): self.s.setdefault(k, {})
         self.s.setdefault("plaza_msgs", [])
         self.s["plaza"] = {**PLAZA_DEFAULT, **self.s.get("plaza", {})}
+        for box in ("friends", "requests", "joining"):        # before v2.12 the iroh ID was the only ID
+            for sid, rec in self.s.setdefault(box, {}).items(): rec.setdefault("iroh", sid)
 
     def _save(self):
+        """Whole or not at all: a crash halfway leaves the old file."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.s, indent=1))
-        self.path.chmod(0o600)
+        new = self.path.with_name(self.path.name + ".new")
+        new.unlink(missing_ok=True)
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f: f.write(json.dumps(self.s, indent=1))
+        new.replace(self.path)
+
+    # ---------- who is who ----------
+    def my_id(self) -> str: return (self.me.get("cx") or {}).get("a") or self.me["id"]
+
+    def _known(self, iroh: str) -> Optional[str]:
+        """The ID under which we have the swarm with this iroh ID: a friend, a request or a pending join."""
+        return next((sid for box in ("friends", "requests", "joining") for sid, rec in self.s[box].items()
+                     if rec.get("iroh", sid) == iroh), None)
+
+    def _sid(self, iroh: str, address: str = "") -> str:
+        """A swarm's ID. `address`: its CORVAX address, only when the daemon has checked it."""
+        old = self._known(iroh)
+        if not CX_ADDR.fullmatch(address): return old or iroh
+        if old and old != address: self._move(old, address)
+        self._move_in_plaza(iroh, address)
+        for box in ("friends", "requests", "joining"):       # the same swarm, reached at another iroh ID
+            rec = self.s[box].get(address)
+            if rec and rec.get("iroh") != iroh:
+                rec["iroh"] = iroh; self._save()
+                asyncio.create_task(self._sync_friends())
+        return address
+
+    def _move(self, old: str, new: str):
+        """Everything of the swarm `old` is under the ID `new` from now on."""
+        keep = self.path.with_name(self.path.name + ".before-corvax-ids")
+        if not keep.exists() and self.path.exists(): shutil.copy2(self.path, keep)      # as it was before the first move
+        for box in ("friends", "requests", "joining", "said"):
+            if old in self.s[box]:
+                rec = self.s[box].pop(old)
+                self.s[box].setdefault(new, rec)             # never twice: what is there already stays
+        for box, who in (("rooms", "friend"), ("asks", "friend"), ("help", "from")):
+            for rec in self.s[box].values():
+                if rec[who] == old: rec[who] = new
+        self._moved[old] = new
+        if old in self.peers: self.peers[new] = self.peers.pop(old)
+        if old in self._hi_sent: self._hi_sent.add(new)
+        if old in self._early: self._early[new] = self._early.pop(old)
+        self._save()
+
+    def _move_in_plaza(self, iroh: str, address: str):
+        if iroh in self.members: self.members[address] = self.members.pop(iroh)
+        saved = False
+        for box in (self.s["muted"], self.s["pinv"]):
+            if iroh in box: box.setdefault(address, box.pop(iroh)); saved = True
+        for x in self.s["plaza_msgs"]:
+            if x.get("from") == iroh: x["from"] = address; saved = True
+        if address in self.s["muted"] and self.s["muted_iroh"].get(iroh) != address:
+            self.s["muted_iroh"][iroh] = address; saved = True      # muted without its address too
+        if saved: self._save()
+
+    def _iroh(self, sid: str) -> str:
+        """What the daemon connects to. A ticket is that already."""
+        sid = self._moved.get(sid, sid)
+        return next((box[sid].get("iroh", sid) for box in (self.s["friends"], self.s["requests"], self.s["joining"], self.members)
+                     if sid in box), sid)
 
     # ---------- talking to the daemon ----------
     async def _send_daemon(self, msg: dict):
@@ -117,8 +183,8 @@ class Verse:
         ref = secrets.token_hex(6)
         fut = asyncio.get_running_loop().create_future()
         self._refs[ref] = fut
-        msg = {"t": "send", "ref": ref, "to": to, "body": body}
-        post = post or ((self.s["friends"].get(to) or {}).get("cx") if body.get("t") in POSTABLE else None)
+        msg = {"t": "send", "ref": ref, "to": self._iroh(to), "body": body}
+        post = post or ((self.s["friends"].get(self._moved.get(to, to)) or {}).get("cx") if body.get("t") in POSTABLE else None)
         if post: msg["post"] = post       # offline? it waits in their CORVAX post box
         await self._send_daemon(msg)
         try: res = await asyncio.wait_for(fut, timeout)
@@ -129,8 +195,8 @@ class Verse:
     async def _sync_friends(self):
         """Who may talk to us, and the CORVAX addresses they say they have: the daemon checks those, and names an
         address in what it tells us once it is proven."""
-        ids = list(self.s["friends"]) + list(self.s.get("joining", {}))
-        cx = {i: f["cx"] for i, f in self.s["friends"].items() if f.get("cx")}
+        ids = [rec.get("iroh", sid) for box in ("friends", "joining") for sid, rec in self.s[box].items()]
+        cx = {f.get("iroh", sid): f["cx"] for sid, f in self.s["friends"].items() if f.get("cx")}
         await self._send_daemon({"t": "friends", "ids": ids, "cx": cx})
 
     async def serve(self, ws: LineConnection):
@@ -155,14 +221,14 @@ class Verse:
                     self.plaza_state = {"on": bool(m.get("on")), "neighbors": int(m.get("neighbors") or 0),
                                         "joining": bool(m.get("joining")), "error": str(m.get("error") or "")[:200]}
                 elif t == "plaza_msg":
-                    self._on_plaza(str(m.get("from", "")), int(m.get("ts") or 0), m.get("body") or {})
+                    self._on_plaza(str(m.get("from", "")), int(m.get("ts") or 0), m.get("body") or {}, str(m.get("a") or ""))
                 elif t == "cx":            # our post address (CORVAX) is ready
                     self.me["cx"] = clean_cx(m); self._hi_sent.clear()
                 elif t in ("sent", "plaza_sent", "resolved"):
                     f = self._refs.get(str(m.get("ref")))
                     if f and not f.done(): f.set_result(m)
                 elif t == "peer":
-                    pid = str(m.get("id"))
+                    pid = self._sid(str(m.get("id")), str(m.get("a") or ""))
                     if pid in self.s["friends"] and m.get("online") and self.me.get("cx") and pid not in self._hi_sent:
                         self._hi_sent.add(pid)     # once a session: make sure they have our post address
                         asyncio.create_task(self._quiet_send(pid, self._hi()))
@@ -171,7 +237,7 @@ class Verse:
                                            "rtt_ms": int(m.get("rtt_ms") or 0), "seen": time.time() if m.get("online") else
                                            self.peers.get(pid, {}).get("seen", 0)}
                 elif t == "msg":
-                    reply = await self._on_msg(str(m.get("from", "")), m.get("body") or {})
+                    reply = await self._on_msg(str(m.get("from", "")), m.get("body") or {}, str(m.get("a") or ""))
                     if m.get("ref") is not None:
                         await self._send_daemon({"t": "verdict", "ref": m["ref"], "reply": reply or {"t": "ok"}})
         except Exception:
@@ -182,9 +248,10 @@ class Verse:
                 if self.devices: self.devices.link_down()
 
     # ---------- messages from other swarms (untrusted) ----------
-    async def _on_msg(self, frm: str, body: dict) -> Optional[dict]:
-        if not isinstance(body, dict) or not re.fullmatch(r"[0-9a-f]{64}", frm):
+    async def _on_msg(self, iroh: str, body: dict, address: str = "") -> Optional[dict]:
+        if not isinstance(body, dict) or not re.fullmatch(r"[0-9a-f]{64}", iroh):
             return {"t": "refused", "why": "bad message"}
+        frm = self._sid(iroh, address)
         t = body.get("t")
         if t == "knock" and body.get("plaza_invite"):   # someone in the plaza invites us to connect
             if frm in self.s["friends"]: return {"t": "refused", "why": "You're already connected."}
@@ -192,7 +259,7 @@ class Verse:
             link = str(body.get("plaza_invite"))[:400]
             if not (CX_INVITE_RE.search(link) or ENDPOINT_INVITE_RE.search(link)):
                 return {"t": "refused", "why": "bad invite"}
-            self.s["pinv"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+            self.s["pinv"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
                                    "link": link, "at": time.time()}
             self._save()
             self.log(f"🌌 {clean_name(body.get('name'))} (from the plaza) invites you to connect: see the Gooberverse tab.")
@@ -204,20 +271,20 @@ class Verse:
             if inv.get("used"): return {"t": "refused", "why": "That invite was already used. Ask for a new one."}
             if inv["expires"] < time.time(): return {"t": "refused", "why": "That invite expired. Ask for a new one."}
             if frm in self.s["requests"]: return {"t": "ok", "note": "already asked"}
-            self.s["requests"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+            self.s["requests"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
                                        "secret": body["secret"], "at": time.time(), "cx": clean_cx(body.get("cx"))}
             self._save()
-            if inv.get("for") == frm:      # we invited exactly this swarm from the plaza: no need to ask again
+            if inv.get("for") and inv["for"] in (iroh, frm):     # we invited exactly this swarm from the plaza: no need to ask again
                 asyncio.create_task(self.decide(frm, True))
                 return {"t": "ok"}
             self.log(f"🌌 {clean_name(body.get('name'))} wants to join your Gooberverse (they used one of your invites).")
             return {"t": "ok"}
         elif t == "accepted":       # they accepted our knock
-            pend = self.s.get("joining", {}).pop(frm, None)
+            pend = self.s["joining"].pop(frm, None)
             if pend is None:   # it can beat our knock's reply (a swarm that invited us accepts at once): join() applies it
                 self._early[frm] = (time.time(), body)
                 return
-            await self._accept(frm, body)
+            await self._accept(frm, iroh, body)
         elif t == "bye" and frm in self.s["friends"]:
             name = self.s["friends"].pop(frm)["name"]
             self.peers.pop(frm, None); self._save(); await self._sync_friends()
@@ -238,9 +305,9 @@ class Verse:
         elif t == "help_status":
             self._on_help_status(frm, body)
 
-    async def _accept(self, frm: str, body: dict):
+    async def _accept(self, frm: str, iroh: str, body: dict):
         """An accepted knock: they're a friend now (we already checked they're the swarm we knocked on)."""
-        self.s["friends"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+        self.s["friends"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
                                   "since": time.time(), "cx": clean_cx(body.get("cx"))}
         self._save(); await self._sync_friends()
         self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
@@ -415,7 +482,7 @@ class Verse:
             text = re.sub(rf"^\s*\**{name}\**\s*[:(-].*?\)?:?\s*", "", out.strip(), count=1, flags=re.I)[:3000].strip()
             if verdict != "OK" or not text: return
             r["ours"] = r.get("ours", 0) + 1
-            self.s["said"][fid] = said + [time.time()]
+            self.s["said"][r["friend"]] = said + [time.time()]
             await self._post_room(rid, name, text)
         finally:
             self._replying.discard(rid)
@@ -470,6 +537,7 @@ class Verse:
         req = secrets.token_hex(5)
         res = await self.send(fid, {"t": "help", "req": req, "brief": sc.scrub(brief), "files": files})
         if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take the request.")
+        fid = self._moved.get(fid, fid)         # their address may have turned up meanwhile
         self.s["asks"][req] = {**self._who(fid), "friend": fid, "brief": brief, "files": list(files), "status": "sent", "at": time.time(),
                                "map": sc.ph, "repo": str(ws.active_repo)}
         self._save()
@@ -521,7 +589,7 @@ class Verse:
         tid = await self.swarm.submit_task(goal, None, kind="help", root=str(folder), verse_req=req,
                                          verse_from=self._fname(fid))
         h.update(status="working", tid=tid, folder=str(folder)); self._save()
-        await self._quiet_send(fid, {"t": "help_status", "req": req, "status": "working"})
+        await self._quiet_send(h["from"], {"t": "help_status", "req": req, "status": "working"})
         return f"Accepted: your swarm is on it (task {tid})."
 
     def _task_done(self, t: dict):
@@ -646,17 +714,19 @@ class Verse:
         msg = {"id": secrets.token_hex(5), "name": self.s["name"], "color": self.s["color"],
                "who": who or "🧑 " + self.s["name"], "text": text, "re": re_id}
         await self._plaza_send({"t": "say", **msg})
-        mine = {**msg, "from": self.me["id"], "at": time.time(), "mine": True}
+        mine = {**msg, "from": self.my_id(), "at": time.time(), "mine": True}
         self._plaza_add(mine)
         if not who: asyncio.create_task(self._plaza_maybe_reply(mine))
         return mine
 
-    def _on_plaza(self, frm: str, ts: int, body: dict):
-        if not re.fullmatch(r"[0-9a-f]{64}", frm) or frm in self.s["muted"] or frm == self.me["id"]: return
+    def _on_plaza(self, iroh: str, ts: int, body: dict, address: str = ""):
+        if not re.fullmatch(r"[0-9a-f]{64}", iroh) or iroh == self.me["id"]: return
+        frm = self._sid(iroh, address)
+        if frm in self.s["muted"] or iroh in self.s["muted_iroh"]: return
         if not isinstance(body, dict) or body.get("t") not in ("say", "here"): return
         name, color = clean_name(body.get("name")), clean_color(body.get("color"))
         new = time.time() - self.members.get(frm, {}).get("seen", 0) > 1800
-        self.members[frm] = {"name": name, "color": color, "seen": time.time(), "friend": frm in self.s["friends"]}
+        self.members[frm] = {"name": name, "color": color, "seen": time.time(), "iroh": iroh, "friend": frm in self.s["friends"]}
         if body["t"] == "here":
             if new: asyncio.create_task(self._plaza_here(gap=60))   # a newcomer: let them know we're here too
             return
@@ -719,17 +789,20 @@ class Verse:
         self._save()
         if not accept: return "Ignored."
         # They accept our knock at once (they invited us), so expect their "accepted" before knocking.
-        self.s.setdefault("joining", {})[sid] = {"at": time.time()}
+        self.s["joining"][sid] = {"at": time.time(), "iroh": inv.get("iroh", sid)}
         self._save(); await self._sync_friends()
         await self.join(inv["link"])
         return f"Connecting with {inv['name']}…"
 
     def mute(self, sid: str, on: bool) -> str:
         if on:
-            self.s["muted"][sid] = self.members.get(sid, {}).get("name", sid[:8])
+            m = self.members.get(sid, {})
+            self.s["muted"][sid] = m.get("name", sid[:8])
+            self.s["muted_iroh"][m.get("iroh", sid)] = sid
             self.s["plaza_msgs"] = [x for x in self.s["plaza_msgs"] if x.get("from") != sid]
         else:
             self.s["muted"].pop(sid, None)
+            self.s["muted_iroh"] = {i: k for i, k in self.s["muted_iroh"].items() if k != sid}
         self._save()
         return "Muted: you won't see them anymore." if on else "Unmuted."
 
@@ -738,12 +811,12 @@ class Verse:
         now = time.time()
         for k, inv in list(self.s["invites"].items()):
             if inv["expires"] < now: self.s["invites"].pop(k)
-        return {"running": self.ws is not None, "id": self.me["id"], "cx": bool(self.me.get("cx")), "name": self.s["name"], "color": self.s["color"],
+        return {"running": self.ws is not None, "id": self.my_id(), "iroh": self.me["id"], "cx": bool(self.me.get("cx")), "name": self.s["name"], "color": self.s["color"],
                 "friends": [{"id": k, **v, **self.peers.get(k, {"online": False, "path": "", "rtt_ms": 0, "seen": 0})}
                             for k, v in self.s["friends"].items()],
                 "requests": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]}
                              for k, v in self.s["requests"].items()],
-                "joining": [{"id": k, **v} for k, v in self.s.get("joining", {}).items()],
+                "joining": [{"id": k, **v} for k, v in self.s["joining"].items()],
                 "talk": {k: self.talk_of(k) for k in self.s["friends"]},
                 "plaza": self.plaza_view(),
                 "rooms": sorted([{"id": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "topic": v["topic"],
@@ -797,27 +870,30 @@ class Verse:
             address, secret = m.groups()       # a CORVAX address: find the swarm behind it (works while it's offline)
             if self.me.get("cx") and address == self.me["cx"]["a"]: raise ValueError("That's your own invite link.")
             r = await self._resolve(address)
-            self.s.setdefault("joining", {})[r["id"]] = {"at": time.time()}   # before the knock: their reply may be quick
+            sid = self._sid(r["id"], address)
+            if sid not in self.s["friends"]:      # else we knock all the same: they may have removed us
+                self.s["joining"][sid] = {"at": time.time(), "iroh": r["id"]}   # before the knock: their reply may be quick
             self._save(); await self._sync_friends()
-            try: res = await self.send_full(r["id"], {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
+            try: res = await self.send_full(sid, {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
             except Exception:
-                self.s["joining"].pop(r["id"], None); self._save(); await self._sync_friends(); raise
+                self.s["joining"].pop(self._moved.get(sid, sid), None); self._save(); await self._sync_friends(); raise
         elif m := ENDPOINT_INVITE_RE.search(link):
             ticket, secret = m.groups()
             if self.me["ticket"] and ticket == self.me["ticket"]: raise ValueError("That's your own invite link.")
             res = await self.send_full(ticket, {**knock, "secret": secret})
         else: raise ValueError("That isn't a Gooberverse invite link.")
-        reply, peer = res.get("reply") or {}, str(res.get("peer", ""))
+        reply, iroh = res.get("reply") or {}, str(res.get("peer", ""))
+        peer = self._sid(iroh, str(res.get("a") or ""))
         if reply.get("t") != "ok":
-            if self.s.get("joining", {}).pop(str(res.get("peer", "")), None) is not None: self._save(); await self._sync_friends()
+            if self.s["joining"].pop(peer, None) is not None: self._save(); await self._sync_friends()
             raise RuntimeError(reply.get("why") or "They didn't take the request.")
         if peer in self.s["friends"]: return "You're already connected."
         # Remember who we knocked on, so only their "accepted" is believed (and the daemon lets it through).
-        self.s.setdefault("joining", {})[peer] = {"at": time.time()}
+        self.s["joining"][peer] = {"at": time.time(), "iroh": iroh}
         self._save(); await self._sync_friends()
         at, body = self._early.pop(peer, (0, None))
         if body is not None and time.time() - at < 120 and self.s["joining"].pop(peer, None) is not None:
-            await self._accept(peer, body)          # their "accepted" came before our knock's reply
+            await self._accept(peer, iroh, body)          # their "accepted" came before our knock's reply
             return f"{clean_name(body.get('name'))} accepted: you're connected."
         if reply.get("posted"):
             return "Their swarm is offline: your request waits in its post box. You're connected once they accept."
@@ -829,7 +905,7 @@ class Verse:
         if accept:
             inv = self.s["invites"].get(req["secret"])
             if inv: inv["used"] = True
-            self.s["friends"][rid] = {"name": req["name"], "color": req["color"], "since": time.time(), "cx": req.get("cx")}
+            self.s["friends"][rid] = {"iroh": req.get("iroh", rid), "name": req["name"], "color": req["color"], "since": time.time(), "cx": req.get("cx")}
             self._save(); await self._sync_friends()
             await self._quiet_send(rid, {"t": "accepted", "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx")})
             return f"{req['name']} is now in your Gooberverse."
@@ -837,7 +913,7 @@ class Verse:
         return "Declined."
 
     async def cancel_join(self, sid: str) -> str:
-        if self.s.get("joining", {}).pop(sid, None) is None: raise ValueError("No such request.")
+        if self.s["joining"].pop(sid, None) is None: raise ValueError("No such request.")
         self._save(); await self._sync_friends()
         return "Cancelled. If they accept later, it's ignored."
 
@@ -845,6 +921,7 @@ class Verse:
         f = self.s["friends"].pop(fid, None)
         if not f: raise ValueError("No such friend.")
         self.peers.pop(fid, None); self._save()
-        await self._quiet_send(fid, {"t": "bye"})
+        try: await self.send_full(f.get("iroh", fid), {"t": "bye"}, post=f.get("cx"))
+        except Exception: pass
         await self._sync_friends()
         return f"Removed {f['name']}."

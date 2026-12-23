@@ -18,7 +18,7 @@
 //!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
 //!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
-//!   msg, peer and sent also carry "a", that swarm's CORVAX address, once its signature is checked (book.rs).
+//!   msg, peer, sent and plaza_msg also carry "a", that swarm's CORVAX address, once its signature is checked (book.rs).
 //!   orchestrator -> daemon: {"t":"friends","ids":[...],"cx"?:{ID:{"a","x"}}} (friends, plus swarms we asked to join; cx: the CORVAX addresses they say they have)
 //!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID, ticket or CORVAX address,"body","post"?:{"a","x"}}
 //!                           | {"t":"resolve","ref","a"} (an invite's CORVAX address -> iroh ID and x key)
@@ -52,7 +52,7 @@ struct Shared {
     /// connects gets no answer, so it leaves its message in our post box.
     ready: watch::Sender<bool>,
     /// CORVAX addresses: std's mutex, never held across an await.
-    book: std::sync::Mutex<Book>,
+    book: Arc<std::sync::Mutex<Book>>,
     /// Something about friends changed: look at them again now.
     look: Notify,
     to_orch: mpsc::UnboundedSender<String>,
@@ -280,8 +280,13 @@ pub async fn run(key: SecretKey, seed: [u8; 32], socket: String) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let gossip = links.gossip();
     let ptx = tx.clone();
-    let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
-    let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), book: Default::default(), look: Notify::new(),
+    let book = Arc::new(std::sync::Mutex::new(Book::default()));
+    let heard = book.clone();
+    let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), seed, Arc::new(move |v: Value| {
+        if let (Some(a), Some(id)) = (v["a"].as_str(), v["from"].as_str().and_then(|x| x.parse().ok())) { heard.lock().unwrap().prove(id, a); }
+        let _ = ptx.send(v.to_string());
+    })));
+    let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), book, look: Notify::new(),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
                               next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
     let me = s.clone();
