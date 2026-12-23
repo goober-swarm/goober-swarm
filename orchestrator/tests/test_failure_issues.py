@@ -9,12 +9,20 @@ from harness import Harness
 
 
 class FakeGitHub:
-    def __init__(self, open_issues=()):
+    def __init__(self, open_issues=(), pages=None):
         self.calls, self.open = [], list(open_issues)
+        self.pages = pages          # optional {page number: open issues}; GET returns that page
+        self.fail = False           # when set, the open-issues lookup fails
 
     def api(self, method, path, body=None):
         self.calls.append((method, path, body))
-        if method == "GET": return True, self.open
+        if method == "GET":
+            if self.fail: return False, "GitHub lookup failed"
+            if self.pages is not None:
+                query = path.split("?", 1)[1] if "?" in path else ""
+                params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+                return True, self.pages.get(int(params.get("page", 1)), [])
+            return True, self.open
         if path.endswith("/issues"): return True, {"html_url": "https://github.com/o/r/issues/1"}
         return True, {}
 
@@ -59,6 +67,50 @@ class ReporterTests(unittest.TestCase):
         self.gh.calls.clear()
         self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/9")
         self.assertFalse([c for c in self.gh.calls if c[0] == "POST"])
+
+    def _draft(self):
+        for _ in range(F.STALL_THRESHOLD - 1): self.r.stall("BLIP returned TIMEOUT")
+        return self.r.stall("BLIP returned TIMEOUT")
+
+    def _issue_posts(self):
+        return [c for c in self.gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
+
+    def test_an_open_duplicate_with_any_label_stops_a_new_issue(self):
+        d = self._draft()
+        self.gh.open = [{"title": d["title"], "html_url": "https://github.com/o/r/issues/7",
+                         "labels": [{"name": "goober"}]}]
+        self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/7")
+        self.assertEqual(self._issue_posts(), [])
+        self.assertEqual(self.r.state["last_error"], "")
+
+    def test_a_duplicate_on_a_later_page_is_found(self):
+        d = self._draft()
+        first = [{"title": f"unrelated {i}", "html_url": f"https://github.com/o/r/issues/{i}"}
+                 for i in range(100)]
+        self.gh.pages = {1: first, 2: [{"title": d["title"], "html_url": "https://github.com/o/r/issues/42"}]}
+        self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/42")
+        self.assertEqual(self._issue_posts(), [])
+        gets = [c for c in self.gh.calls if c[0] == "GET"]
+        self.assertEqual(len(gets), 2)                       # page 1 was full, so page 2 was checked
+
+    def test_a_pull_request_with_the_same_title_is_ignored(self):
+        d = self._draft()
+        self.gh.open = [{"title": d["title"], "html_url": "https://github.com/o/r/pull/5",
+                         "pull_request": {"url": "https://api.github.com/repos/o/r/pulls/5"}}]
+        self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/1")
+        self.assertEqual(len(self._issue_posts()), 1)
+
+    def test_a_failed_lookup_files_nothing_and_can_be_retried(self):
+        d = self._draft()
+        self.gh.fail = True
+        self.assertEqual(self.r.file(d), "")
+        self.assertEqual(self._issue_posts(), [])
+        self.assertTrue(self.r.state["last_error"])
+        self.gh.fail = False
+        self.gh.calls.clear()
+        self.assertEqual(self.r.file(d), "https://github.com/o/r/issues/1")
+        self.assertEqual(len(self._issue_posts()), 1)
+        self.assertEqual(self.r.state["last_error"], "")
 
     def test_state_survives_a_restart(self):
         for _ in range(F.THRESHOLD): self.r.turn("ZORP", "TIMEOUT")
