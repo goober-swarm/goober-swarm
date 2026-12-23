@@ -136,8 +136,10 @@ class WorkspaceManager:
             return "", "unsafe repository checkout path"
         if not (clone / ".git").exists():
             clone.parent.mkdir(parents=True, exist_ok=True)
-            rc, out = self._git(["clone", "--quiet", "--filter=blob:none", "--", f"https://github.com/{slug}.git",
-                                 str(clone)], cwd=self.root, timeout=300)
+            # A full clone, not a partial one: the push gate clones this checkout locally, and a partial clone's
+            # missing objects can't be fetched through it ("could not fetch ... from promisor remote", #303)
+            rc, out = self._git(["clone", "--quiet", "--", f"https://github.com/{slug}.git", str(clone)],
+                                cwd=self.root, timeout=300)
             if rc != 0:
                 return "", f"clone {slug} failed: {out[-300:]}"
         rc, origin = self._git(["remote", "get-url", "origin"], cwd=clone)
@@ -147,7 +149,13 @@ class WorkspaceManager:
         guarded, why = self._install_target_push_guard(clone)
         if not guarded:
             return "", why
-        rc, out = self._git(["fetch", "origin"], cwd=clone, timeout=180)
+        rc, partial = self._git(["config", "--get", "remote.origin.partialclonefilter"], cwd=clone)
+        if rc == 0 and partial.strip():   # made partial by an older version: fill it in once (#303)
+            self._git(["config", "--unset", "remote.origin.partialclonefilter"], cwd=clone)
+            self._git(["config", "--unset", "remote.origin.promisor"], cwd=clone)
+            rc, out = self._git(["fetch", "--refetch", "origin"], cwd=clone, timeout=600)
+        else:
+            rc, out = self._git(["fetch", "origin"], cwd=clone, timeout=180)
         if rc != 0:
             return "", f"fetch {slug} failed: {out[-300:]}"
         return str(clone), ""

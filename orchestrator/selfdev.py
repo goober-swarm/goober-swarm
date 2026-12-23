@@ -78,6 +78,17 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
             return GateResult(False, name, f"gate timed out after {timeout}s", time.time() - t0)
         except OSError as e:
             return GateResult(False, name, f"could not run {cmd[0]}: {e}", time.time() - t0)
+        if p.returncode != 0 and name == "clone":   # a git or network hiccup: try once more before failing (#303)
+            time.sleep(2)
+            left = timeout - (time.time() - t0)
+            if left > 0:
+                if cmd[1] == "clone": shutil.rmtree(src, ignore_errors=True)
+                try: p = run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=left)
+                except (subprocess.TimeoutExpired, OSError): pass
+            if p.returncode != 0:
+                return GateResult(False, name, "Couldn't make the gate's clone (a git or network problem, not a test "
+                                  "failure; the code was not tested): " +
+                                  ((p.stdout or "") + "\n" + (p.stderr or "")).strip()[-TAIL:], time.time() - t0)
         if p.returncode != 0:
             return GateResult(False, name, ((p.stdout or "") + "\n" + (p.stderr or "")).strip()[-TAIL:], time.time() - t0)
         return None
