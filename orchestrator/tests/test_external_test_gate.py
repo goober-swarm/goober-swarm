@@ -1,10 +1,9 @@
 """External target-repository gate: .goober/verify and fallback behavior (#252)."""
-import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -61,7 +60,10 @@ class ExternalTestGateTests(unittest.TestCase):
 
     def test_verify_file_present_runs_commands_in_order(self):
         # define verify on default branch (origin/main)
-        _commit_file(self.origin, ".goober/verify", "# comment\n\necho first > /tmp/goober_gate_order_test_$$\necho second\n", "add verify")
+        marker = self.tmp / "verify-order"
+        marker_path = shlex.quote(str(marker))
+        verify = f"# comment\n\necho first > {marker_path}\ntest \"$(cat {marker_path})\" = first\necho second\n"
+        _commit_file(self.origin, ".goober/verify", verify, "add verify")
         # refresh origin ref in work
         _git(["fetch", "origin"], self.work)
         # task makes a code change (does NOT touch verify)
