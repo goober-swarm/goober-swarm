@@ -50,9 +50,13 @@ class GateResult:
 
 
 def _gate_env(home: str) -> dict:
-    """A small, credential-free environment: the suite needs no keys, services or network."""
+    """A small, credential-free environment: the suite needs no keys, services or network. It still names the Rust
+    toolchain (rustup's cargo can't pick a version without RUSTUP_HOME) and Cargo's shared caches outside the image."""
     return {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": home, "LANG": "C.UTF-8",
-            "PYTHONDONTWRITEBYTECODE": "1", "GIT_TERMINAL_PROMPT": "0"}
+            "PYTHONDONTWRITEBYTECODE": "1", "GIT_TERMINAL_PROMPT": "0",
+            "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", "/usr/local/rustup"),
+            "CARGO_HOME": os.environ.get("GOOBER_CARGO_HOME", "/var/cache/goober/cargo"),
+            "CARGO_TARGET_DIR": os.environ.get("GOOBER_CARGO_TARGET_DIR", "/var/cache/goober/cargo-target")}
 
 
 def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = subprocess.run,
@@ -100,10 +104,7 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
                            for line in changed.splitlines())
 
         if link_changed:
-            cargo_env = dict(env)
-            cargo_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME", "/usr/local/rustup")   # the gate's env is minimal
-            cargo_env["CARGO_HOME"] = os.environ.get("GOOBER_CARGO_HOME", "/var/cache/goober/cargo")
-            cargo_env["CARGO_TARGET_DIR"] = os.environ.get("GOOBER_CARGO_TARGET_DIR", "/var/cache/goober/cargo-target")
+            cargo_env = env   # _gate_env already names the toolchain and Cargo's caches
             try:
                 cp = run(["cargo", "--version"], cwd=str(src / "link"), env=cargo_env, capture_output=True, text=True, timeout=30)
                 if cp.returncode != 0:

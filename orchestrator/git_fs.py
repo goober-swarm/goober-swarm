@@ -635,7 +635,7 @@ class WorkspaceManager:
             if (root / "go.mod").is_file():
                 commands = [["go", "test", "./..."]]
             elif (root / "Cargo.toml").is_file():
-                commands = [["cargo", "test", "--locked", "--offline"]]
+                commands = [["cargo", "test", "--locked"]]   # dependencies land in the shared cache on first use
             elif (root / "package.json").is_file():
                 try:
                     package = json.loads((root / "package.json").read_text(encoding="utf-8"))
