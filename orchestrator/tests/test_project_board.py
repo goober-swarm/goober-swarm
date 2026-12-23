@@ -78,6 +78,46 @@ class ProjectBoardTests(unittest.TestCase):
         self.assertTrue(self.board.viewer_can_update)
         self.assertEqual(self.board.status_options["Ready"], "ready-id")
 
+    def test_load_queries_items_in_board_position_order(self):
+        expected = "items(first: 100, after: $after, orderBy: {field: POSITION, direction: ASC})"
+        self.board.load()
+        self.assertEqual(len(self.gh.calls), 2)
+        self.assertTrue(all(expected in query for query, _ in self.gh.calls))
+
+    def test_load_preserves_github_board_order_across_pages(self):
+        """Returned dict iteration follows the mocked GitHub sequence, not issue number order."""
+        class OrderedGH(FakeGH):
+            def graphql(self, query, variables):
+                self.calls.append((query, dict(variables)))
+                numbers, end_cursor = ([96, 51, 104], "cursor-order-1") if variables["after"] is None \
+                    else ([99, 98], None)
+                project = {
+                    "id": "project-3",
+                    "viewerCanUpdate": True,
+                    "fields": {"nodes": [{
+                        "id": "field-status",
+                        "name": "Status",
+                        "options": [{"id": "ready-id", "name": "Ready"},
+                                    {"id": "progress-id", "name": "In progress"}],
+                    }]},
+                    "items": {
+                        "nodes": [
+                            {"id": f"item-{n}", "content": self.content(n),
+                             "fieldValues": {"nodes": [{"name": "Ready", "field": {"id": "field-status"}}]}}
+                            for n in numbers
+                        ],
+                        "pageInfo": {"hasNextPage": end_cursor is not None, "endCursor": end_cursor},
+                    },
+                }
+                return True, {"data": {"organization": {"projectV2": project}}}
+
+        gh = OrderedGH()
+        items = project_board.ProjectBoard(gh).load()
+        self.assertEqual(list(items), [96, 51, 104, 99, 98])
+        self.assertEqual([call[1]["after"] for call in gh.calls], [None, "cursor-order-1"])
+        expected = "items(first: 100, after: $after, orderBy: {field: POSITION, direction: ASC})"
+        self.assertTrue(all(expected in query for query, _ in gh.calls))
+
     def test_move_updates_cached_status_only_after_successful_mutation(self):
         self.board.load()
         self.assertTrue(self.board.move(11, "In progress"))

@@ -57,7 +57,7 @@ class ProjectBoard:
                   }
                 }
               }
-              items(first: 100, after: $after) {
+              items(first: 100, after: $after, orderBy: {field: POSITION, direction: ASC}) {
                 nodes {
                   id
                   content {

@@ -16,7 +16,7 @@ and web tools are switched off on purpose, and its folder may look read-only. Th
 - Every issue has exactly one umbrella label: goober for swarm/product/engineering work, or prospect for provider discovery and vetting.
 - Labels describe ownership or issue type only. Use GitHub's native Status field for workflow: Backlog (default), Ready, In progress, In review, Done, Blocked.
 - Never use lifecycle labels (backlog, ready, in-progress, in-review, done, blocked) or colon-separated labels.
-- A Goober may take only an open goober issue whose native Status is Ready, and only when it is not labelled human-led. A prospect issue is research, not an autonomous coding task.
+- A Goober may take only an open goober issue whose native Status is Ready, and only when it is not labelled human-led. A prospect issue is research, not an autonomous coding task. On Project #3, the top of the Ready column goes first; drag a card up to make it next.
 - Status meanings: Backlog = not started; Ready = available to pick up; In progress = active; In review = awaiting review; Done = completed; Blocked = cannot proceed.
 - For prospects: new lead → Backlog; research → In progress; vetted → Ready; human decision → In review; rejected → Done and closed; stale evidence → Blocked. Vetted means evidence checked, not roster approval.
 - Templates apply the umbrella label. A maintainer sets native Status to Ready when the work is actually ready. New issues start in Backlog by default.
