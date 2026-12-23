@@ -362,9 +362,9 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "corvax"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a646f45c6320a1d558b8b716ddaae8ae4fdea86b2e22f574810dbaf9c1ed6f3"
+checksum = "cab0b8b6dc6f503f0879a002b32f112af2f15cc955971fbcde3119d74805666d"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -378,6 +378,20 @@ dependencies = [
  "sha2 0.10.9",
  "unicode-normalization",
  "x25519-dalek",
+]
+
+[[package]]
+name = "corvax-iroh"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "092cd8bd51a13e2c46d9ff26fff3fa1d05c5105f3fba127fda2f26f3505b230a"
+dependencies = [
+ "corvax",
+ "futures-lite",
+ "iroh",
+ "iroh-gossip",
+ "log",
+ "tokio",
 ]
 
 [[package]]
@@ -958,6 +972,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "corvax",
+ "corvax-iroh",
  "futures-util",
  "iroh",
  "iroh-gossip",

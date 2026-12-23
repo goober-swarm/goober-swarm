@@ -45,7 +45,7 @@ before anything goes out.
 ### Settings {#settings}
 
 **⚙ Settings** (in the header, or `/settings` in the chat; saved in the VM). Its **Orchestration** section holds
-the options below; further sections cover Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
+the options below; further sections cover [paired devices](phone-app.html#devices) (the phone app), Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
 JSON** / **Copy AI prompt**, see [MCP](mcp.html)) and the swarm password. Running
 commands can also be switched with `/mode` in the chat. Its other sections: Tailscale, Telegram,
 **🛠 Self-development: issue bridge** (on/off, the Project #3 queue it reads — Ready work taken, In progress claimed,

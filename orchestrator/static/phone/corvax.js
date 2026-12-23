@@ -21,7 +21,7 @@ export class Bridge {
   stop() { clearTimeout(this.timer); clearTimeout(this.check); const w = this.ws; this.ws = null; w?.close(); this.state = ''; }
   /** A browser can end a page's connection in the background without saying so: ask, and open a new one if it is silent. */
   wake() {
-    if (['refused', 'removed', 'old', 'replaced'].includes(this.state)) return;     // these wait for the person
+    if (['refused', 'removed', 'old'].includes(this.state)) return;     // these wait for the person
     if (!this.ws) { clearTimeout(this.timer); this.tries = 0; return this.open(); }
     if (this.ws.readyState !== 1) return;                                           // still opening: the browser may be asking
     const w = this.ws, at = this.pong;

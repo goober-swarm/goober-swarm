@@ -2,7 +2,8 @@
 // docs-src/phone-app.md, and sample.js answers them the way a swarm does. This file knows nothing about how the
 // messages travel (corvax.js does) or how they look (screens.js does).
 export const VERSION = 1;
-const WAIT = 15000, PIECE = 262144;
+const WAIT = 15000, PIECE = 262144, LONGEST = 250000;      // bytes in one message; the swarm takes 256 KiB
+const OVER = ['denied', 'expired', 'unknown'];               // the swarm's last word: it closes the connection next
 const values = (o, key = 'id') => Object.entries(o || {}).map(([k, v]) => ({...v, [key]:k}));
 
 /** JSON merge patch (RFC 7396): what changed, on top of what we had. */
@@ -31,7 +32,10 @@ export class Device {
   onphase = () => {};
   constructor(link, {saved, save, wait = WAIT}) {
     Object.assign(this, {link, saved, save, ms:wait, phase:'', state:null, rev:null, open:new Map(), pics:new Map()});
-    link.onstate = s => s === 'connected' ? this.hello() : this.set(s);
+    link.onstate = s => {
+      if (s === 'connected') return this.hello();
+      if (!(OVER.includes(this.phase) && ['connecting', 'offline', 'closed'].includes(s))) this.set(s);
+    };
     link.ondata = d => { let m; try { m = JSON.parse(d); } catch (e) { return; } if (m && typeof m === 'object') this.got(m); };
   }
   set(phase, info) { this.phase = phase; this.onphase(phase, info); }
@@ -39,7 +43,7 @@ export class Device {
   stop() { this.link.stop(); for (const w of this.open.values()) w.lost(); }
   tell(m) { return this.link.send(JSON.stringify(m)); }
   hello() {
-    this.set('greeting');
+    if (!OVER.includes(this.phase)) this.set('greeting');      // else it only asks again, in case it is let in after all
     this.tell({t:'hello', v:VERSION, name:this.saved.name, secret:this.saved.secret, rev:this.rev ?? undefined});
   }
   got(m) {
@@ -48,7 +52,7 @@ export class Device {
       this.set('online');
       for (const w of this.open.values()) w.send();        // what was under way: the same id, so it runs once
     } else if (m.t === 'waiting') this.set('waiting', String(m.code));
-    else if (['denied', 'expired', 'unknown'].includes(m.t)) this.set(m.t);
+    else if (OVER.includes(m.t)) this.set(m.t === 'unknown' && this.saved.secret ? 'expired' : m.t);     // nobody is being paired there
     else if (m.t === 'update') this.set('update', m.side === 'swarm' ? 'swarm' : 'app');
     else if (m.t === 'state') {
       if (m.base !== undefined && m.base !== this.rev) return this.tell({t:'resync'});
@@ -61,7 +65,7 @@ export class Device {
   do(a, args = {}, id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')) {
     return new Promise((ok, no) => {
       const m = {t:'do', id, a, args};
-      if (JSON.stringify(m).length > 900000) return no(new Error('That is too long to send.'));
+      if (new TextEncoder().encode(JSON.stringify(m)).length > LONGEST) return no(new Error('That is too long to send.'));
       const done = f => x => { clearTimeout(timer); this.open.delete(id); f(x); };
       const w = {send:() => { if (this.phase === 'online') this.tell(m); }, ok:done(ok), no:done(no)};
       w.lost = () => w.no(Object.assign(new Error('The swarm didn\'t answer.'), {lost:true}));
@@ -69,8 +73,18 @@ export class Device {
       this.open.set(id, w); w.send();
     });
   }
-  messages(tid, since) { return this.do('messages', {tid, since}).then(d => d.messages); }
-  room(id, since) { return this.do('room', {id, since}).then(d => d.messages); }
+  messages(tid, since) { return this.all('messages', {tid}, since, 'ts'); }
+  room(id, since) { return this.all('room', {id}, since, 'at'); }
+  /** Many messages come in several answers. */
+  async all(a, args, since, at) {
+    const out = [];
+    for (;;) {
+      const d = await this.do(a, {...args, since});
+      out.push(...d.messages);
+      if (!d.more || !d.messages.length) return out;
+      since = d.messages.at(-1)[at];
+    }
+  }
   result(req) { return this.do('result', {req}); }
   /** A picture comes in pieces, and only when somebody opens it. */
   async image(src) {

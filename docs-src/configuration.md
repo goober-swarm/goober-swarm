@@ -24,6 +24,7 @@ Any `<NAME>_MODEL` key overrides that Goober's model ([details](goobers.html#mod
 | `{{state_file}}` | swarm on/off and [orchestration settings](webapp.html#settings) (bidding, review, run mode, allowlist) |
 | `~/workspace/.goober/` | screenshots (`shots/`), dev-server logs (`serve/`); hidden from agents |
 | `~/.config/goober/telegram.json` | the [Telegram](#telegram) bot token and your paired chat (mode 600) |
+| `~/.config/goober/devices.json` | [paired devices](phone-app.html#devices) of the phone app: their names and CORVAX addresses (mode 600) |
 | `/mnt/orchestrator/` | the orchestrator code, mounted from the host's `orchestrator/` folder |
 
 Tools Goobers can use with `goober_run` (and are told about): python3, node, git, jq, ripgrep, curl, sqlite3, ffmpeg,

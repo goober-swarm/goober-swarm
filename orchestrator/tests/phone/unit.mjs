@@ -35,6 +35,17 @@ const tests = {
       const w = make(), {d} = device(w, {name:'Phone', secret:'x'}); d.start(); await sleep(5); act(w); await until(() => d.phase === end, end);
     }
   },
+  async 'the last word stays, while the connection comes and goes'() {
+    const w = new SampleSwarm(), {d, link} = device(w); d.start(); await until(() => d.now, 'state'); w.remove(); await until(() => d.phase === 'unknown', 'unknown');
+    for (const s of ['offline', 'connecting', 'closed', 'connected']) { link.onstate(s); assert.equal(d.phase, 'unknown'); }
+    link.onstate('absent'); assert.equal(d.phase, 'absent', 'but the person hears when CORVAX is gone');
+    const {d:late} = device(new SampleSwarm({paired:false}), {name:'Phone', secret:'x'}); late.got({t:'unknown'}); assert.equal(late.phase, 'expired', 'a link nobody waits for');
+  },
+  async 'a long history comes in parts, and a message is measured in bytes'() {
+    const {d} = device(new SampleSwarm()); d.do = async (a, {since}) => ({messages:[{ts:since + 1}], more:since < 3});
+    assert.deepEqual((await d.messages('t', 1)).map(m => m.ts), [2, 3, 4]);
+    await assert.rejects(device(new SampleSwarm()).d.do('task.start', {goal:'ø'.repeat(130000)}), /too long/);
+  },
   async 'after a gap only the changes come, and nothing is missing or doubled'() {
     const w = new SampleSwarm({reply:0}), {d, link} = device(w); d.start(); await until(() => d.now, 'state');
     link.stop(); w.write('t1', 'Claude', 'USER', 'REPLY', 'while you were away');
@@ -86,7 +97,8 @@ const tests = {
     all[3].up(); assert.equal(all[3].sent[0].token, 'T'); assert.match(all[3].sent[0].ask, /^[0-9a-f]{32}$/, 'CORVAX refuses a hello without it');
     all[3].say({t:'removed'}); assert.equal(b.state, 'removed'); assert.equal(saved.token, undefined);
     b.wake(); assert.equal(all.length, 4, 'it waits for the person');
-    b.stop(); b.start(); all[4].up(); all[4].say({t:'replaced'}); assert.equal(b.state, 'replaced'); b.stop();
+    b.stop(); b.start(); all[4].up(); all[4].say({t:'replaced'}); assert.equal(b.state, 'replaced');
+    b.wake(); assert.equal(all.length, 6, 'the person came back to this one'); b.stop();
   },
 };
 for (const [name, f] of Object.entries(tests)) { try { await f(); console.log('ok', name); } catch (e) { console.error('FAILED', name, e); process.exitCode = 1; } }

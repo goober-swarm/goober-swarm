@@ -6,8 +6,6 @@ import {Loop, SampleSwarm} from './sample.js';
 
 const KEY = 'goober.device', AP = 'goober-app/1', $ = id => document.getElementById(id);
 const PAIR = /#pair=([a-z0-9]{52})\.([\w-]{16,64})\s*$/;
-// Remove this note when a released swarm has Settings → Paired devices (#289, #290).
-const SOON = 'Swarms can\'t pair devices yet: that part is still being built. Until then, try the app with sample data.';
 const APK = 'https://github.com/sloev/CORVAX/releases/download/android/corvax.apk';
 const android = /Android/.test(navigator.userAgent), apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
 
@@ -93,7 +91,7 @@ function welcome() {
   const scan = 'BarcodeDetector' in window ? button('Scan the QR code', () => scanWith(video, toastOr), true) : null;
   gate('welcome' + found + !!install, 'Your swarm, on this device',
     p('See your tasks, answer your Goobers and talk with friends in the Gooberverse, wherever you are.'),
-    p(SOON, 'note'), row(button('Try it with sample data', sample, true), install && button('Install the app', askInstall)),
+    row(button('Try it with sample data', sample), install && button('Install the app', askInstall)),
     el('ol', {},
       el('li', {className:found ? 'ok' : ''}, el('b', {textContent:found ? 'CORVAX is running' : 'Get the CORVAX app'}), p('It finds your swarm and keeps the connection private.', 'dim'),
         found ? null : android ? row(el('a', {className:'pill', href:APK, textContent:'Download for Android'}), openCorvax()) : p('It is out for Android. The one for Linux is on its way.', 'dim')),

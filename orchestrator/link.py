@@ -81,6 +81,7 @@ class Verse:
         self._early: Dict[str, tuple] = {}         # peer -> (when, body): an "accepted" that beat our knock's reply
         self.log = log or (lambda *a: None)
         self.swarm = None                       # set by attach()
+        self.devices = None                     # devices.Devices: its messages use the same daemon (set by main.py)
         self._replying: set = set()             # rooms where one of our Goobers is writing
         self.plaza_state = {"on": False, "neighbors": 0, "error": ""}   # from the daemon
         self._here_at = 0.0      # when we last announced ourselves in the plaza
@@ -131,12 +132,15 @@ class Verse:
         """The daemon's connection. One at a time; a new one replaces the old."""
         await ws.accept()
         self.ws = ws
+        if self.devices: self.devices.link_up(ws)
         try:
             while True:
                 try: m = json.loads(await ws.receive_text())
                 except ValueError: continue
                 t = m.get("t")
-                if t == "hello":
+                if str(t).startswith("dev"):
+                    if self.devices and self.ws is ws: self.devices.on_link(m)
+                elif t == "hello":
                     self.me = {"id": str(m.get("id", "")), "ticket": str(m.get("ticket", "")), "cx": clean_cx(m.get("cx"))}
                     await self._sync_friends()
                     if self.s["plaza"]["on"]: await self._send_daemon({"t": "plaza", "on": True})
@@ -168,7 +172,9 @@ class Verse:
         except Exception:
             pass
         finally:
-            if self.ws is ws: self.ws = None
+            if self.ws is ws:
+                self.ws = None
+                if self.devices: self.devices.link_down()
 
     # ---------- messages from other swarms (untrusted) ----------
     async def _on_msg(self, frm: str, body: dict) -> Optional[dict]:
@@ -283,13 +289,16 @@ class Verse:
         return (f"Your Goobers now join conversations with {f['name']} (at most {f['talk']['per_hour']} messages an hour)."
                 if on else f"Your Goobers stay out of conversations with {f['name']}; people can still talk.")
 
-    async def start_room(self, fid: str, topic: str) -> str:
+    async def start_room(self, fid: str, topic: str, wait: bool = True) -> str:
+        """A new conversation. `wait`: until the friend's swarm got the first message, or didn't."""
         if fid not in self.s["friends"]: raise ValueError("No such friend.")
         topic = re.sub(r"\s+", " ", str(topic)).strip()[:200]
         if not topic: raise ValueError("Give the conversation a topic.")
         rid = secrets.token_hex(5)
         self._new_room(rid, fid, topic)
-        await self.say(rid, f"Let's talk about: {topic}")
+        first = self.say(rid, f"Let's talk about: {topic}")
+        if wait: await first
+        else: asyncio.create_task(first)
         return rid
 
     def _new_room(self, rid: str, fid: str, topic: str):
