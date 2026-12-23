@@ -50,7 +50,7 @@ when needed, starts the VM with `GOOBER_HEADLESS=1 ./vm.sh up`, opens the app in
 own profile (falling back to the default browser), and stops the VM when that window closes. `--down` stops the VM,
 `--dir` prints the data folder.
 
-Releasing: push a tag (`git tag v2.1.0 && git push origin v2.1.0`) or run the *Release* workflow by hand. It
+Releasing: push a tag (`git tag v2.1.0 && git push origin v2.1.0`) or run the *Release* workflow by hand and type the version. It
 builds the AppImage and the Mac app, publishes them, and **deletes every older release**, so
 `releases/latest/download/GooberSwarm-x86_64.AppImage` always points at the newest one.
 
