@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" class="auto">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src ws://127.0.0.1:4799; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+<meta name="description" content="Your Goober Swarm on your phone: tasks and the Gooberverse, through the CORVAX app.">
+<meta name="version" content="dev">
+<title>Goober Swarm</title>
+<link rel="manifest" href="manifest.webmanifest">
+<!-- icons/ and logo-* come from brand/: scripts/build_phone_app.py copies them -->
+<link rel="icon" href="icons/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="screens.css">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="bar" id="update" role="status" hidden><span>A new version is ready.</span><button class="pill" id="reload">Reload</button></div>
+<div class="bar" id="bar" role="status" hidden></div>
+<main id="gate" hidden></main>
+<noscript>This app needs JavaScript.</noscript>
+</body>
+</html>

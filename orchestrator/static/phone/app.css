@@ -1,0 +1,26 @@
+/* What only the installable app has: the status bar, and the pages before you are connected. */
+.bar { flex-shrink:0; display:flex; align-items:center; gap:10px; padding:8px 14px; padding-top:max(8px, env(safe-area-inset-top)); background:var(--raise); font-size:14px; }
+.bar span { flex:1; min-width:0; }
+.bar .pill, .bar a.pill { padding:6px 14px; min-height:36px; background:var(--line); white-space:nowrap; }
+.bar:not([hidden]) ~ .screen .top { padding-top:10px; }
+a.pill { display:inline-grid; place-items:center; text-decoration:none; color:inherit; }
+a.pill.go { color:var(--on-accent); }
+#gate { flex:1; min-height:0; overflow-y:auto; padding:max(28px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom)); }
+#gate > div { max-width:440px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+#gate .logo { display:block; width:112px; height:112px; margin:-8px 0 -8px -8px; }
+#gate h1 { font-size:26px; line-height:1.2; margin:0; outline:0; text-wrap:balance; }
+#gate p { margin:0; }
+#gate .dim { color:var(--dim); font-size:14px; }
+#gate .note { background:var(--card); border-radius:14px; padding:12px 14px; font-size:14px; }
+#gate ol { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:18px; counter-reset:n; }
+#gate li { position:relative; padding-left:42px; counter-increment:n; display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
+#gate li::before { content:counter(n); position:absolute; left:0; top:0; width:28px; height:28px; border-radius:50%; background:var(--raise); display:grid; place-items:center; font-size:14px; font-weight:600; }
+#gate li.ok::before { content:'✓'; background:#5a9e6f; color:#0d1117; }
+#gate .btns { display:flex; gap:10px; flex-wrap:wrap; }
+#gate .pill { min-height:44px; background:var(--raise); }
+#gate .pill.go { background:#d97757; }
+#gate label { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--dim); width:100%; }
+#gate input { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:14px; padding:12px 14px; width:100%; font-size:16px; }
+#gate .code { font-size:44px; font-weight:700; letter-spacing:.12em; font-variant-numeric:tabular-nums; }
+#gate video { width:100%; aspect-ratio:1; object-fit:cover; border-radius:18px; background:#000; }
+body.gated .screen, body.gated nav { display:none; }
