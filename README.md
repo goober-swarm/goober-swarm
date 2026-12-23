@@ -14,6 +14,10 @@ the teammates best suited for them, and they all build **at the same time**. You
 with every Goober in a Pokédex-style **Goober-dex** (mood, talents, stats, fuel, recent work) and its live
 terminal one click away.
 
+- 📱 **Your swarm, in your pocket**: [pair your phone](https://goober-swarm.github.io/docs/phone-app.html) with a QR
+  code and start tasks, answer questions and allow commands from an app. The connection is **peer to peer and encrypted
+  from end to end**, through [CORVAX](https://github.com/sloev/CORVAX): no account, no port forwarding, no cloud in the
+  middle. New, for Android first. [Try the app with sample data](https://goober-swarm.github.io/app/)
 - 🆓 **Free tiers first**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more. Paid-only CLIs
   (Claude Code, Amp, Venice) are optional: sign in and they help out when no free Goober fits. [Which is which](https://goober-swarm.github.io/docs/goobers.html#cost).
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
@@ -30,8 +34,8 @@ terminal one click away.
 - 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
   help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed. Or meet new
   swarms in the opt-in public plaza. [How it works](https://goober-swarm.github.io/docs/gooberverse.html)
-- 📱 **From anywhere**: one click puts the VM on your own Tailscale network, so you can use the swarm from your phone
-  while it runs at home. [How](https://goober-swarm.github.io/docs/configuration.html#tailscale)
+- 🌍 **The full web app from anywhere**: one click puts the VM on your own Tailscale network, so you can open it on
+  another computer while the swarm runs at home. [How](https://goober-swarm.github.io/docs/configuration.html#tailscale)
 
 <p align="center"><img src="https://goober-swarm.github.io/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
 <sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>
