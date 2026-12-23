@@ -24,12 +24,18 @@ pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.
 pub(crate) struct Https { pub(crate) http: reqwest::Client, rt: tokio::runtime::Handle }
 impl Net for Https {
     fn post(&self, url: &str, body: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {
-        self.rt.block_on(async {
-            let res = self.http.post(url).header("content-type", "text/plain").body(body.to_vec()).timeout(timeout).send().await
-                .map_err(std::io::Error::other)?;
-            if !res.status().is_success() { return Err(std::io::Error::other(format!("HTTP {}", res.status()))) }
-            Ok(res.bytes().await.map_err(std::io::Error::other)?.to_vec())
-        })
+        // On the runtime's threads: corvax calls this from threads with a small stack (its inbox poll has 96 KB).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let request = self.http.post(url).header("content-type", "text/plain").body(body.to_vec()).timeout(timeout);
+        self.rt.spawn(async move {
+            let answer = async {
+                let res = request.send().await.map_err(std::io::Error::other)?;
+                if !res.status().is_success() { return Err(std::io::Error::other(format!("HTTP {}", res.status()))) }
+                Ok(res.bytes().await.map_err(std::io::Error::other)?.to_vec())
+            }.await;
+            let _ = tx.send(answer);
+        });
+        rx.recv().map_err(std::io::Error::other)?
     }
 }
 

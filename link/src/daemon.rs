@@ -32,20 +32,20 @@ use std::{
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
 use iroh::{
-    endpoint::{presets, Connection},
+    endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler, Router},
     Endpoint, EndpointAddr, EndpointId, SecretKey,
 };
 use iroh_tickets::endpoint::EndpointTicket;
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::net::UnixStream;
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 /// Longest line either side accepts: messages are at most 256 KiB of JSON (matches the orchestrator's MAX_LINE).
 const MAX_LINE: usize = 1024 * 1024;
 
-use crate::{corvax::Corvax, devices::Devices, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
+use crate::{corvax::Corvax, devices::Devices, net, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
 
 const MAX_MSG: usize = 256 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -54,6 +54,9 @@ const KNOCKS_PER_MIN: usize = 10;
 struct Shared {
     ep: Endpoint,
     friends: Mutex<HashSet<EndpointId>>,
+    /// The orchestrator has told us who our friends are. Until then nobody can be judged: post waits, and a swarm that
+    /// connects gets no answer, so it leaves its message in our post box.
+    ready: watch::Sender<bool>,
     conns: Mutex<HashMap<EndpointId, Connection>>,
     to_orch: mpsc::UnboundedSender<String>,
     knocks: Mutex<Vec<Instant>>,
@@ -127,6 +130,7 @@ impl ProtocolHandler for Verse {
             let Ok(raw) = recv.read_to_end(MAX_MSG).await else { break };
             let body: Value = serde_json::from_slice(&raw).unwrap_or(json!(null));
             let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !*s.ready.borrow() { break }
             let friend = s.friends.lock().await.contains(&from);
             let reply = if kind == "ping" {
                 json!({"t": "pong"})                       // presence: answered here, never forwarded
@@ -160,6 +164,7 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let mut conns = s.conns.lock().await;
             conns.retain(|id, c| { let keep = ids.contains(id); if !keep { c.close(0u32.into(), b"unfriended"); } keep });
             *s.friends.lock().await = ids;
+            s.ready.send_replace(true);
         }
         Some("verdict") => {
             if let Some(r) = v.get("ref").and_then(|r| r.as_u64()) {
@@ -244,6 +249,7 @@ async fn start_post(s: Arc<Shared>, key: SecretKey) {
             Err(e) => { eprintln!("gooberverse: CORVAX: {e}; retrying in {wait}s"); tokio::time::sleep(Duration::from_secs(wait)).await; wait = (wait * 2).min(600); }
         }
     }
+    let _ = s.ready.subscribe().wait_for(|r| *r).await;
     while let Some(a) = rx.recv().await {
         let kind = a.body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let friend = s.friends.lock().await.contains(&a.from);
@@ -276,15 +282,12 @@ async fn presence(s: Arc<Shared>) {
 }
 
 pub async fn run(key: SecretKey, socket: String) -> Result<()> {
-    let ep = Endpoint::builder(presets::N0).secret_key(key.clone())
-        .alpns(vec![VERSE_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()]).bind().await
-        .map_err(|e| anyhow!("bind: {e}"))?;
-    let _ = tokio::time::timeout(Duration::from_secs(15), ep.online()).await;
+    let ep = net::endpoint(&key, vec![VERSE_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()]).await?;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let gossip = iroh_gossip::Gossip::builder().spawn(ep.clone());
     let ptx = tx.clone();
     let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
-    let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), conns: Mutex::new(HashMap::new()),
+    let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), conns: Mutex::new(HashMap::new()),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
                               next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
     let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone()))
