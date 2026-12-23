@@ -72,7 +72,7 @@ class Scrubber:
 # ---------- what this swarm must never send ----------
 # Files holding this swarm's logins and keys (relative to $HOME). Everything sent to a friend is checked against
 # the secrets in them, plus every value in the keys panel.
-SECRET_FILES = [".config/goober/link.key", ".config/gh/hosts.yml", ".local/share/opencode/auth.json",
+SECRET_FILES = [".config/goober/link.key", ".config/goober/link.corvax", ".config/gh/hosts.yml", ".local/share/opencode/auth.json",
                 ".local/share/kilo/auth.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
                 ".gemini/google_accounts.json", ".config/antigravity/credential-user-scope", ".copilot/config.json",
                 ".grok/auth.json", ".vibe/.env", ".config/acli/global_auth_config.yaml", ".claude/.credentials.json",
@@ -95,7 +95,7 @@ def secrets_in_file(path: Path) -> List[str]:
         raw = path.read_bytes()
     except OSError:
         return []
-    if len(raw) == 32 and path.suffix == ".key":   # the swarm's iroh key: raw bytes
+    if len(raw) == 32 and path.suffix in (".key", ".corvax"):   # the swarm's iroh key and CORVAX seed: raw bytes
         return [raw.hex(), base64.b64encode(raw).decode()]
     text = raw.decode("utf-8", errors="replace").strip()
     out: List[str] = []

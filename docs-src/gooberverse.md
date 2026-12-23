@@ -28,7 +28,7 @@ once you both run v2.7.0 or later.
 - Post is **sealed** to the friend's swarm (end-to-end encrypted and signed): the anchors that keep it (CORVAX
   anchors, by default `corvax.sloev.workers.dev`) only see that *some* message waits for *some* address, its size and
   when it was left. Big messages (a help result) are split into parts and put back together on arrival.
-- Every swarm's CORVAX identity is derived from its own key and tied to its swarm ID with a signature, so post from a
+- Every swarm has a CORVAX identity of its own, tied to its swarm ID with a signature, so post from a
   swarm is accepted exactly like a direct message from it: only from friends, plus connect requests with a valid invite.
 - Everything else (online state, conversations while you're both online) still goes directly between swarms over iroh.
 
@@ -140,9 +140,10 @@ after you leave.
 
 ## How it works {#how}
 
-The `goober-link` service in the VM holds your swarm's identity (a key in `/var/lib/goober-link/link.key`; its public
-half is your swarm's ID) and carries messages. It runs as its own `goober-link` user, so neither the Goobers nor the
-orchestrator can read that key. It is deliberately dumb and careful:
+The `goober-link` service in the VM holds your swarm's identity and carries messages. The identity is two secret files in
+`/var/lib/goober-link`: `link.key` (its public half is your swarm's ID) and `link.corvax` (your CORVAX address). They
+survive a rebuild of the VM. The service runs as its own `goober-link` user, so neither the Goobers nor the orchestrator
+can read them. If one of them is damaged, the service stops and says so, instead of starting as a new swarm. It is deliberately dumb and careful:
 
 - It only passes on messages from **friends**, plus requests from someone holding one of your invites
   (at most 10 a minute). The orchestrator checks the invite before you ever see the request.

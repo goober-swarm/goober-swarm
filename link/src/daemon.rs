@@ -172,12 +172,12 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
 
 /// Our CORVAX side (post boxes, invite address): retried until an anchor answers. Arrivals are handled like iroh
 /// messages: a friend's goes to the orchestrator, a knock only within the knock rate limit, anything else is dropped.
-async fn start_post(s: Arc<Shared>, key: SecretKey) {
+async fn start_post(s: Arc<Shared>, key: SecretKey, seed: [u8; 32]) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Arrived>();
     let tell: Arc<dyn Fn(Arrived) + Send + Sync> = Arc::new(move |a| { let _ = tx.send(a); });
     let mut wait = 5;
     loop {
-        let started = match Corvax::new() { Ok(cx) => Post::start(key.clone(), &cx, tell.clone()).await, Err(e) => Err(e) };
+        let started = match Corvax::new() { Ok(cx) => Post::start(key.clone(), seed, &cx, tell.clone()).await, Err(e) => Err(e) };
         match started {
             Ok(p) => {
                 s.tell(json!({"t": "cx", "a": p.address(), "x": p.x_hex()}));
@@ -220,7 +220,7 @@ async fn presence(s: Arc<Shared>) {
     }
 }
 
-pub async fn run(key: SecretKey, socket: String) -> Result<()> {
+pub async fn run(key: SecretKey, seed: [u8; 32], socket: String) -> Result<()> {
     let links = Links::bind(key.clone(), net::VERSE).await?;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let gossip = links.gossip();
@@ -232,7 +232,7 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
     let me = s.clone();
     links.serve(Arc::new(move |from, body| Box::pin(arrived(me.clone(), from, body))), Some(gossip));
     tokio::spawn(presence(s.clone()));
-    tokio::spawn(start_post(s.clone(), key.clone()));
+    tokio::spawn(start_post(s.clone(), key.clone(), seed));
     let dtx = s.to_orch.clone();
     match Devices::start(&key, Arc::new(move |v: Value| { let _ = dtx.send(v.to_string()); })).await {
         Ok(d) => { let _ = s.devices.set(d); }

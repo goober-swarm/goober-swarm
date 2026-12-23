@@ -1,7 +1,9 @@
 import base64
+import tempfile
 import unittest
+from pathlib import Path
 
-from orchestrator.scrub import Guard, Scrubber
+from orchestrator.scrub import SECRET_FILES, Guard, Scrubber, secrets_in_file
 
 
 class ScrubberTests(unittest.TestCase):
@@ -90,6 +92,15 @@ class GuardTests(unittest.TestCase):
 
         self.assertEqual(result, "Token ‹withheld›")
         self.assertFalse(withheld)
+
+    def test_the_swarms_own_keys_are_secrets(self):
+        raw = bytes(range(100, 132))
+        with tempfile.TemporaryDirectory() as home:
+            for name in ("link.key", "link.corvax"):
+                self.assertIn(f".config/goober/{name}", SECRET_FILES)
+                path = Path(home) / name
+                path.write_bytes(raw)
+                self.assertTrue(Guard(secrets_in_file(path)).check(f"it is {raw.hex()}")[1])
 
 
 if __name__ == "__main__":
