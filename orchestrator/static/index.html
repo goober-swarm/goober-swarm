@@ -2276,7 +2276,7 @@ function renderSettings(d) {
 // NOTIFY:END
 
 let prevStatus = {}, prevAsking = {}, seenRuns = new Set(), unseen = 0, warmedFaces = new Set(), notifLog = [];
-const iconCache = {};
+const iconCache = {}, iconPending = {};
 const NOTIFY_WINDOW_MS = 10000, NOTIFY_LIMIT = 3;
 function askNotify() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); }
 
@@ -2284,27 +2284,31 @@ function askNotify() { if ('Notification' in window && Notification.permission =
 // The PNG is cached per name, and the same URL is used for the badge.
 function faceIcon(name) {
   name = name || 'ORCHESTRATOR';
-  if (iconCache[name]) return iconCache[name];
+  if (iconCache[name]) return Promise.resolve(iconCache[name]);
+  if (iconPending[name]) return iconPending[name];   // one decode per face, shared by callers
   const svg = avatar(name);
-  try {
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement('canvas'); c.width = c.height = 128;
-      c.getContext('2d').drawImage(img, 0, 0, 128, 128);
-      iconCache[name] = c.toDataURL('image/png');
-    };
-    img.onerror = () => { /* keep the SVG fallback; never cache it as if it were a PNG */ };
-    img.src = svg;
-  } catch (e) { /* the SVG still works as a fallback */ }
-  return iconCache[name] || svg;
+  iconPending[name] = new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        c.getContext('2d').drawImage(img, 0, 0, 128, 128);
+        iconCache[name] = c.toDataURL('image/png');
+        resolve(iconCache[name]);
+      };
+      img.onerror = () => { /* keep the SVG fallback; never cache it as if it were a PNG */ resolve(svg); };
+      img.src = svg;
+    } catch (e) { /* the SVG still works as a fallback */ resolve(svg); }
+  }).then((url) => { delete iconPending[name]; return url; });
+  return iconPending[name];
 }
 function warmFaces(d) {
   for (const a of (d && d.agents) || []) if (!warmedFaces.has(a.name)) { warmedFaces.add(a.name); faceIcon(a.name); }
 }
-function showNotification(info, tid) {
+async function showNotification(info, tid) {
   if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  const icon = await faceIcon(info.iconName);   // Chrome ignores SVG data: icons; wait for the cached canvas PNG
   unseen++; document.title = `(${unseen}) Goober Swarm`;
-  const icon = faceIcon(info.iconName);
   const n = new Notification(info.title, {
     body: info.body, icon, badge: icon, tag: info.tag || 'swarm-summary', renotify: true
   });
