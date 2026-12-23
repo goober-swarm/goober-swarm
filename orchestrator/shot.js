@@ -1,33 +1,54 @@
 #!/usr/bin/env node
 // @SHOT runner: renders pages in the VM's shared headless Chrome and saves webp frames + a text "layout digest".
 // Usage: node shot.js '<json spec>'   spec = {url, out, width, height, steps: [[verb, ...args]], settle, wait_limit, tabs}
-// Prints one JSON line: {frames: [], digest: {...}} or {error}.
-// Supports browser-v2 features: tabs, waits, accessibility snapshot, console/errors.
+// Prints one JSON line: {frames: [{path,label}], digest: {...}} or {error}.
+// Read-only: workspace files and local dev servers only; no remote navigation, uploads, downloads or profiles.
 const puppeteer = require('puppeteer-core');
 
 const spec = JSON.parse(process.argv[2]);
 const CDP = process.env.CHROME_DEBUG_URL || 'http://127.0.0.1:9222';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Parse a timeout in ms, cap at a global limit (spec.wait_limit = seconds)
-function parseTimeout(msArg, defaultMs = 5000, limitSec = 30) {
-  const raw = msArg ?? defaultMs;
-  const ms = parseInt(String(raw), 10);
-  return Math.min(Math.max(ms, 0), limitSec * 1000);
+const WAIT_LIMIT_MS = Math.max(0, Math.min(+spec.wait_limit * 1000 || 30000, 30000));
+const MAX_TABS = Math.max(1, Math.min(+spec.tabs || 8, 8));
+const WAIT_DEFAULT_MS = 5000;
+const BLOCKED_PORTS = new Set([5700, 5762, 5763, 5764, 9222, 9223]);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '']);
+
+function msCap(value, def) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) ? Math.max(0, Math.min(n, WAIT_LIMIT_MS)) : def;
+}
+
+// Same policy as browser.check_url(None, allow_remote=False) on every main-frame navigation:
+// file:/data:/about:blank stay local; http(s) is loopback-only and never on an orchestrator port.
+function navAllowed(url) {
+  if (!/^https?:/i.test(url)) return true;
+  try {
+    const u = new URL(url);
+    if (!LOCAL_HOSTS.has(u.hostname.toLowerCase())) return false;
+    const port = +u.port || (u.protocol === 'https:' ? 443 : 80);
+    return !BLOCKED_PORTS.has(port);
+  } catch { return false; }
+}
+
+function readProp(node, key) {
+  const item = (node.properties || []).find(p => p.name === key);
+  return item && item.value ? item.value.value : undefined;
 }
 
 (async () => {
-  let browser, pages = [], activeTab = 0;
+  let browser;
+  const pages = [], frames = [], consoleErrors = [], failed = [], waits = [];
+  let activeTab = 0;
+  const active = () => pages[activeTab] || null;
 
-  // Block common dev servers and orchestrator ports
-  const BLOCKED_PORT_REGEX = /(5700|5762|5763|5764|3000|5173|4173|9000|9222|9223)\b/;
-
-  let consoleErrors = [], failed = [];
   try {
     browser = await puppeteer.connect({browserURL: CDP, defaultViewport: null});
 
-    const setupPage = async (p) => {
+    const setupPage = async p => {
       await p.setViewport({width: spec.width || 1280, height: spec.height || 800, deviceScaleFactor: 1});
+      // 4xx/5xx are reported with their URL below, so skip the URL-less console copy
       p.on('console', m => {
         if (['error', 'warn'].includes(m.type()) && !/^Failed to load resource/.test(m.text())) {
           consoleErrors.push(`${m.type()}: ${m.text()}`.slice(0, 300));
@@ -39,286 +60,276 @@ function parseTimeout(msArg, defaultMs = 5000, limitSec = 30) {
         }
       });
       p.on('pageerror', e => consoleErrors.push(`exception: ${e.message}`.slice(0, 300)));
-      p.on('requestfailed', r => {
-        failed.push(`${r.url().slice(0, 150)} (${r.failure()?.errorText || 'failed'})`);
-      });
-      // Block off-origin main-frame navigation
+      p.on('requestfailed', r => failed.push(`${r.url().slice(0, 150)} (${r.failure() && r.failure().errorText})`));
       await p.setRequestInterception(true);
       p.on('request', req => {
-        const url = req.url();
-        if (req.isNavigationRequest() && req.frame() === req.page().mainFrame()) {
-          const hostname = new URL(url).hostname;
-          const port = new URL(url).port || (url.startsWith('https') ? 443 : 80);
-          if (BLOCKED_PORT_REGEX.test(port) ||
-              hostname === 'localhost' && BLOCKED_PORT_REGEX.test(port) ||
-              hostname === '127.0.0.1' && BLOCKED_PORT_REGEX.test(port)) {
-            req.abort();
-          } else {
-            req.continue();
-          }
+        if (req.isNavigationRequest() && req.frame() === p.mainFrame() && !navAllowed(req.url())) {
+          req.abort('blockedbyclient').catch(() => {});
         } else {
-          req.continue();
+          req.continue().catch(() => {});
         }
       });
     };
 
-    const ensurePage = async (url = null, keepAlive = false) => {
-      // Close excess pages
-      while (pages.length > spec.tabs - 1 && (!keepAlive || activeTab !== pages.length - 1)) {
-        await pages[0].close().catch(() => {});
-        pages.shift();
+    const newTab = async url => {
+      if (pages.length >= MAX_TABS) return -1;
+      const p = await browser.newPage();
+      await setupPage(p);
+      pages.push(p);
+      const idx = pages.length - 1;
+      if (url && navAllowed(url)) {
+        await p.goto(url, {waitUntil: 'load', timeout: 20000})
+          .catch(e => consoleErrors.push(`load: ${e.message}`));
+      } else {
+        if (url) consoleErrors.push(`blocked navigation: ${url.slice(0, 150)}`);
+        await p.goto('about:blank');
       }
-      if (!url) {
-        if (pages.length <= activeTab) {
-          const p = await browser.newPage();
-          pages.push(p);
-          await setupPage(p);
-        }
-        return pages[activeTab];
-      }
-      if (pages.length < activeTab) {
-        for (let i = pages.length; i < activeTab; i++) {
-          await pages[i].close().catch(() => {});
-          pages.shift();
-        }
-        const p = await browser.newPage();
-        pages.push(p);
-        await setupPage(p);
-      }
-      if (pages[activeTab]) {
-        const frame = pages[activeTab].mainFrame();
-        await frame.load(url);
-      }
-      return pages[activeTab];
+      return idx;
     };
 
-    const shots = [];
-    const addShot = async (label, afterUrl = null) => {
-      ensurePage(afterUrl);
-      const target = pages[activeTab];
-      const path = `${spec.out}-${shots.length}.webp`;
-      try {
-        await target.screenshot({path, type: 'webp', quality: 80, fullPage: !!spec.full});
-        shots.push({path, label});
-      } catch (e) {
-        consoleErrors.push(`shot ${label}: ${e.message}`);
+    const ensurePage = async () => {
+      if (active()) {
+        // input events never resolve on a background tab in headless Chrome
+        await active().bringToFront().catch(() => {});
+        return active();
       }
+      activeTab = await newTab(null);
+      return active();
     };
 
-    const doWait = async (verb, args) => {
-      const timeout = parseTimeout(args[1], "idle" in verb && args[0] ? parseInt(args[0], 10) : null);
-      try {
-        if (verb === 'wait') {
-          await sleep(timeout);
-          return {ok: true, ms: timeout};
-        } else if (verb === 'waitfor') {
-          ensurePage();
-          await pages[activeTab].waitForSelector(args[0], {timeout});
-          return {ok: true, ms: timeout};
-        } else if (verb === 'waittext') {
-          ensurePage();
-          await pages[activeTab].waitForFunction((text) => {
-            const d = document.createElement('div');
-            d.textContent = text;
-            return d.textContent.trim() === text.trim();
-          }, {timeout}, args[0]);
-          return {ok: true, ms: timeout};
-        } else if (verb === 'idle') {
-          ensurePage();
-          await pages[activeTab].waitForNetworkIdle({idleTime: 500, timeout});
-          return {ok: true, ms: timeout};
-        }
-      } catch (e) {
-        return {ok: false, ms: timeout};
-      }
-      return {ok: true, ms: 0};
+    const shot = async label => {
+      const p = await ensurePage();
+      const path = `${spec.out}-${frames.length}.webp`;
+      await p.screenshot({path, type: 'webp', quality: 80, fullPage: !!spec.full});
+      frames.push({path, label});
     };
 
-    const extractA11y = async (page) => {
-      const session = await page.target().createCDPSession();
-      try {
-        const {nodes} = await session.send('Accessibility.getFullAXTree');
-        const read = (node, key) => {
-          const item = (node.properties || []).find(p => p.name === key);
-          return item && item.value?.value;
-        };
-        const candidates = nodes
-          .filter(node => {
-            const role = node.role?.value;
-            return !node.ignored && role && !['none', 'presentation', 'generic', 'RootWebArea'].includes(role);
-          })
-          .slice(0, 60);
-        const a11y = [];
-        for (const node of candidates) {
-          const item = {role: node.role.value};
-          if (node.name?.value) item.name = node.name.value;
-          if (node.value?.value) item.value = node.value.value;
-          if (read(node, 'checked') === true) item.checked = true;
-          if (read(node, 'selected') === true) item.selected = true;
-          if (read(node, 'pressed') === true) item.pressed = true;
-          if (read(node, 'expanded') === true) item.expanded = true;
-          if (read(node, 'disabled') === true) item.disabled = true;
-          if (read(node, 'focused') === true) item.focused = true;
-          if (node.backendDOMNodeId) {
-            try {
-              const {node: domNode} = await session.send('DOM.describeNode', {backendNodeId: node.backendDOMNodeId});
-              for (const attr of domNode.attributes || []) {
-                if (attr.name === 'id' || attr.name.startsWith('data-goober') || attr.name === 'data-action') {
-                  item.id = attr.value;
-                  break;
-                }
-              }
-            } catch {}
-          }
-          a11y.push(item);
-        }
-        return a11y;
-      } finally {
-        await session.detach();
+    const runWait = async (kind, target, timeout, fn) => {
+      const p = await ensurePage();
+      const started = Date.now();
+      let ok = true;
+      try { await fn(p); }
+      catch (e) {
+        ok = false;
+        consoleErrors.push(`step "${kind} ${target}" failed: ${e.message.split('\n')[0]}`.slice(0, 300));
       }
+      waits.push({kind, target: String(target), ok, ms: Date.now() - started});
     };
 
-    const getPageData = async (page) => {
-      let title = '', url = '', focused = null;
-      try { title = await page.title().catch(() => ''); } catch {}
+    const INTERACTIVE = new Set(['button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox',
+      'option', 'switch', 'slider', 'spinbutton', 'searchbox', 'tab', 'menuitem', 'menuitemcheckbox',
+      'menuitemradio', 'treeitem', 'gridcell']);
+    const AX_NOISE = new Set(['none', 'presentation', 'generic', 'RootWebArea', 'StaticText', 'InlineTextBox']);
+
+    const captureA11y = async p => {
+      const a11y = [];
+      let focused = null;
+      if (!p) return {a11y, focused};
+      let focusedNode = null;
       try {
-        const cdp = await page.target().createCDPSession();
+        const session = await p.target().createCDPSession();
         try {
-          const {axTree} = await cdp.send('Accessibility.getFullAXTree');
-          const focusedNode = axTree.nodes?.find(n => n.focused);
-          if (focusedNode) {
-            focused = {role: focusedNode.role?.value};
-            if (focusedNode.name?.value) focused.name = focusedNode.name.value;
-            if (focusedNode.value?.value) focused.value = focusedNode.value.value;
-            if (read(focusedNode, 'checked') === true) focused.checked = true;
-            if (read(focusedNode, 'selected') === true) focused.selected = true;
-            if (read(focusedNode, 'pressed') === true) focused.pressed = true;
-            if (read(focusedNode, 'expanded') === true) focused.expanded = true;
-            if (read(focusedNode, 'disabled') === true) focused.disabled = true;
-          }
-        } finally { await cdp.detach(); }
-      } catch {}
-      try { url = page.url(); } catch {}
-      return {title, url, focused};
-    };
-
-    try {
-      const targetPage = await ensurePage(spec.url);
-      await targetPage.goto(spec.url || 'about:blank', {waitUntil: 'networkidle2', timeout: 20000}).catch(e => {
-        consoleErrors.push(`load: ${e.message}`);
-      });
-      await sleep(spec.settle ?? 500);
-
-      const steps = spec.steps || [];
-      if (!steps.length || !steps[0].includes('shot')) {
-        await addShot('loaded', spec.url);
-      }
-
-      for (const [verb, ...args] of steps) {
-        if (verb === 'shot') {
-          await addShot(args[0] || `after step ${steps.indexOf([verb, ...args]) + 1}`);
-        } else if (verb === 'record') {
-          const n = Math.min(parseInt(args[0]) || 6, 12), ms = Math.min(parseInt(args[1]) || 250, 2000);
-          for (let i = 0; i < n; i++) {
-            await addShot(`frame ${i + 1}/${n} (+${i * ms}ms)`);
-            await sleep(ms);
-          }
-        } else if (verb === 'tab') {
-          const sub = args[0]?.toLowerCase() || '';
-          const idx = parseInt(args[1], 10);
-          if (sub === 'new' || sub === 'open') {
-            if (pages.length >= spec.tabs) continue;
-            const p = await browser.newPage();
-            pages.push(p);
-            await setupPage(p);
-            activeTab = pages.length - 1;
-            if (args[2]) {
-              try {
-                const frame = p.mainFrame();
-                await frame.load(args[2]);
-              } catch { continue; }
-            }
-          } else if (sub === 'close') {
-            const targetIdx = idx || pages.length - 1;
-            if (targetIdx >= 0 && targetIdx < pages.length) {
-              if (targetIdx === activeTab) {
-                await pages[targetIdx].close().catch(() => {});
-                pages.splice(targetIdx, 1);
-                activeTab = Math.max(0, activeTab - 1);
-              } else {
-                await pages[targetIdx].close().catch(() => {});
-                pages.splice(targetIdx, 1);
-              }
-            }
-          } else if (!isNaN(idx)) {
-            if (idx >= 0 && idx < pages.length) activeTab = idx;
-          }
-        } else {
-          const result = await doWait(verb, args);
-          const captured = pages[activeTab] ? await extractA11y(pages[activeTab]) : [];
-          console.log(JSON.stringify({
-            type: 'step_result',
-            verb,
-            args,
-            result,
-            digest: {
-              title: ((await getPageData(pages[activeTab]))?.title || '').slice(0, 50),
-              url: (pages[activeTab]?.url() || '').slice(0, 100),
-              viewport: `${spec.width || 1280}x${spec.height || 800}`,
-              page: 'page info not available',
-              text: pages[activeTab]?.evaluate(() => document.body?.innerText?.slice(0, 700) || '') || '',
-              outline: [],
-              issues: [],
-              console: consoleErrors.slice(0, 15),
-              failed_requests: failed.slice(0, 10),
-              a11y: captured,
-              focused: captured.find(n => n.focused) || null,
-              waits: [{kind: verb === 'wait' ? 'idle' : verb === 'waittext' ? 'text' : 'selector', target: args[0] || '', ok: result.ok, ms: result.ms}]
-            }
-          }));
-        }
-      }
-
-      const lastVerb = steps[steps.length - 1]?.[0];
-      if (!['shot', 'record', 'wait', 'waitfor', 'waittext', 'idle', 'tab'].includes(lastVerb)) {
-        await addShot('after steps');
-      }
-
-      const digests = [];
-      for (let i = 0; i < pages.length; i++) {
-        const p = pages[i];
-        try {
-          const d = await getPageData(p) || {};
-          const text = await p.evaluate(() => document.body?.innerText?.slice(0, 700) || '') || '';
-          digests.push({
-            title: d.title || '',
-            url: p.url() || '',
-            active: i === activeTab,
-            a11y: await extractA11y(p)
+          const {nodes} = await session.send('Accessibility.getFullAXTree');
+          focusedNode = (nodes || []).find(node => readProp(node, 'focused') === true);
+          const seen = new Map();
+          const useful = (nodes || []).filter(node => {
+            const role = node.role && node.role.value;
+            return !node.ignored && role && !AX_NOISE.has(role);
           });
-        } catch {}
-      }
+          // Controls first: a 60-row cap must never crowd out the elements a text-only model can act on.
+          const candidates = [...useful.filter(n => INTERACTIVE.has(n.role.value)),
+                              ...useful.filter(n => !INTERACTIVE.has(n.role.value))].slice(0, 60);
+          for (const node of candidates) {
+            const item = {role: node.role.value};
+            const name = node.name && node.name.value;
+            if (name) item.name = name;
+            const value = node.value && node.value.value;
+            if (value !== undefined && value !== '') item.value = value;
+            const level = readProp(node, 'level');
+            if (level !== undefined) item.level = level;
+            for (const key of ['checked', 'selected', 'expanded', 'pressed', 'disabled', 'required']) {
+              if (readProp(node, key) === true) item[key] = true;
+            }
+            if (readProp(node, 'focused') === true) { item.focused = true; focused = item; }
+            if (node.backendDOMNodeId) {
+              try {
+                const {node: domNode} = await session.send('DOM.describeNode', {backendNodeId: node.backendDOMNodeId});
+                const attrs = domNode.attributes || [];
+                for (let i = 0; i < attrs.length; i += 2) {
+                  if (attrs[i] === 'id' || attrs[i].startsWith('data-goober') || attrs[i] === 'data-action') {
+                    if (attrs[i + 1]) {
+                      item.id = attrs[i + 1];
+                      item.gooberSelector = '#' + attrs[i + 1];
+                      break;
+                    }
+                  }
+                }
+              } catch {}
+            }
+            if (!item.id) {
+              const key = item.role;
+              const n = (seen.get(key) || 0) + 1;
+              seen.set(key, n);
+              item.id = `goober-${item.role.replace(/[^a-z0-9_-]+/gi, '-')}-${n}`;
+            }
+            a11y.push(item);
+          }
+        } finally { await session.detach(); }
+      } catch (e) { consoleErrors.push(`accessibility: ${e.message.split('\n')[0]}`); }
+      return {a11y, focused: focused || (focusedNode ? {
+        role: focusedNode.role && focusedNode.role.value,
+        name: focusedNode.name && focusedNode.name.value
+      } : null)};
+    };
 
-      console.log(JSON.stringify({
-        frames: shots,
-        digest: {
-          title: digests.find(d => d.active)?.title || '',
-          url: digests.find(d => d.active)?.url || '',
-          page: document.documentElement?.scrollWidth + 'x' + document.documentElement?.scrollHeight || 'page info not available',
-          viewport: `${spec.width || 1280}x${spec.height || 800}`,
-          text: digests.find(d => d.active)?.text || '',
-          outline: [],
-          issues: [],
-          console: consoleErrors.slice(0, 15),
-          failed_requests: failed.slice(0, 10),
-          waits: [],
-          tabs: digests.map((d, i) => ({url: d.url, title: d.title, active: i === activeTab})),
-          a11y: digests.find(d => d.active)?.a11y || []
-        }
-      }));
-    } catch (e) {
-      console.log(JSON.stringify({error: e.message.split('\n')[0], frames: shots}));
+    await newTab(spec.url);
+    await sleep(spec.settle ?? 700);  // let animations and fonts settle
+    const page = active();
+
+    if (spec.mode === 'fetch') {   // @FETCH: the rendered DOM as markdown (JS-heavy pages work too)
+      const out = await page.evaluate(() => {
+        const SKIP = /^(script|style|noscript|svg|nav|footer|aside|iframe|form|button|template)$/i;
+        const root = document.querySelector('main, article, [role=main]') || document.body;
+        const md = [], links = [];
+        const inline = n => [...n.childNodes].map(c => {
+          if (c.nodeType === 3) return c.textContent.replace(/\s+/g, ' ');
+          if (c.nodeType !== 1 || SKIP.test(c.tagName)) return '';
+          const t = c.tagName.toLowerCase(), s = getComputedStyle(c);
+          if (s.display === 'none' || s.visibility === 'hidden') return '';
+          if (t === 'a' && c.href && !c.href.startsWith('javascript')) { const x = inline(c).trim(); if (x) links.push([x, c.href]); return x ? `[${x}](${c.href})` : ''; }
+          if (t === 'code') return '`' + c.textContent + '`';
+          if (t === 'strong' || t === 'b') return `**${inline(c).trim()}**`;
+          if (t === 'img') return c.alt ? `[image: ${c.alt}]` : '';
+          if (t === 'br') return '\n';
+          return inline(c);
+        }).join('');
+        const walk = n => { for (const c of n.children) {
+          const t = c.tagName.toLowerCase(), s = getComputedStyle(c);
+          if (SKIP.test(t) || s.display === 'none' || s.visibility === 'hidden') continue;
+          if (/^h[1-6]$/.test(t)) md.push('#'.repeat(+t[1]) + ' ' + inline(c).trim());
+          else if (t === 'pre') md.push('```\n' + c.innerText.replace(/\n$/, '') + '\n```');
+          else if (t === 'li') md.push('- ' + inline(c).trim().replace(/\n+/g, ' '));
+          else if (t === 'tr') md.push('| ' + [...c.children].map(x => x.innerText.trim().replace(/\s+/g, ' ')).join(' | ') + ' |');
+          else if (['p', 'blockquote', 'dt', 'dd', 'figcaption'].includes(t)) { const x = inline(c).trim(); if (x) md.push((t === 'blockquote' ? '> ' : '') + x); }
+          else if (c.children.length) walk(c);
+          else { const x = inline(c).trim(); if (x) md.push(x); }
+        } };
+        walk(root);
+        return {title: document.title, url: location.href, markdown: md.join('\n\n').replace(/\|\n\n\|/g, '|\n|').replace(/\n{3,}/g, '\n\n'), links: links.slice(0, 60)};
+      });
+      out.console = consoleErrors.slice(0, 5);
+      console.log(JSON.stringify(out));
+      return;
     }
+
+    const steps = spec.steps || [];
+    if (!steps.length || !['shot', 'record'].includes(steps[0][0])) await shot('loaded');
+    for (const [verb, ...args] of steps) {
+      try {
+        const p = await ensurePage();
+        if (verb === 'click') await p.click(args[0]);
+        else if (verb === 'hover') await p.hover(args[0]);
+        else if (verb === 'type') await p.type(args[0], args.slice(1).join(' '));
+        else if (verb === 'press') await p.keyboard.press(args[0]);
+        else if (verb === 'scroll') await p.evaluate(y => window.scrollBy(0, y), +args[0] || 600);
+        else if (verb === 'wait') await runWait('wait', args[0] || 500, msCap(args[0], 500), () => sleep(msCap(args[0], 500)));
+        else if (verb === 'mouse') await p.mouse.click(+args[0], +args[1]);
+        else if (verb === 'shot') await shot(args.join(' ') || `after step ${frames.length}`);
+        else if (verb === 'record') {   // a short "recording": N frames, MS apart (animations, transitions)
+          const n = Math.min(+args[0] || 6, 12), ms = Math.min(Math.max(+args[1] || 250, 80), 2000);
+          for (let i = 0; i < n; i++) { await shot(`frame ${i + 1}/${n} (+${i * ms}ms)`); await sleep(ms); }
+        } else if (verb === 'waitfor') {
+          const timeout = msCap(args[1], WAIT_DEFAULT_MS);
+          await runWait('selector', args[0], timeout, q => q.waitForSelector(args[0], {timeout}));
+        } else if (verb === 'waittext') {
+          const timeout = msCap(args[1], WAIT_DEFAULT_MS);
+          const text = args[0] || '';
+          await runWait('text', text, timeout, q => q.waitForFunction(
+            t => (document.body && document.body.innerText || '').includes(t), {timeout}, text));
+        } else if (verb === 'idle') {
+          const timeout = msCap(args[0], WAIT_DEFAULT_MS);
+          await runWait('idle', timeout, timeout, q => q.waitForNetworkIdle({idleTime: 500, timeout}));
+        } else if (verb === 'tab') {
+          const sub = (args[0] || '').toLowerCase();
+          const idx = parseInt(args[1], 10) - 1;   // 1-based tab numbers (browser.normalize_steps)
+          if (sub === 'new' || sub === 'open') {
+            const url = args[1] || '';
+            const i = await newTab(url);
+            if (i >= 0) activeTab = i; else consoleErrors.push('tab limit reached');
+          } else if (sub === 'close') {
+            const i = args.length > 1 ? idx : activeTab;
+            if (i >= 0 && i < pages.length) {
+              await pages[i].close().catch(() => {});
+              pages.splice(i, 1);
+              if (i < activeTab) activeTab--;
+              activeTab = Math.max(0, Math.min(activeTab, pages.length - 1));
+            } else consoleErrors.push(`tab close ${i + 1} is out of range`);
+          } else if (sub === 'switch' || sub === 'select' || !isNaN(parseInt(sub, 10))) {
+            const i = sub === 'switch' || sub === 'select' ? idx : parseInt(sub, 10) - 1;
+            if (i >= 0 && i < pages.length) activeTab = i;
+            else consoleErrors.push(`tab switch ${i + 1} is out of range`);
+          } else consoleErrors.push(`unknown tab step: ${sub}`);
+        } else { consoleErrors.push(`unknown step: ${verb}`); continue; }
+        if (!['shot', 'record', 'wait', 'waitfor', 'waittext', 'idle', 'tab'].includes(verb)) await sleep(250);
+      } catch (e) { consoleErrors.push(`step "${verb} ${args.join(' ')}" failed: ${e.message.split('\n')[0]}`); }
+    }
+    const lastVerb = steps.length ? steps[steps.length - 1][0] : 'shot';
+    if (!['shot', 'record'].includes(lastVerb)) await shot('after steps');
+
+    const {a11y, focused} = await captureA11y(active());
+    const tabs = await Promise.all(pages.map(async (p, i) => ({
+      title: await p.title().catch(() => ''),
+      url: p.url(),
+      active: i === activeTab
+    })));
+    const digest = await (active() || {evaluate: async fn => ({title: '', viewport: `${spec.width || 1280}x${spec.height || 800}`,
+      page: '?', text: '', outline: [], issues: []})}).evaluate(() => {
+      const W = innerWidth, H = innerHeight, issues = [];
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+      const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+        (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+      const rgb = c => (c.match(/[\d.]+/g) || []).map(Number);
+      const lum = ([r, g, b]) => { const f = v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const bgOf = el => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor);
+        if (c.length >= 3 && (c[3] === undefined || c[3] > 0.5)) return c; } return [255, 255, 255]; };
+      const els = [...document.querySelectorAll('h1,h2,h3,p,button,a,input,select,textarea,canvas,img,svg,video,nav,header,footer,main,section,[role],li,label')]
+        .filter(vis).slice(0, 400);
+      const outline = els.slice(0, 40).map(el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        const t = (el.innerText || el.alt || el.value || el.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+        return `${name(el)} @${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` +
+          (t ? ` "${t}"` : '') + (/^(h\d|p|button|a|label|li)$/.test(el.tagName.toLowerCase()) ? ` ${s.fontSize} ${s.color}` : ''); });
+      if (document.documentElement.scrollWidth > W + 2) issues.push(`horizontal overflow: page is ${document.documentElement.scrollWidth}px wide in a ${W}px viewport`);
+      for (const el of els) {
+        const r = el.getBoundingClientRect(), tag = el.tagName.toLowerCase();
+        if (r.right > W + 2 && r.left < W) issues.push(`${name(el)} sticks out of the viewport on the right (${Math.round(r.right)}px > ${W}px)`);
+        if (tag === 'img' && el.complete && !el.naturalWidth) issues.push(`broken image ${el.getAttribute('src')}`);
+        if (['button', 'a', 'input', 'select'].includes(tag) && (r.width < 24 || r.height < 24)) issues.push(`small tap target ${name(el)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+        if (['p', 'a', 'button', 'h1', 'h2', 'h3', 'li', 'label'].includes(tag) && (el.innerText || '').trim()) {
+          const fg = lum(rgb(getComputedStyle(el).color)), bg = lum(bgOf(el));
+          const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+          if (ratio < 3) issues.push(`low contrast ${ratio.toFixed(1)}:1 on ${name(el)} "${el.innerText.trim().slice(0, 30)}"`);
+        }
+        if (tag === 'canvas') { try { const c = el.getContext('2d'); if (c) {
+          const d = c.getImageData(0, 0, Math.min(el.width, 200), Math.min(el.height, 200)).data; let same = true;
+          for (let i = 4; i < d.length; i += 64) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) { same = false; break; }
+          if (same) issues.push(`${name(el)} looks blank (one flat color in its top-left corner)`); } } catch (e) {} }
+      }
+      return {title: document.title, viewport: `${W}x${H}`, page: `${document.documentElement.scrollWidth}x${document.documentElement.scrollHeight}`,
+              text: document.body ? document.body.innerText.trim().replace(/\s+\n/g, '\n').slice(0, 700) : '',
+              outline, issues: [...new Set(issues)].slice(0, 25)};
+    });
+    digest.url = active() ? active().url() : '';
+    digest.a11y = a11y;
+    digest.focused = focused;
+    digest.waits = waits;
+    digest.tabs = tabs;
+    digest.console = consoleErrors.slice(0, 15);
+    digest.failed_requests = failed.slice(0, 10);
+    console.log(JSON.stringify({frames, digest}));
+  } catch (e) {
+    console.log(JSON.stringify({error: e.message.split('\n')[0], frames}));
   } finally {
     for (const p of pages) { try { if (!p.isClosed()) await p.close().catch(() => {}); } catch {} }
     if (browser) browser.disconnect().catch(() => {});
