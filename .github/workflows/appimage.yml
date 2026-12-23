@@ -2,11 +2,15 @@ name: Release
 
 # Builds the AppImage launcher, the Mac app and goober-link (the VM downloads it) and publishes them as the ONLY release (older releases and their tags are deleted, so
 # https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage is always the newest).
-# Run it by pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) or from the Actions tab.
+# Run it by pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) or from the Actions tab, where you can type the version.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, like v2.10.0 (empty: a build-<date> name)"
+        required: false
 
 permissions:
   contents: write
@@ -45,8 +49,13 @@ jobs:
 
       - name: Version
         id: v
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$VERSION" ]]; then
+            [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version like v2.10.0: $VERSION"; exit 1; }
+            echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           else echo "tag=build-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/cache@v4
