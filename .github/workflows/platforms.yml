@@ -10,14 +10,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: platforms-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   arm64-image:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    concurrency: {group: "arm64-image-${{ github.ref }}", cancel-in-progress: true}
     steps:
       - uses: actions/checkout@v4
       - name: Unit tests on arm64
@@ -53,9 +51,9 @@ jobs:
           ! grep -E '^\[!\]' "$HOME/provision.log"
       - name: Every agent CLI starts on arm64
         run: |
-          cd / && failed=0   # aiuser can't read the runner's own folder, and the Bun-based CLIs crash when they can't read theirs
+          cd / && failed=0
           for bin in codex opencode copilot kilo grok vibe acli claude amp venice agy kiro-cli; do
-            if out="$(sudo -u aiuser -H env PATH=/usr/bin:/bin:/usr/local/bin:/home/aiuser/.local/bin timeout 60 "$bin" --version 2>&1 </dev/null)"; then
+            if out="$(sudo -u aiuser env -i HOME=/home/aiuser PATH=/usr/bin:/bin:/usr/local/bin:/home/aiuser/.local/bin timeout 60 "$bin" --version 2>&1 </dev/null)"; then
               echo "ok    $bin: $(head -n1 <<<"$out")"
             else echo "FAIL  $bin: $(tail -n25 <<<"$out")"; failed=1; fi
           done
@@ -83,6 +81,7 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 350
+    concurrency: {group: "macos-${{ github.ref }}", cancel-in-progress: false}   # slow: let a running one finish
     env:
       GOOBER_ACCEL: tcg
       GOOBER_VM_MEMORY: 4096
