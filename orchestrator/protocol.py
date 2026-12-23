@@ -732,6 +732,9 @@ class SwarmOrchestrator:
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res, agent)
             return res
+        for _r in self.pending_runs.values():
+            if _r.get("tid") == tid and _r.get("cmd") == cmd and _r.get("port", 0) == (port or 0):
+                return "ALREADY_WAITING"
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": port}
@@ -763,6 +766,9 @@ class SwarmOrchestrator:
             res = await asyncio.to_thread(self.ws.open_pr, title, body)
             self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
             return res
+        for _r in self.pending_runs.values():
+            if _r.get("tid") == tid and _r.get("cmd") == cmd:
+                return "ALREADY_WAITING"
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": 0, "pr": [title, body]}
@@ -786,6 +792,9 @@ class SwarmOrchestrator:
             res = await asyncio.to_thread(self.ws.clone_repo, norm, branch)
             self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
             return res
+        for _r in self.pending_runs.values():
+            if _r.get("tid") == tid and _r.get("cmd") == cmd:
+                return "ALREADY_WAITING"
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": 0, "clone": [norm, branch]}
