@@ -2150,31 +2150,225 @@ function renderSettings(d) {
       <button class="mini" onclick="addAllow()">Add</button></div>`;
 }
 
-// ---------- notifications ----------
-let prevStatus = {}, seenRuns = new Set(), unseen = 0;
+// ---------- notifications (#264: the Goober's own face, name and outcome) ----------
+// Pure text/URL helpers live between NOTIFY:BEGIN/END so the Python tests can run them in node.
+// NOTIFY:BEGIN
+// Pure notification helpers for #264. No DOM, no other globals: build() returns the title,
+// one-line body, tag, click URL and face name. The wiring below draws the avatar SVG to a PNG.
+(function () {
+  const VOICE = {
+    done: ['✅ Wrapped it up.', '✅ PR is ready.', '✅ Ship it.', '✅ All done.'],
+    failed: ['⚠️ Hit a wall.', '⚠️ Did not make it.', '⚠️ Not this time.', '⚠️ A test stopped it.'],
+    stuck: ['🛑 Stuck in the weeds.', '🛑 Waiting on something.', '🛑 No way forward yet.', '🛑 Paused here.'],
+    needs_you: ['❓ I need you.', '❓ Can you look?', '❓ Your call.', '❓ Please decide.']
+  };
+  const cache = {voice: {}};   // cache a Goober's voice so the same name always sounds the same
+  const hashOf = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const oneLine = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  // Drop credentials and anything that looks like a token, then keep it to one line.
+  function scrub(text) {
+    let s = oneLine(text);
+    s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr|sk|xox[baprs])[-_][A-Za-z0-9_-]{16,}\b/g, '[redacted]');
+    s = s.replace(/\bBearer\s+[^\s'"]{6,}/gi, 'Bearer [redacted]');
+    s = s.replace(/\b(Authorization|Proxy-Authorization|API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS?)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1$2[redacted]');
+    s = s.replace(/(\[redacted\]\s*)+/g, '[redacted]');
+    return s;
+  }
+  // Remove the "GitHub issue #N in owner/repo:" prefix and the orchestrator's "How to do this" block.
+  function cleanPrompt(text) {
+    const lines = String(text == null ? '' : text).split(/\r?\n/);
+    const out = []; let skip = false;
+    for (const line of lines) {
+      const t = line.trim();
+      if (/^how to do this\b/i.test(t)) { skip = true; continue; }
+      if (skip) {
+        if (!t) { skip = false; continue; }
+        if (/^[-*]\s+/.test(t)) continue;
+        skip = false;   // a non-bullet line ends the instruction block
+      }
+      out.push(line);
+    }
+    let s = out.join('\n');
+    s = s.replace(/GitHub issue[ \t]+#[0-9]+[ \t]+in[ \t]+[^:\n]*:[ \t]*/gi, '');
+    const h = s.search(/how to do this\b/i);
+    if (h >= 0) s = s.slice(0, h);   // the instruction block is never task content
+    return scrub(s);
+  }
+  // Shorten at a word boundary, never mid-word, and always mark the cut with ….
+  function shorten(line, limit) {
+    const max = Math.max(8, Math.min(400, Number(limit) || 80));
+    const s = oneLine(line);
+    if (s.length <= max) return s;
+    let cut = s.slice(0, max);
+    const sp = cut.lastIndexOf(' ');
+    if (sp > 0) cut = cut.slice(0, sp);
+    cut = cut.replace(/[\s,;:.!?]+$/, '');
+    if (!cut) cut = s.slice(0, max);
+    return cut + '…';
+  }
+  function faceName(task, run) {
+    return (run && run.agent) || (task.asking && (task.asking.agent || task.asking.name)) ||
+      (task.lead && (task.lead.name || task.lead)) || 'ORCHESTRATOR';
+  }
+  function prOf(task) {
+    const m = (task && task.meta) || {};
+    return (task && (task.pr || task.prUrl)) || m.pr || m.prUrl || m.pull_request || '';
+  }
+  function kind(task, run) {
+    if (run && /pending|queued|approval|ask/i.test(String(run.status || ''))) return 'needs_you';
+    if (task.asking) return 'needs_you';
+    const s = String(task.status || '').toUpperCase();
+    if (s === 'DONE') return 'done';
+    if (s === 'BLOCKED' || s === 'STALLED' || s === 'RUNNING') return 'stuck';
+    return 'failed';
+  }
+  function tagFor(task, run) {
+    const id = (task && task.id) || (run && run.tid) || 'unknown';
+    return 'goober-task-' + String(id).replace(/^task-/, '');
+  }
+  function clickFor(task, run) {
+    const pr = prOf(task || {});
+    if (pr) return String(pr);
+    const id = (task && task.id) || (run && run.tid) || '';
+    return id ? '#task=' + id : '#tasks';
+  }
+  // A few fixed phrases per outcome, picked by a hash of the Goober's name + kind:
+  // a Goober always sounds the same, but the four outcomes never share a line.
+  function voice(name, k) {
+    const key = String(name) + '|' + k;
+    if (cache.voice[key]) return cache.voice[key];
+    const list = VOICE[k] || VOICE.done;
+    const phrase = list[hashOf(key) % list.length];
+    cache.voice[key] = phrase;
+    return phrase;
+  }
+  function build(task, run) {
+    task = task || {}; run = run || null;
+    const k = kind(task, run), face = faceName(task, run), v = voice(face, k);
+    const goal = shorten(cleanPrompt(task.goal), 90);
+    const result = shorten(cleanPrompt(task.result), 240);
+    const asking = (task.asking && (task.asking.text || task.asking.question)) ||
+      (task.question && (task.question.text || task.question)) || '';
+    const question = shorten(cleanPrompt(asking || task.result || task.goal), 160);
+    let title, body;
+    if (k === 'needs_you') {
+      const cmd = run && run.cmd ? run.cmd : '';
+      title = `${face} needs you: ${question || 'a task'}`;
+      body = cmd ? `${v} ${face} wants permission to run: ${shorten(scrub(cmd), 200)}`
+        : `${v} ${question || 'needs your answer'}`;
+    } else if (k === 'done') {
+      const pr = prOf(task);
+      title = `${face} finished: ${goal || 'the task'}`;
+      const detail = result || (pr ? `Pull request: ${pr}` : 'Tests passed');
+      body = pr && detail.toLowerCase().indexOf(pr.toLowerCase()) < 0
+        ? `${v} Pull request: ${pr}${detail ? ' · ' + detail : ''}`
+        : `${v} ${detail}`;
+    } else {
+      const verb = k === 'stuck' ? 'stuck on' : 'failed:';
+      title = `${face} ${verb} ${goal || 'the task'}`;
+      body = `${v} ${result || goal || (k === 'stuck' ? 'Blocked' : 'Failed')}`;
+    }
+    return {kind: k, title: shorten(title, 140), body: shorten(body, 240),
+      tag: tagFor(task, run), clickUrl: clickFor(task, run), iconName: face};
+  }
+  globalThis.SwarmNotify = {build, kind, voice, shorten, scrub, cleanPrompt, faceName, prOf};
+})();
+// NOTIFY:END
+
+let prevStatus = {}, prevAsking = {}, seenRuns = new Set(), unseen = 0, warmedFaces = new Set(), notifLog = [];
+const iconCache = {}, iconPending = {};
+const NOTIFY_WINDOW_MS = 10000, NOTIFY_LIMIT = 3;
 function askNotify() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); }
+
+// Chrome often ignores SVG data: icons, so draw avatar(name) onto a canvas and pass a PNG.
+// The PNG is cached per name, and the same URL is used for the badge.
+function faceIcon(name) {
+  name = name || 'ORCHESTRATOR';
+  if (iconCache[name]) return Promise.resolve(iconCache[name]);
+  if (iconPending[name]) return iconPending[name];   // one decode per face, shared by callers
+  const svg = avatar(name);
+  iconPending[name] = new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        c.getContext('2d').drawImage(img, 0, 0, 128, 128);
+        iconCache[name] = c.toDataURL('image/png');
+        resolve(iconCache[name]);
+      };
+      img.onerror = () => { /* keep the SVG fallback; never cache it as if it were a PNG */ resolve(svg); };
+      img.src = svg;
+    } catch (e) { /* the SVG still works as a fallback */ resolve(svg); }
+  }).then((url) => { delete iconPending[name]; return url; });
+  return iconPending[name];
+}
+function warmFaces(d) {
+  for (const a of (d && d.agents) || []) if (!warmedFaces.has(a.name)) { warmedFaces.add(a.name); faceIcon(a.name); }
+}
+async function showNotification(info, tid) {
+  if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  const icon = await faceIcon(info.iconName);   // Chrome ignores SVG data: icons; wait for the cached canvas PNG
+  unseen++; document.title = `(${unseen}) Goober Swarm`;
+  const n = new Notification(info.title, {
+    body: info.body, icon, badge: icon, tag: info.tag || 'swarm-summary', renotify: true
+  });
+  n.onclick = () => {
+    window.focus();
+    const url = info.clickUrl || '';
+    if (/^https?:/i.test(url)) window.open(url, '_blank', 'noopener');
+    else if (url.indexOf('#task=') === 0) openTask(decodeURIComponent(url.slice(6)));
+    else openTask(tid);
+    n.close();
+  };
+}
+function notifyInfo(info, tid) {
+  const now = Date.now();
+  notifLog.push({at: now, kind: info.kind, face: info.iconName});
+  while (notifLog.length && now - notifLog[0].at > NOTIFY_WINDOW_MS) notifLog.shift();
+  if (notifLog.length > 3) {   // more than three in ten seconds: one summary instead of a crowd
+    const count = k => notifLog.filter(x => x.kind === k).length;
+    showNotification({
+      kind: 'summary', iconName: 'ORCHESTRATOR', tag: 'swarm-summary', clickUrl: '#tasks',
+      title: `${notifLog.length} updates in 10s`,
+      body: `${count('done')} Goobers finished, ${count('failed')} failed, ${count('stuck')} stuck, ${count('needs_you')} needs you`
+    }, tid);
+    return;
+  }
+  showNotification(info, tid);
+}
+// Keep the old two-argument notify() working for generic messages.
 function notify(title, body, tid) {
   unseen++; document.title = `(${unseen}) Goober Swarm`;
-  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    const n = new Notification(title, {body, icon:avatar('DERP')}); n.onclick = () => { window.focus(); openTask(tid); n.close(); };
-  }
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden)
+    showNotification({kind: 'info', title, body, iconName: 'ORCHESTRATOR', tag: 'goober-generic',
+      clickUrl: tid ? '#task=' + tid : '#tasks'}, tid);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { unseen = 0; document.title = 'Goober Swarm'; } });
 function watch(d) {
+  const first = !Object.keys(prevStatus).length;
+  if (first) {   // seed on page load: don't announce everything that is already true
+    for (const t of d.tasks) { prevStatus[t.id] = t.status; prevAsking[t.id] = !!t.asking; }
+    for (const r of d.pending_runs) seenRuns.add(r.id);
+    return;
+  }
   for (const t of d.tasks) {
-    const was = prevStatus[t.id];
+    const was = prevStatus[t.id], wasAsking = !!prevAsking[t.id];
     if (was === 'RUNNING' && t.status !== 'RUNNING' && t.status !== 'PAUSED')
-      notify(`Task ${t.status.toLowerCase()}`, t.goal.split('\n')[0].slice(0, 80), t.id);
-    prevStatus[t.id] = t.status;
+      notifyInfo(SwarmNotify.build(t), t.id);            // done / failed / stuck
+    else if (!wasAsking && t.asking)
+      notifyInfo(SwarmNotify.build(t), t.id);            // a new question or approval ask
+    prevStatus[t.id] = t.status; prevAsking[t.id] = !!t.asking;
   }
   for (const r of d.pending_runs) if (!seenRuns.has(r.id)) {
     seenRuns.add(r.id);
-    notify(`${r.agent} wants to run a command`, r.cmd, r.tid);
+    const t = (d.tasks || []).find(x => x.id === r.tid) || {};
+    notifyInfo(SwarmNotify.build(t, r), r.tid);          // a command request: the asker's face
   }
 }
 
 function render(d) {
   for (const t of d.tasks) t.pending = d.pending_runs.filter(r => r.tid === t.id);
+  warmFaces(d);
   pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); watch(d);
   const n = d.pending_runs.length;
   $('approvec').hidden = !n; $('approvec').textContent = `⚠ ${n} to approve`;
