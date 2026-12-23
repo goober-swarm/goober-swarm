@@ -354,7 +354,7 @@ function renderChat() {
   if (t && t.status === 'RUNNING' && !t.asking)
     html += `<div class="typing">${act.slice(0, 4).map(face).join('')}<span class="dots">${act.length ? '' : 'Thinking'}</span></div>`;
   if (t && t.view && conn.can.view) html += `<div class="ms"><span>▶ <a href="/view/${escA(t.view)}" target="_blank">Open what the swarm built</a></span></div>`;
-  if (!sel && !mine) html = `<div class="empty">🐝<br>Describe some work and the swarm takes it from there.<br><br>Tasks you started are under ☰.</div>`;
+  if (!sel && !mine) html = `<div class="empty">${opts.logo || '🐝'}<br>Describe some work and the swarm takes it from there.<br><br>Tasks you started are under ☰.</div>`;
   else if (sel && !t) html = `<div class="empty">This task isn't on the swarm's list anymore.</div>`;
   else if (sel && !msgs.length) html = `<div class="empty">Loading…</div>`;
 

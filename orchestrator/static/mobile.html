@@ -7,11 +7,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <title>Goober Swarm</title>
+<link rel="icon" href="/brand/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" href="/brand/icon-192.png" type="image/png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
 <!-- The simple mobile view. Its screens are in phone/, shared with the installable phone app (#282). -->
 <link rel="stylesheet" href="/m/screens.css">
 </head>
 <body>
 <div id="auth"><form id="authf" autocomplete="on">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="authlogo" src="/brand/logo-dark-animated-256.webp" width="160" height="160" alt="" /></picture>
   <h2 style="margin:0">Goober Swarm</h2>
   <div id="authtext" style="color:#a3a29c;font-size:14px">Enter your swarm password.</div>
   <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
@@ -22,7 +26,7 @@
 <script type="module">
 import {start} from '/m/screens.js';
 import {http, run} from '/m/http.js';
-start(http);
+start(http, {logo: '<picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="emptylogo" src="/brand/logo-dark-animated-256.webp" width="200" height="200" alt="" /></picture>'});
 run();
 </script>
 </body>

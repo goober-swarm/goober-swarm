@@ -19,7 +19,7 @@ const server = createServer(async (q, r) => {
   if (path === '/api/auth/session') return json({csrf_token:'C'});
   if (path === '/api/status') return json(http);
   if (path.endsWith('/messages')) return json({messages:q.url.endsWith('since=0') ? [{sender:'Claude', target:'USER', kind:'APPROVE', body:'r1|ls <x>', ts:1}] : []});
-  const file = path === '/m' ? STATIC + 'mobile.html' : path.startsWith('/m/') ? STATIC + 'phone/' + path.slice(3) : path.startsWith('/app/') ? build + '/' + (path.slice(5) || 'index.html') : null;
+  const file = path === '/m' ? STATIC + 'mobile.html' : path.startsWith('/m/') ? STATIC + 'phone/' + path.slice(3) : path.startsWith('/brand/') ? STATIC + path.slice(1) : path.startsWith('/app/') ? build + '/' + (path.slice(5) || 'index.html') : null;
   try { r.writeHead(200, {'content-type':TYPES[(file).split('.').pop()]}).end(await readFile(file)); } catch (e) { r.writeHead(404).end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));

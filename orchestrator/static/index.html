@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Goober Swarm</title>
+<link rel="icon" href="/brand/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" href="/brand/icon-192.png" type="image/png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
@@ -16,6 +19,8 @@
   body { margin:0; font-family:ui-monospace,monospace; background:var(--bg); color:var(--text); font-size:13px;
          display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
   header, nav.tabs { flex-shrink:0; }
+  .brandname { color:var(--link); display:inline-flex; align-items:center; gap:8px; }
+  .authlogo { display:block; margin:-14px auto -8px; }
   header { padding:8px 14px; background:var(--surface); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
   .badge { font-size:11px; padding:3px 8px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border); }
   .controls { display:grid; grid-template-columns:2fr 1.4fr 1.4fr; gap:10px; padding:10px 14px; }
@@ -358,7 +363,7 @@
 </head>
 <body>
 <header>
-  <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
+  <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong class="brandname"><img src="/brand/logo-dark-mark.png" width="28" height="28" alt="" />GOOBER SWARM // UCP-1</strong>
     <a class="credit hide-sm" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
     <a class="docs" href="https://goober-swarm.github.io/docs/" target="_blank" title="Documentation">📖 Docs</a>
@@ -628,6 +633,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="serviceAuth" style="display:none;position:fixed;inset:0;z-index:10000;background:#0d1117ee;place-items:center;padding:20px">
   <form id="serviceAuthForm" class="box" style="width:min(420px,100%);padding:22px" autocomplete="on" role="dialog" aria-modal="true" aria-labelledby="serviceAuthTitle">
+    <picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="authlogo" src="/brand/logo-dark-animated-256.webp" width="160" height="160" alt="" /></picture>
     <h2 id="serviceAuthTitle" style="margin:0 0 8px">Goober Swarm login</h2>
     <p id="serviceAuthText" class="meta">Enter your swarm password.</p>
     <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>

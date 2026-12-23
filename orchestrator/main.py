@@ -23,6 +23,11 @@ from policy import check
 log = logging.getLogger("goober")
 WS_ROOT = os.environ.get("GOOBER_WS_ROOT", "/home/aiuser/workspace")
 STATIC_DIR = Path(__file__).parent / "static"
+BRAND_FILES = {  # served at /brand/<name>, copied from brand/ in the repository
+    "favicon.ico": "image/x-icon", "icon-192.png": "image/png", "apple-touch-icon.png": "image/png",
+    "logo-dark-mark.png": "image/png", "logo-dark-256.png": "image/png",
+    "logo-dark-animated-256.avif": "image/avif", "logo-dark-animated-256.webp": "image/webp",
+}
 MCP_PORT = int(os.environ.get("GOOBER_MCP_PORT", "5762"))   # (both overridable: a second test swarm in one VM)
 
 db = SwarmDB(f"{WS_ROOT}/.goober_swarm.db")
@@ -430,6 +435,14 @@ def _agent_or_404(name: str):
 async def index():
     """The web app (single page)."""
     return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/brand/{name}")
+async def brand_file(name: str):
+    """The logo and icons of the web app (static/brand/). Public, because the login box shows them too."""
+    target = STATIC_DIR / "brand" / name
+    if name not in BRAND_FILES or not target.is_file(): raise HTTPException(404)
+    return FileResponse(target, media_type=BRAND_FILES[name], headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/m", response_class=HTMLResponse)

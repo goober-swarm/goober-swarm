@@ -21,11 +21,11 @@ function el(tag, props = {}, ...kids) { const e = Object.assign(document.createE
 const button = (text, onclick, go) => el('button', {className:'pill' + (go ? ' go' : ''), type:'button', textContent:text, onclick});
 const openCorvax = go => android ? el('a', {className:'pill' + (go ? ' go' : ''), href:'corvax://open', textContent:'Open CORVAX'}) : null;
 /** The animated logo, light or dark with the page, and the still one for people who asked for less motion. */
-function logo() {
+function logo(className = 'logo', size = 112) {
   const still = '(prefers-reduced-motion: reduce)', dark = '(prefers-color-scheme: dark)', source = (srcset, media, type = '') => el('source', {srcset, media, type});
   return el('picture', {}, source('logo-dark.png', `${still} and ${dark}`), source('logo-light.png', still),
     source('logo-dark-animated-256.avif', dark, 'image/avif'), source('logo-dark-animated-256.webp', dark, 'image/webp'), source('logo-light-animated-256.avif', '', 'image/avif'),
-    el('img', {className:'logo', src:'logo-light-animated-256.webp', alt:'', width:112, height:112}));
+    el('img', {className, src:'logo-light-animated-256.webp', alt:'', width:size, height:size}));
 }
 let gateKey = '';
 function gate(key, title, ...kids) {
@@ -71,7 +71,7 @@ function draw() {
   if (!device) return welcome();
   if (sampling) { ungate(); return bar('Sample data. Nothing here is real.', button('Stop', leaveSample)); }
   if (saved.paired) {
-    if (!shown) { shown = true; start(device, {keepOutbox:true, history:true, onabout:openAbout}); }
+    if (!shown) { shown = true; start(device, {logo:logo('emptylogo', 200).outerHTML, keepOutbox:true, history:true, onabout:openAbout}); }
     ungate();
     if (phase === 'online') { $('bar').hidden = true; return; }
     const [title, , action] = words();
@@ -172,7 +172,7 @@ function run() {
   else if (saved.to) link = new Bridge({saved, save, ap:AP, page:location.origin + location.pathname});
   if (link) {
     device = new Device(link, {saved, save:sampling ? () => {} : save}); device.onphase = onphase;
-    if (sampling) { shown = true; start(device, {history:true, onabout:openAbout}); }
+    if (sampling) { shown = true; start(device, {logo:logo('emptylogo', 200).outerHTML, history:true, onabout:openAbout}); }
   } else look();
   draw();
   device?.start();
