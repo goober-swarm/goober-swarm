@@ -91,10 +91,26 @@ class FailureReporter:
     # ------------------------------------------------------------ GitHub (blocking: run it off the event loop)
     def file(self, draft: dict) -> str:
         """Open the issue unless one with the same title is open. Returns its URL, or "" (reason in last_error)."""
-        ok, found = self.gh.api("GET", f"repos/{self.repo}/issues?state=open&labels={LABEL}&per_page=100")
-        if ok and isinstance(found, list):
-            for i in found:
-                if isinstance(i, dict) and i.get("title") == draft["title"]: return i.get("html_url", "")
+        page = 1
+        while True:
+            ok, found = self.gh.api(
+                "GET", f"repos/{self.repo}/issues?state=open&per_page=100&page={page}")
+            if not ok or not isinstance(found, list):
+                self.state["last_error"] = (str(found)[:300] if not ok else
+                                             "GitHub returned an invalid open issues response")
+                self.state["filed"].pop(draft["sig"], None)   # try again next time the pattern shows
+                self._save()
+                return ""
+            for issue in found:
+                if (isinstance(issue, dict) and "pull_request" not in issue and
+                        issue.get("title") == draft["title"]):
+                    self.state["last_error"] = ""
+                    self._save()
+                    return issue.get("html_url", "")
+            if len(found) < 100:
+                break
+            page += 1
+        self.state["last_error"] = ""
         self.gh.api("POST", f"repos/{self.repo}/labels",
                     {"name": LABEL, "color": "fbca04", "description": "Filed by the swarm; a person triages it"})
         ok, out = self.gh.api("POST", f"repos/{self.repo}/issues",
