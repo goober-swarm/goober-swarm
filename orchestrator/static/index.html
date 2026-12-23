@@ -2418,9 +2418,12 @@ function watch(d) {
   }
   for (const t of d.tasks) {
     const was = prevStatus[t.id], wasAsking = !!prevAsking[t.id];
-    if (was === 'RUNNING' && t.status !== 'RUNNING' && t.status !== 'PAUSED')
-      notifyInfo(SwarmNotify.build(t), t.id);            // done / failed / stuck
-    else if (!wasAsking && t.asking)
+    if (was === 'RUNNING' && t.status !== 'RUNNING' && t.status !== 'PAUSED') {
+      const info = SwarmNotify.build(t);
+      if (t.status === 'DONE' && t.review_verdict === 'approved' && t.reviewed_by)
+        info.body = `Approved by ${t.reviewed_by}`;
+      notifyInfo(info, t.id);            // done / failed / stuck
+    } else if (!wasAsking && t.asking)
       notifyInfo(SwarmNotify.build(t), t.id);            // a new question or approval ask
     prevStatus[t.id] = t.status; prevAsking[t.id] = !!t.asking;
   }

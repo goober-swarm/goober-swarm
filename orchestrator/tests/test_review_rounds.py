@@ -62,6 +62,62 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(t["status"], "DONE")
             self.assertIn("Not approved in review", t["result"])
 
+    async def test_leading_free_text_verdicts_approve(self):
+        verdicts = (
+            "APPROVED checked",
+            "APPROVE checked",
+            "PASS checked",
+            "VERDICT: PASS — no fixes needed",
+            "LGTM checked",
+            "  pass: checked",
+        )
+        for verdict in verdicts:
+            with self.subTest(verdict=verdict):
+                async with Harness(names=("BLOOP", "SPLAT"),
+                                   scripts={"BLOOP": ["@DONE:built it"]}) as h:
+                    tid, t, sub = await self._review(h)
+                    reviewer = sub["to"]
+                    (m,) = h.queued(reviewer)
+                    h.script(reviewer, f"@DONE:{verdict}")
+                    await h.handle(m)
+                    self.assertEqual(t["status"], "DONE")
+                    self.assertIn(f"Approved by {reviewer}", t["result"])
+                    self.assertEqual(t["reviewed_by"], reviewer)
+                    self.assertEqual(t["review_verdict"], "approved")
+                    self.assertFalse(any("Not approved in review" in x.body
+                                         for x in h.messages(kind="DONE", tid=tid)))
+
+    async def test_non_approval_text_is_not_rescued_by_later_pass(self):
+        for verdict in ("CHANGES NEEDED tests missing", "CHANGES NEEDED: does not pass", "FAIL tests",
+                        "VERDICT: FAIL tests", "looks fine"):
+            with self.subTest(verdict=verdict):
+                async with Harness(names=("BLOOP", "SPLAT"),
+                                   scripts={"BLOOP": ["@DONE:built it"]}) as h:
+                    _, t, sub = await self._review(h)
+                    reviewer = sub["to"]
+                    (m,) = h.queued(reviewer)
+                    h.script(reviewer, f"@DONE:{verdict}")
+                    await h.handle(m)
+                    self.assertEqual(t["status"], "RUNNING")
+                    self.assertEqual(t["reviewed_by"], reviewer)
+                    self.assertEqual(t["review_verdict"], "changes_needed")
+
+    async def test_structured_review_verdicts_control_approval(self):
+        cases = (("approved", "checked, no leading verdict", "DONE", "approved"),
+                 ("changes_needed", "PASS, but a fix is required", "RUNNING", "changes_needed"))
+        for verdict, report, status, expected_verdict in cases:
+            with self.subTest(verdict=verdict):
+                async with Harness(names=("BLOOP", "SPLAT"),
+                                   scripts={"BLOOP": ["@DONE:built it"]}) as h:
+                    _, t, sub = await self._review(h)
+                    reviewer = sub["to"]
+                    await h.swarm._report(t, reviewer, sub["id"], "DONE", report, verdict)
+                    self.assertEqual(t["status"], status)
+                    self.assertEqual(t["reviewed_by"], reviewer)
+                    self.assertEqual(t["review_verdict"], expected_verdict)
+                    if status == "DONE":
+                        self.assertIn(f"Approved by {reviewer}", t["result"])
+
 
 if __name__ == "__main__":
     unittest.main()

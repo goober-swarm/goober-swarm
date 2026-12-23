@@ -242,8 +242,8 @@ async def gt_ask(question: str, ctx: Context) -> str:
 
 
 @gtools.tool(name="done", description=goober_tools.TOOLS["done"][0])
-async def gt_done(report: str, ctx: Context) -> str:
-    return await _gcall(ctx, "done", report=report)
+async def gt_done(report: str, ctx: Context, verdict: str = "") -> str:
+    return await _gcall(ctx, "done", report=report, verdict=verdict)
 
 
 @gtools.tool(name="blocked", description=goober_tools.TOOLS["blocked"][0])
