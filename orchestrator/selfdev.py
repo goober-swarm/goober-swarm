@@ -87,6 +87,41 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
             if cwd == src and not src.is_dir():
                 return GateResult(False, "clone", "clone produced no checkout", time.time() - t0)
             if failed := step(name, cmd, cwd): return failed
+        # Determine whether this commit touches link/
+        changed = ""
+        try:
+            p = run(["git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha],
+                    cwd=str(src), env=env, capture_output=True, text=True, timeout=30)
+            if p.returncode == 0:
+                changed = p.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            changed = ""
+        link_changed = any(line.strip().startswith("link/") or line.strip() == "link"
+                           for line in changed.splitlines())
+
+        if link_changed:
+            cargo_env = dict(env)
+            cargo_env["CARGO_HOME"] = os.environ.get("GOOBER_CARGO_HOME", "/var/cache/goober/cargo")
+            cargo_env["CARGO_TARGET_DIR"] = os.environ.get("GOOBER_CARGO_TARGET_DIR", "/var/cache/goober/cargo-target")
+            try:
+                cp = run(["cargo", "--version"], cwd=str(src / "link"), env=cargo_env, capture_output=True, text=True, timeout=30)
+                if cp.returncode != 0:
+                    return GateResult(False, "cargo", "cargo is required to gate link/ changes but is missing or broken", time.time() - t0)
+            except OSError as e:
+                return GateResult(False, "cargo", f"cargo is required to gate link/ changes but is missing: {e}", time.time() - t0)
+            left = timeout - (time.time() - t0)
+            if left <= 0:
+                return GateResult(False, "cargo", f"gate timed out after {timeout}s", time.time() - t0)
+            try:
+                p = run(["cargo", "test", "--locked"], cwd=str(src / "link"), env=cargo_env,
+                        capture_output=True, text=True, timeout=left)
+            except subprocess.TimeoutExpired:
+                return GateResult(False, "cargo", f"gate timed out after {timeout}s", time.time() - t0)
+            except OSError as e:
+                return GateResult(False, "cargo", f"could not run cargo: {e}", time.time() - t0)
+            if p.returncode != 0:
+                return GateResult(False, "cargo", ((p.stdout or "") + "\n" + (p.stderr or "")).strip()[-TAIL:], time.time() - t0)
+
         return GateResult(True, "passed", "", time.time() - t0)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
