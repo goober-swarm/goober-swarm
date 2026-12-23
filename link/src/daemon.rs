@@ -3,7 +3,7 @@
 //! It runs in the VM as a locked-down service (its own goober-link user) and keeps ONE connection to the orchestrator
 //! over the Unix socket /run/goober/link.sock (#35; the orchestrator accepts only this user's UID), which owns all
 //! state and decisions (who is a friend, which invites are valid, what is lent). The daemon:
-//!   - answers iroh connections on ALPN goober/verse/1, but only forwards messages from friends, plus "knock"
+//!   - takes connections from other swarms (net.rs: CORVAX, and the older protocol goober/verse/1), but only forwards messages from friends, plus "knock"
 //!     messages (someone using an invite link; the orchestrator checks the invite's secret), rate-limited.
 //!     The orchestrator's answer to each forwarded message goes back to the sender as the reply;
 //!   - sends messages the orchestrator asks it to send (to a friend's ID, or to an invite ticket when joining);
@@ -15,7 +15,7 @@
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
 //!
 //! Protocol (one JSON object per line, at most MAX_LINE bytes; the same messages the earlier websocket carried):
-//!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
+//!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path","via","rtt_ms"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
 //!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
 //!   msg, peer, sent and plaza_msg also carry "a", that swarm's CORVAX address, once its signature is checked (book.rs).
@@ -72,6 +72,7 @@ impl Shared {
         if let Some(a) = self.book.lock().unwrap().address(id) { v["a"] = json!(a); }
         v
     }
+    fn address(&self, id: &PublicKey) -> Option<String> { self.book.lock().unwrap().address(id).map(String::from) }
     fn proven(&self, id: PublicKey, a: &str) { if self.book.lock().unwrap().prove(id, a) { self.look.notify_one(); } }
 
     /// The swarm behind a CORVAX address and the key to seal post to, from the address's signed record. None: no record.
@@ -127,11 +128,14 @@ async fn arrived(s: Arc<Shared>, from: PublicKey, body: Value) -> Answer {
     let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("");
     if !*s.ready.borrow() { return Answer::Nothing }
     let friend = s.friends.lock().await.contains(&from);
-    if kind == "ping" { return Answer::Reply(json!({"t": "pong"})) }        // presence: answered here, never forwarded
+    if kind == "ping" {                                                     // presence: answered here, never forwarded
+        let pong = json!({"t": "pong"});
+        return if friend { Answer::Reply(pong) } else { Answer::Stranger(pong) }
+    }
     if friend { return Answer::Reply(s.ask_orch(&from, body).await) }
     if kind != "knock" { return Answer::Refuse(json!({"t": "refused", "why": "not a friend of this swarm"})) }
-    if !s.knock_allowed().await { return Answer::Reply(json!({"t": "refused", "why": "too many requests; try again in a minute"})) }
-    Answer::Reply(s.ask_orch(&from, body).await)
+    if !s.knock_allowed().await { return Answer::Stranger(json!({"t": "refused", "why": "too many requests; try again in a minute"})) }
+    Answer::Stranger(s.ask_orch(&from, body).await)
 }
 
 async fn handle_orch(s: Arc<Shared>, text: String) {
@@ -184,7 +188,7 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
                 };
                 let (peer, post_to) = (to.id(), post_to.or(found));
                 let sent = |reply: Value| s.with_address(json!({"t": "sent", "ref": r, "ok": true, "reply": reply, "peer": peer.to_string()}), &peer);
-                match s.links.request(to, &body).await {
+                match s.links.request(to, s.address(&peer).as_deref(), &body).await {
                     Ok(reply) => s.tell(sent(reply)),
                     Err(e) => {
                         // Not reachable now: leave it in their post boxes, when we know their CORVAX keys.
@@ -219,17 +223,16 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
 
 /// Our CORVAX side (post boxes, invite address): retried until an anchor answers. Arrivals are handled like iroh
 /// messages: a friend's goes to the orchestrator, a knock only within the knock rate limit, anything else is dropped.
-async fn start_post(s: Arc<Shared>, key: SecretKey, seed: [u8; 32]) {
+async fn start_post(s: Arc<Shared>, post: Arc<Post>) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Arrived>();
     let tell: Arc<dyn Fn(Arrived) + Send + Sync> = Arc::new(move |a| { let _ = tx.send(a); });
     let mut wait = 5;
     loop {
-        let started = match Corvax::new() { Ok(cx) => Post::start(key.clone(), seed, &cx, tell.clone()).await, Err(e) => Err(e) };
-        match started {
-            Ok(p) => {
-                s.tell(json!({"t": "cx", "a": p.address(), "x": p.x_hex()}));
-                eprintln!("gooberverse: post address {}", p.address());
-                *s.post.lock().await = Some(p);
+        match post.start(tell.clone()).await {
+            Ok(()) => {
+                s.tell(json!({"t": "cx", "a": post.address(), "x": post.x_hex()}));
+                eprintln!("gooberverse: post address {}", post.address());
+                *s.post.lock().await = Some(post);
                 break;
             }
             Err(e) => { eprintln!("gooberverse: CORVAX: {e}; retrying in {wait}s"); tokio::time::sleep(Duration::from_secs(wait)).await; wait = (wait * 2).min(600); }
@@ -263,11 +266,11 @@ async fn presence(s: Arc<Shared>) {
         for id in ids {
             let s = s.clone();
             tokio::spawn(async move {
-                let t = Instant::now();
-                let ok = s.links.request(id.into(), &json!({"t": "ping"})).await.is_ok();
-                let path = if ok { s.links.path(&id).await } else { String::new() };
+                let (t, a) = (Instant::now(), s.address(&id));
+                let ok = s.links.request(id.into(), a.as_deref(), &json!({"t": "ping"})).await.is_ok();
+                let (via, path) = if ok { s.links.route(&id).await } else { Default::default() };
                 if !ok { s.links.forget(&id).await; }
-                s.tell(s.with_address(json!({"t": "peer", "id": id.to_string(), "online": ok, "path": path,
+                s.tell(s.with_address(json!({"t": "peer", "id": id.to_string(), "online": ok, "path": path, "via": via,
                                              "rtt_ms": if ok { t.elapsed().as_millis() as u64 } else { 0 }}), &id));
             });
         }
@@ -289,10 +292,11 @@ pub async fn run(key: SecretKey, seed: [u8; 32], socket: String) -> Result<()> {
     let s = Arc::new(Shared { links: links.clone(), friends: Mutex::new(HashSet::new()), ready: watch::Sender::new(false), book, look: Notify::new(),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
                               next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
+    let post = Arc::new(Post::new(&key, seed, Corvax::new()?));
     let me = s.clone();
-    links.serve(Arc::new(move |from, body| Box::pin(arrived(me.clone(), from, body))), Some(gossip));
+    links.serve(Arc::new(move |from, body| Box::pin(arrived(me.clone(), from, body))), Some(gossip), Some(&post));
     tokio::spawn(presence(s.clone()));
-    tokio::spawn(start_post(s.clone(), key.clone(), seed));
+    tokio::spawn(start_post(s.clone(), post));
     let dtx = s.to_orch.clone();
     match Devices::start(&key, Arc::new(move |v: Value| { let _ = dtx.send(v.to_string()); })).await {
         Ok(d) => { let _ = s.devices.set(d); }

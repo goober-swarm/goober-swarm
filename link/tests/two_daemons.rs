@@ -51,6 +51,7 @@ fn answer(stream: TcpStream, store: &LocalAnchor, line: &str) -> Option<()> {
 struct Swarm {
     dir: PathBuf,
     env: [(&'static str, String); 2],
+    program: String,
     listener: UnixListener,
     daemon: Child,
     socket: UnixStream,
@@ -66,21 +67,21 @@ impl Drop for Swarm {
 }
 
 impl Swarm {
-    fn start(key: &SecretKey, places: &str, anchor: &str) -> Swarm {
+    fn start(program: String, key: &SecretKey, places: &str, anchor: &str) -> Swarm {
         let dir = std::env::temp_dir().join(format!("goober-link-{}", &key.public().to_string()[..12]));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("link.key"), key.to_bytes()).unwrap();
         let listener = UnixListener::bind(dir.join("sock")).unwrap();
         let env = [("GOOBER_LINK_LOCAL", places.to_string()), ("GOOBER_CORVAX_ANCHORS", anchor.to_string())];
-        let (daemon, socket, lines) = Self::run(&dir, &env, &listener);
-        let mut s = Swarm { dir, env, listener, daemon, socket, lines, held: vec![], id: String::new(), ticket: String::new(), cx: json!(null) };
+        let (daemon, socket, lines) = Self::run(&program, &dir, &env, &listener);
+        let mut s = Swarm { dir, env, program, listener, daemon, socket, lines, held: vec![], id: String::new(), ticket: String::new(), cx: json!(null) };
         s.hello();
         s
     }
 
-    fn run(dir: &std::path::Path, env: &[(&str, String)], listener: &UnixListener) -> (Child, UnixStream, mpsc::Receiver<Value>) {
-        let daemon = Command::new(env!("CARGO_BIN_EXE_goober-link")).arg("daemon").arg("--key").arg(dir.join("link.key"))
+    fn run(program: &str, dir: &std::path::Path, env: &[(&str, String)], listener: &UnixListener) -> (Child, UnixStream, mpsc::Receiver<Value>) {
+        let daemon = Command::new(program).arg("daemon").arg("--key").arg(dir.join("link.key"))
             .arg("--socket").arg(dir.join("sock")).envs(env.iter().cloned()).spawn().unwrap();
         listener.set_nonblocking(true).unwrap();
         let until = Instant::now() + WAIT;
@@ -108,7 +109,7 @@ impl Swarm {
 
     fn restart(&mut self) {
         self.held.clear();
-        (self.daemon, self.socket, self.lines) = Self::run(&self.dir, &self.env, &self.listener);
+        (self.daemon, self.socket, self.lines) = Self::run(&self.program, &self.dir, &self.env, &self.listener);
         self.hello();
     }
 
@@ -144,13 +145,20 @@ impl Swarm {
     }
 }
 
+/// GOOBER_LINK_A and GOOBER_LINK_B: an earlier build for one of the two, to see that they still understand each other.
 fn pair() -> (Swarm, Swarm) {
     let keys = [SecretKey::generate(), SecretKey::generate()];
-    let ports: Vec<UdpSocket> = keys.iter().map(|_| UdpSocket::bind("127.0.0.1:0").unwrap()).collect();
+    // Below the ports that systems hand out by themselves (from 32768): one of those could be taken before the daemon has it.
+    let ports: Vec<UdpSocket> = keys.iter().map(|k| {
+        let b = k.public();
+        let start = 10_000 + u16::from_le_bytes([b.as_bytes()[0], b.as_bytes()[1]]) % 20_000;
+        (start..).find_map(|p| UdpSocket::bind(("127.0.0.1", p)).ok()).unwrap()
+    }).collect();
     let places: Vec<String> = keys.iter().zip(&ports).map(|(k, p)| format!("{}@{}", k.public(), p.local_addr().unwrap())).collect();
     let (places, anchor) = (places.join(","), anchor());
     drop(ports);
-    (Swarm::start(&keys[0], &places, &anchor), Swarm::start(&keys[1], &places, &anchor))
+    let program = |x: &str| std::env::var(x).unwrap_or_else(|_| env!("CARGO_BIN_EXE_goober-link").into());
+    (Swarm::start(program("GOOBER_LINK_A"), &keys[0], &places, &anchor), Swarm::start(program("GOOBER_LINK_B"), &keys[1], &places, &anchor))
 }
 
 #[test]
@@ -216,7 +224,11 @@ fn addresses_are_told_once_they_are_proven() {
     // its own address: checked, and told with everything about B
     a.say(claim(&b.id, &b.cx.clone()));
     let of_b = b.cx["a"].clone();
-    while a.told("peer").get("a") != Some(&of_b) {}
+    let via = if std::env::var("GOOBER_LINK_B").is_ok() { "iroh" } else { "corvax" };
+    loop {
+        let p = a.told("peer");
+        if p.get("a") == Some(&of_b) && p["via"] == via { break }
+    }
     a.send(of_b.as_str().unwrap(), json!({"t": "say", "text": "2"}), None);        // and it is enough to reach it
     assert_eq!(b.answers(json!({"t": "ok"}))["body"]["text"], "2");
     let sent = a.told("sent");
@@ -238,7 +250,10 @@ fn the_plaza_names_addresses_too() {
     a.say(json!({"t": "plaza_say", "ref": "p", "body": {"t": "say", "text": "hello all"}}));
     assert_eq!(a.told("plaza_sent")["ok"], true);
     let m = b.told("plaza_msg");
-    assert_eq!((&m["from"], &m["a"], &m["body"]["text"]), (&json!(a.id), &a.cx["a"], &json!("hello all")));
+    assert_eq!((&m["from"], &m["body"]["text"]), (&json!(a.id), &json!("hello all")));
+    if !["GOOBER_LINK_A", "GOOBER_LINK_B"].iter().any(|x| std::env::var(x).is_ok()) { assert_eq!(m["a"], a.cx["a"]) }
+    b.say(json!({"t": "plaza_say", "ref": "p", "body": {"t": "say", "text": "hello you"}}));
+    assert_eq!(a.told("plaza_msg")["body"]["text"], "hello you");
 }
 
 #[test]

@@ -18,9 +18,11 @@ use serde_json::{json, Value};
 
 mod book;
 mod corvax;
+mod cx;
 mod daemon;
 mod devices;
 mod net;
+mod old;
 mod plaza;
 mod post;
 
@@ -89,7 +91,7 @@ async fn main() -> Result<()> {
                 println!("ping {} from {}", req["ping"], from.fmt_short());
                 let reply = json!({"pong": req.get("ping"), "name": name, "time": now()});
                 Box::pin(async { Answer::Reply(reply) })
-            }), None);
+            }), None, None);
             tokio::signal::ctrl_c().await?;
             links.shutdown().await;
         }
@@ -110,7 +112,7 @@ async fn main() -> Result<()> {
             let mut direct = false;
             for i in 0..n {
                 let t = Instant::now();
-                let reply = links.request(id.into(), &json!({"ping": i})).await?;
+                let reply = links.request(id.into(), None, &json!({"ping": i})).await?;
                 let path = links.path(&id).await;
                 direct |= path.starts_with("direct");
                 println!("#{i} {}ms round trip · {} · from {:?}", t.elapsed().as_millis(), path, reply["name"].as_str().unwrap_or("?"));

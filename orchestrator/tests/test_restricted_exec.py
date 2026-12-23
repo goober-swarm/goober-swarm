@@ -1,4 +1,5 @@
 """Tests for fail-closed restricted benchmark command execution."""
+import os
 import sys
 import threading
 import tempfile
@@ -26,12 +27,17 @@ class FakeCgroup:
 
 class TestSandboxLauncher(unittest.TestCase):
     def test_attaches_and_sets_limits_before_exec(self):
+        # os.close is patched for the whole process, and threads of other tests may close files meanwhile
+        real_close, closed = os.close, []
+        def close(fd):
+            if fd == 42: closed.append(fd)
+            else: real_close(fd)
         with tempfile.TemporaryDirectory() as td:
             cgroup = Path(td)
             with (mock.patch.object(L.os, 'getpid', return_value=9876),
                   mock.patch.object(L.resource, 'setrlimit') as setrlimit,
                   mock.patch.object(L, 'create_seccomp_filter_fd', return_value=42),
-                  mock.patch.object(L.os, 'close') as close_fd,
+                  mock.patch.object(L.os, 'close', close),
                   mock.patch.object(L.os, 'execv') as execv):
                 L.prepare_and_exec(
                     str(cgroup), 7, 8192, 4096,
@@ -48,7 +54,7 @@ class TestSandboxLauncher(unittest.TestCase):
                 '/usr/bin/bwrap',
                 ['/usr/bin/bwrap', '--seccomp', '42', '--', '/usr/bin/python3'],
             )
-            close_fd.assert_called_once_with(42)
+            self.assertEqual(closed, [42])
 
     def test_seccomp_compilation_failure_prevents_exec(self):
         with tempfile.TemporaryDirectory() as td:
