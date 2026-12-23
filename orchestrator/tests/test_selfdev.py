@@ -103,6 +103,78 @@ class Gate(unittest.TestCase):
         self.assertEqual(set(env), {"PATH", "HOME", "LANG", "PYTHONDONTWRITEBYTECODE", "GIT_TERMINAL_PROMPT"})
 
 
+class LinkGate(unittest.TestCase):
+    """run_gate runs `cargo test --locked` in link/ when the commit touches it (issue #245).
+    Cargo is faked through the `run` argument, so these tests need no Rust toolchain or network."""
+
+    def _link_repo(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        (repo / "link").mkdir()
+        (repo / "link" / "Cargo.toml").write_text(
+            '[package]\nname = "goober-link"\nversion = "0.1.0"\nedition = "2024"\n')
+        must(repo, "add", "."); must(repo, "commit", "-q", "-m", "add link")
+        return repo, must(repo, "rev-parse", "HEAD").strip()
+
+    def _cargo(self, version_ok=True, test_ok=True, missing=False, calls=None):
+        real = subprocess.run
+
+        def run(cmd, **kw):
+            if calls is not None:
+                calls.append(list(cmd))
+            if isinstance(cmd, list) and cmd and cmd[0] == "cargo":
+                if missing:
+                    raise OSError("cargo is not installed")
+                if cmd[1:] == ["--version"]:
+                    return subprocess.CompletedProcess(cmd, 0 if version_ok else 1, "cargo 1.84.0\n", "")
+                if cmd[1:] == ["test", "--locked"]:
+                    out = "" if test_ok else "test result: FAILED. 1 passed 0 failed\n"
+                    return subprocess.CompletedProcess(cmd, 0 if test_ok else 1, "", out)
+            return real(cmd, **kw)
+
+        return run
+
+    def test_link_changed_and_passing(self):
+        repo, sha = self._link_repo()
+        g = SD.run_gate(repo, sha, timeout=120, run=self._cargo())
+        self.assertEqual((g.ok, g.step), (True, "passed"), g.detail)
+
+    def test_link_changed_and_cargo_test_fails(self):
+        repo, sha = self._link_repo()
+        g = SD.run_gate(repo, sha, timeout=120, run=self._cargo(test_ok=False))
+        self.assertEqual((g.ok, g.step), (False, "cargo"))
+        self.assertIn("FAILED", g.detail)
+
+    def test_link_changed_and_cargo_missing(self):
+        repo, sha = self._link_repo()
+        g = SD.run_gate(repo, sha, timeout=120, run=self._cargo(missing=True))
+        self.assertEqual((g.ok, g.step), (False, "cargo"))
+        self.assertIn("missing", g.detail.lower())
+
+    def test_link_not_changed_skips_cargo(self):
+        calls = []
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        sha = must(repo, "rev-parse", "HEAD").strip()
+        g = SD.run_gate(repo, sha, timeout=120, run=self._cargo(calls=calls))
+        self.assertEqual((g.ok, g.step), (True, "passed"), g.detail)
+        self.assertTrue(calls)
+        self.assertNotIn("cargo", {c[0] for c in calls})
+
+    def test_cargo_runs_with_shared_cache_dirs(self):
+        envs = []
+
+        def run(cmd, **kw):
+            if cmd and cmd[0] == "cargo":
+                envs.append(kw.get("env") or {})
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.run(cmd, **kw)
+
+        repo, sha = self._link_repo()
+        g = SD.run_gate(repo, sha, timeout=120, run=run)
+        self.assertTrue(g.ok, g.detail)
+        self.assertTrue(envs)
+        self.assertTrue(all("CARGO_HOME" in e and "CARGO_TARGET_DIR" in e for e in envs))
+
+
 class GatedPush(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
