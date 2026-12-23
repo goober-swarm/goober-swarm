@@ -501,6 +501,42 @@ class ProjectMode(unittest.TestCase):
         self.assertEqual(self.swarm.submitted, [])
         self.assertEqual(self.board.moves, [])
 
+    def test_ready_pickup_follows_board_order_not_lowest_issue_number(self):
+        for n in (96, 51, 104):
+            self.queue(n)
+        self.assertEqual(self.tick(), "started #96")
+        self.assertEqual(self.b.state["active"]["issue"], 96)
+        self.assertEqual(self.board.moves, [(96, "In progress")])
+
+    def test_board_order_skips_not_ready_and_human_led_to_next_ready_card(self):
+        self.b.rng = types.SimpleNamespace(choice=lambda seq: "prospect")
+        self.queue(96, status="Backlog")
+        self.queue(51, labels=("goober", "human-led"))
+        self.queue(104)
+        self.assertEqual(self.tick(), "started #104")
+        # no prospect Ready card: falls back to the other ownership kind, in board order
+        self.assertEqual(self.b.state["active"]["owner_label"], "goober")
+
+    def test_rng_choice_takes_first_prospect_in_board_order(self):
+        self.b.rng = types.SimpleNamespace(choice=lambda seq: "prospect")
+        self.queue(51)                                  # a goober card sits above the prospects
+        self.queue(104, labels=("prospect",))
+        self.queue(96, labels=("prospect",))
+        self.assertEqual(self.tick(), "started #104")   # first prospect in board order, not lowest number
+        self.assertEqual(self.b.state["active"]["owner_label"], "prospect")
+
+    def test_ready_prospect_above_goober_is_taken_first(self):
+        self.b.rng = types.SimpleNamespace(choice=lambda seq: "prospect")
+        self.queue(96, labels=("prospect",))
+        self.queue(51)
+        self.assertEqual(self.tick(), "started #96")
+
+    def test_in_review_pickup_follows_board_order(self):
+        self.queue(96, status="In review")
+        self.queue(51, status="In review")
+        self.assertEqual(self.tick(), "started #96")
+        self.assertEqual(self.b.state["active"]["kind"], "review")
+
     def test_ready_prospect_gets_research_guidance(self):
         self.queue(7, labels=("prospect",))
         self.assertEqual(self.tick(), "started #7")

@@ -11,7 +11,7 @@ Safety: disabled by default; one issue at a time; daily cap; per-task time limit
 work and cancels the running bridge task. `human-led` issues are never taken. Config: ~/.config/goober/issue_bridge.json.
 Nothing here stores credentials: GitHub access is the VM's signed-in `gh`.
 """
-import asyncio, json, os, subprocess, time
+import asyncio, json, os, random, subprocess, time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -86,8 +86,9 @@ def _on_branch(entry: dict) -> bool:
 
 class IssueBridge:
     def __init__(self, swarm=None, gh: GitHub = None, config_dir: Path = None, ledger_dir: Path = None,
-                 revert: Callable = None, repo: str = selfdev.SELF_REPO, notify: Callable = None):
+                 revert: Callable = None, repo: str = selfdev.SELF_REPO, notify: Callable = None, rng=None):
         self.swarm, self.gh, self.repo = swarm, gh or GitHub(), repo
+        self.rng = rng if rng is not None else random.Random()   # injectable: tests fix the ownership choice
         self.notify = notify            # async notify(text): Telegram's send in production; None = GitHub only
         self.checks: Optional[Callable[[], List[dict]]] = None   # extra preflight checks (swarm, workspace clone)
         self.dir = Path(config_dir or CONFIG_DIR)
@@ -319,6 +320,25 @@ class IssueBridge:
                 f"that a person reviews and merges. Never push main.\n"
                 f"- Finish with: what changed, the commit SHA(s), what you tested, known limits, one next step.")
 
+    @property
+    def ownership_rng(self):
+        return self.rng
+
+    @ownership_rng.setter
+    def ownership_rng(self, value):
+        self.rng = value
+
+    def _ownership_order(self):
+        """Ownership kinds for this pickup: the injected RNG's choice first, the other kind as fallback."""
+        rng = getattr(self, "rng", None) or random.Random()
+        try:
+            chosen = rng.choice(OWNERSHIP) if hasattr(rng, "choice") else rng(OWNERSHIP)
+        except TypeError:
+            chosen = rng()
+        if chosen not in OWNERSHIP:
+            chosen = OWNERSHIP[0]
+        return (chosen, next(label for label in OWNERSHIP if label != chosen))
+
     async def _pick_up(self) -> str:
         if self.state["started_today"] >= self.config["max_tasks_per_day"]: return "daily cap reached"
         r = self.repo
@@ -339,7 +359,16 @@ class IssueBridge:
             reviewed_keys = {reviewed_key(value) for value in reviewed}
             self.state["reviewed"] = [value for value in reviewed if reviewed_key(value) in in_review]
 
-            for item in sorted(items.values(), key=lambda entry: entry.issue):
+            # Board order is Project #3's manual Ready-column position: ProjectBoard.load keeps
+            # GitHub's returned order in the dict, and the top of the column goes first. The RNG
+            # picks an ownership kind for this pickup; its first Ready card in board order wins,
+            # falling back to the other kind's first Ready card when it has none eligible.
+            ordered, seen = [], set()
+            for kind in self._ownership_order():
+                for entry in items.values():
+                    if id(entry) not in seen and kind in set(entry.labels):
+                        seen.add(id(entry)); ordered.append(entry)
+            for item in ordered:
                 names = set(item.labels)
                 if (item.state != "OPEN" or item.status != "Ready" or HUMAN in names or
                         not names.intersection(OWNERSHIP)):
@@ -361,7 +390,7 @@ class IssueBridge:
 
             if self.config["review"]:
                 reviewed = {reviewed_key(value) for value in self.state["reviewed"]}
-                for item in sorted(items.values(), key=lambda entry: entry.issue):
+                for item in items.values():   # board order, like Ready above
                     names = set(item.labels)
                     item_repo = getattr(item, "repo", "") or self.repo
                     if (item.state != "OPEN" or item.status != "In review" or HUMAN in names or
