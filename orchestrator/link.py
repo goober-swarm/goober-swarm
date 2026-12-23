@@ -127,7 +127,11 @@ class Verse:
         return res
 
     async def _sync_friends(self):
-        await self._send_daemon({"t": "friends", "ids": list(self.s["friends"]) + list(self.s.get("joining", {}))})
+        """Who may talk to us, and the CORVAX addresses they say they have: the daemon checks those, and names an
+        address in what it tells us once it is proven."""
+        ids = list(self.s["friends"]) + list(self.s.get("joining", {}))
+        cx = {i: f["cx"] for i, f in self.s["friends"].items() if f.get("cx")}
+        await self._send_daemon({"t": "friends", "ids": ids, "cx": cx})
 
     async def serve(self, ws: LineConnection):
         """The daemon's connection. One at a time; a new one replaces the old."""
@@ -221,8 +225,10 @@ class Verse:
         elif t == "hi" and frm in self.s["friends"]:   # name/colour changes
             f = self.s["friends"][frm]
             f["name"], f["color"] = clean_name(body.get("name")), clean_color(body.get("color"))
-            if clean_cx(body.get("cx")): f["cx"] = clean_cx(body.get("cx"))
+            cx, known = clean_cx(body.get("cx")), f.get("cx")
+            if cx: f["cx"] = cx
             self._save()
+            if cx and cx != known: await self._sync_friends()
         elif frm not in self.s["friends"]:
             return {"t": "refused", "why": "not a friend"}
         elif t == "say":

@@ -195,6 +195,42 @@ fn two_swarms_meet_and_talk() {
 }
 
 #[test]
+fn addresses_are_told_once_they_are_proven() {
+    let (mut a, mut b) = pair();
+    // an older orchestrator: a plain list. Nobody's address is known.
+    a.friends(&[&b.id]);
+    b.friends(&[&a.id]);
+    let peer = loop { let p = a.told("peer"); if p["online"] == true { break p } };
+    assert_eq!((&peer["id"], peer.get("a")), (&json!(b.id), None));
+
+    // B says it has A's own address: its record names another swarm, so nothing comes of it
+    let claim = |id: &str, cx: &Value| json!({"t": "friends", "ids": [id], "cx": {id: cx}});
+    a.say(claim(&b.id, &a.cx.clone()));
+    let of_a = a.cx["a"].as_str().unwrap().to_string();
+    a.send(&b.id, json!({"t": "say", "text": "1"}), None);
+    assert_eq!(b.answers(json!({"t": "ok"})).get("a"), None);
+    assert_eq!(a.told("sent").get("a"), None);
+    a.send(&of_a, json!({"t": "say", "text": "for myself"}), None);
+    assert!(a.told("sent")["peer"] != json!(b.id), "never to the one who only says so");
+
+    // its own address: checked, and told with everything about B
+    a.say(claim(&b.id, &b.cx.clone()));
+    let of_b = b.cx["a"].clone();
+    while a.told("peer").get("a") != Some(&of_b) {}
+    a.send(of_b.as_str().unwrap(), json!({"t": "say", "text": "2"}), None);        // and it is enough to reach it
+    assert_eq!(b.answers(json!({"t": "ok"}))["body"]["text"], "2");
+    let sent = a.told("sent");
+    assert_eq!((&sent["ok"], &sent["peer"], &sent["a"]), (&json!(true), &json!(b.id), &of_b));
+    b.send(&a.id, json!({"t": "say", "text": "3"}), None);
+    assert_eq!(a.answers(json!({"t": "ok"}))["a"], of_b);
+
+    // offline: the address is all it takes to leave post
+    b.stop();
+    a.send(of_b.as_str().unwrap(), json!({"t": "say", "text": "4"}), None);
+    assert_eq!(a.told("sent")["reply"]["posted"], true);
+}
+
+#[test]
 fn post_waits_for_a_friend_who_is_away() {
     let (mut a, mut b) = pair();
     a.friends(&[&b.id]);

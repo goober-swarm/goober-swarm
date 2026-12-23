@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use iroh::SecretKey;
 use serde_json::{json, Value};
 
+mod book;
 mod corvax;
 mod daemon;
 mod devices;
