@@ -63,9 +63,12 @@ jobs:
           sudo install -m 0755 link/target/release/goober-link /usr/local/bin/goober-link
           sudo mkdir -p /opt/orchestrator && sudo cp -R orchestrator/. /opt/orchestrator/
           # No VM here, so no 9p share: the same folder as a read-only bind mount instead.
+          # The runner's own fstab also has an entry for /mnt, for a disk this machine may not have.
+          sudo sed -i -E '\#^[^\#]\S*\s+/mnt\s#d' /etc/fstab
           sudo sed -i 's#^orchestrator /mnt/orchestrator 9p .*#/opt/orchestrator /mnt/orchestrator none bind,ro 0 0#' /etc/fstab
           sudo systemd-tmpfiles --create goober.conf goober-task.conf
           sudo systemctl daemon-reload
+          cat /etc/fstab
           sudo systemctl start mnt-orchestrator.mount
           sudo systemctl start goober-persist goober-egress goober-task chrome-headless ai-orchestrator goober-link
           for _ in $(seq 1 60); do curl -fs -m 2 http://127.0.0.1:5700/api/status >/dev/null && break; sleep 2; done
@@ -78,7 +81,7 @@ jobs:
           done
       - name: Logs
         if: failure()
-        run: sudo journalctl -u 'goober-*' -u ai-orchestrator -u chrome-headless --no-pager | tail -n 150
+        run: sudo journalctl -u 'mnt*' -u 'goober-*' -u ai-orchestrator -u chrome-headless --no-pager | tail -n 150
 
   macos:
     runs-on: macos-15
