@@ -438,6 +438,14 @@ async def mobile():
     return (STATIC_DIR / "mobile.html").read_text(encoding="utf-8")
 
 
+@app.get("/m/{name}")
+async def mobile_file(name: str):
+    """The script and style files of the mobile view (`screens.js`, `screens.css`, `http.js`)."""
+    if name not in ("screens.js", "screens.css", "http.js"): raise HTTPException(404)
+    return FileResponse(STATIC_DIR / "phone" / name, headers={"Cache-Control": "no-cache"},
+                        media_type="text/css" if name.endswith(".css") else "text/javascript")
+
+
 @app.get("/llms.txt", response_class=PlainTextResponse)
 async def llms_txt():
     """Plain-text pointers for AI clients: MCP and HTTP endpoints."""

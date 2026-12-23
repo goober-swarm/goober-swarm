@@ -1,4 +1,5 @@
-"""Static contract checks for the simple mobile view (static/mobile.html, served at /m)."""
+"""Static contract checks for the simple mobile view (static/mobile.html, served at /m).
+Its screens and its HTTP connection are in static/phone/, shared with the phone app (#291)."""
 import unittest
 from pathlib import Path
 
@@ -8,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class MobileUIContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = (ROOT / "static" / "mobile.html").read_text()
+        cls.html = "".join((ROOT / "static" / f).read_text() for f in ("mobile.html", "phone/screens.js", "phone/screens.css", "phone/http.js"))
 
     def test_served_at_m_and_linked_from_full_app(self):
         self.assertIn('@app.get("/m"', (ROOT / "main.py").read_text())

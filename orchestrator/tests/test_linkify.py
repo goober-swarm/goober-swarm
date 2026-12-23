@@ -2,7 +2,7 @@
 
 The pure linkify block in static/index.html is delimited by `// LINKIFY:BEGIN` / `// LINKIFY:END`
 and exposed as `globalThis.SwarmLinkify`. Tests extract that block and exercise it with node,
-plus static checks that index.html and mobile.html use it for task text and messages.
+plus static checks that index.html and the phone screens (phone/screens.js) use it for task text and messages.
 """
 import json
 import shutil
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "static" / "index.html"
-MOBILE = ROOT / "static" / "mobile.html"
+MOBILE = ROOT / "static" / "phone" / "screens.js"
 NODE = shutil.which("node")
 
 RUNNER = r"""
