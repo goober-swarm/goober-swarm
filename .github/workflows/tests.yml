@@ -1,9 +1,9 @@
 name: tests
 on:
   push:
-    paths: ["orchestrator/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
+    paths: ["orchestrator/**", "link/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
   pull_request:
-    paths: ["orchestrator/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
+    paths: ["orchestrator/**", "link/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,15 @@ jobs:
         run: python -m compileall -q orchestrator
       - name: Tests
         run: python -m unittest discover -s orchestrator/tests -v
+  link:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            link/target
+          key: link-test-${{ hashFiles('link/Cargo.lock') }}
+      - name: Build and test goober-link
+        run: cargo test --locked --manifest-path link/Cargo.toml

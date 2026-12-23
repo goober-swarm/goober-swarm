@@ -150,3 +150,79 @@ fn reassemble(parts: &mut HashMap<String, (Vec<Option<String>>, Instant)>, from:
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(b: u8) -> SecretKey { SecretKey::from_bytes(&[b; 32]) }
+
+    fn bound(k: &SecretKey, address: &str) -> Value {
+        json!({"g": k.public().to_string(), "b": hex(&k.sign(bind_text(address).as_bytes()).to_bytes())})
+    }
+
+    #[test]
+    fn verify_bind_accepts_the_right_key_only() {
+        let k = key(1);
+        assert_eq!(verify_bind("addr-a", &bound(&k, "addr-a")), Some(k.public()));
+        // signed by another key, but claiming k's ID
+        let mut forged = bound(&key(2), "addr-a");
+        forged["g"] = json!(k.public().to_string());
+        assert_eq!(verify_bind("addr-a", &forged), None);
+        // the right key, but bound to a different address
+        assert_eq!(verify_bind("addr-b", &bound(&k, "addr-a")), None);
+        assert_eq!(verify_bind("addr-a", &json!({"g": k.public().to_string()})), None);
+    }
+
+    #[test]
+    fn split_keeps_parts_small_and_whole_characters() {
+        let text = "aé€😀".repeat(50);
+        let parts = split(&text, 7);
+        assert!(parts.iter().all(|p| p.len() <= 7 && !p.is_empty()));
+        assert_eq!(parts.concat(), text);
+        assert!(split("", 7).is_empty());
+    }
+
+    fn feed(parts: &mut HashMap<String, (Vec<Option<String>>, Instant)>, from: &str, id: &str, chunks: &[String],
+            order: &[usize]) -> Option<Value> {
+        let n = chunks.len();
+        let mut out = None;
+        for &i in order { out = reassemble(parts, from, &json!([id, i, n, chunks[i]])); }
+        out
+    }
+
+    #[test]
+    fn reassemble_out_of_order() {
+        let body = json!({"text": "x".repeat(100), "n": 7});
+        let chunks = split(&body.to_string(), 30);
+        assert!(chunks.len() >= 3);
+        let mut order: Vec<usize> = (0..chunks.len()).rev().collect();
+        order.swap(0, 1);
+        let mut parts = HashMap::new();
+        assert_eq!(feed(&mut parts, "peer", "id1", &chunks, &order), Some(body));
+        assert!(parts.is_empty());
+    }
+
+    #[test]
+    fn reassemble_waits_for_a_missing_part() {
+        let body = json!({"text": "y".repeat(100)});
+        let chunks = split(&body.to_string(), 30);
+        let mut parts = HashMap::new();
+        let all_but_first: Vec<usize> = (1..chunks.len()).collect();
+        assert_eq!(feed(&mut parts, "peer", "id2", &chunks, &all_but_first), None);
+        // another sender's part 0 does not complete it
+        assert_eq!(reassemble(&mut parts, "other", &json!(["id2", 0, chunks.len(), chunks[0]])), None);
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id2", 0, chunks.len(), chunks[0]])), Some(body));
+    }
+
+    #[test]
+    fn reassemble_rejects_bad_part_counts() {
+        let mut parts = HashMap::new();
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id3", 0, 61, "x"])), None);   // too many parts
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id3", 0, 0, "x"])), None);
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id3", 2, 2, "x"])), None);    // index past the end
+        assert!(parts.is_empty());
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id4", 0, 2, "{"])), None);
+        assert_eq!(reassemble(&mut parts, "peer", &json!(["id4", 1, 3, "}"])), None);    // count changed mid-way
+    }
+}
