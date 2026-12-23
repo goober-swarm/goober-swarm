@@ -70,8 +70,10 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
                 "answer comes back as this tool's result. Leave name out to let the swarm pick who knows best.",
                 {"question": ("the question, self-contained", True), "name": ("teammate name (optional)", False)}),
     "ask": ("Ask the user something only they can answer.", {"question": ("the question", True)}),
-    "done": ("Finish: your work is complete. Say what you did, which files, and what you tested.",
-             {"report": ("the report", True)}),
+    "done": ("Finish: your work is complete. Say what you did, which files, and what you tested. For a review part, pass "
+             "verdict='approved' or verdict='changes_needed' with your report; without it, a leading APPROVED, APPROVE, PASS, "
+             "VERDICT: PASS, or LGTM is recognized.",
+             {"report": ("the report", True), "verdict": ("approved|changes_needed (review parts only)", False)}),
     "blocked": ("You cannot continue: say why.", {"reason": ("why", True)}),
 }
 DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff"}
@@ -170,6 +172,7 @@ class TurnTools:
         """A turn starts: its first model request carries the prompt (#174 paces the ones after it)."""
         token = secrets.token_urlsafe(32)
         ctx.deferred, ctx.log = [], []
+        ctx.done_verdict = ""
         ctx.pace_model, ctx.pace_tokens = model, pacing.tokens(prompt_chars)
         self.pacer.note(model, ctx.pace_tokens)
         self.turns[token] = ctx
@@ -237,6 +240,8 @@ class TurnTools:
             ctx.log.append(f"@CONSULT:{args.get('name') or ''}|{args.get('question') or ''}"[:300])
             return await self.swarm.consult(ctx, str(args.get("name") or ""), str(args.get("question") or ""))
         if kind == "cmd" and tool in DEFERRED:
+            if tool == "done":
+                ctx.done_verdict = str(args.get("verdict") or "").strip().lower().replace("-", "_").replace(" ", "_")
             ctx.deferred.append((cmd, body or ""))
             ctx.log.append(as_tag(kind, cmd, body))
             return ("Recorded: it is applied when your turn ends. End your turn now." if tool in ("done", "blocked", "wait", "ask")

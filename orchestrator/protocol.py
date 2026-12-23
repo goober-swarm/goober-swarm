@@ -435,8 +435,10 @@ The lead's report: {report}
    trust the report: @GIT:STATUS, @DIFF, and @READ the changed files.
 2. @RUN the tests if the repo has any. If the change can be tried for real (a command it changes, a page, a CLI
    flag), try it with @RUN: passing tests aren't proof. Fix only clear bugs yourself, with @EDIT.
-Then reply @DONE:APPROVED <what you checked/fixed> if it is all done and good, or
-@DONE:CHANGES NEEDED <exactly what is missing or wrong>."""
+Then call goober_done(report="<what you checked/fixed>", verdict="approved") if it is all done and good, or
+goober_done(report="<exactly what is missing or wrong>", verdict="changes_needed"). If the structured verdict is not
+available, start your reply with APPROVED, APPROVE, PASS, VERDICT: PASS, or LGTM to approve; start with CHANGES NEEDED,
+FAIL, or VERDICT: FAIL when changes are needed."""
 
 DEMO_GOAL = """Build a fun, good-looking animated web page in {d}/ that runs by opening {d}/index.html
 (plain HTML/CSS/JS, no libraries, no network, no build step). Theme: {theme}.
@@ -574,6 +576,7 @@ class TurnCtx:
     done: bool = False
     waiting: bool = False
     span: str = ""                   # this turn's trace span id: its tool calls are its children
+    done_verdict: str = ""
 
 
 class SwarmOrchestrator:
@@ -2794,7 +2797,7 @@ class SwarmOrchestrator:
             ctx.done = True
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "DONE", arg, tid)
-                await self._report(task, target, m.sub, "DONE", arg)
+                await self._report(task, target, m.sub, "DONE", arg, getattr(ctx, "done_verdict", ""))
             elif is_lead:
                 if ctx.routed: return
                 if not self._open_subs(task):   # #120: the repo's own tests decide first, then a reviewer
@@ -3199,7 +3202,7 @@ class SwarmOrchestrator:
                                  f"Subtask {s['id']} BLOCKED: it was waiting for {', '.join(s['after'])}, which did "
                                  "not finish. Split it again once you've dealt with that, or drop it."))
 
-    async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str):
+    async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str, verdict: str = ""):
         """A helper finished (or gave up on) its part: mark the subtask and tell the lead."""
         if (self._sub(task, sid) or {}).get("status") == "cancelled": return   # the lead stopped it: ignore late reports
         self._set_sub(task, sid, "done" if kind == "DONE" else "blocked", text)
@@ -3212,7 +3215,13 @@ class SwarmOrchestrator:
             read = sub.get("read", [])
             text = f"{text}\n(Commands the reviewer actually ran: {ran}. Files it read: {len(read)}" + \
                    (f": {', '.join(read[:8])}{', …' if len(read) > 8 else ''}.)" if read else ".)")
-            if kind == "DONE" and text.strip().upper().startswith("APPROVED"):
+            structured = (verdict or "").strip().lower().replace("-", "_").replace(" ", "_")
+            approved = structured == "approved" if structured in ("approved", "changes_needed") else (
+                not structured and bool(re.match(r"^\s*(?:APPROVED|APPROVE|PASS|LGTM)\b|^\s*VERDICT\s*:\s*PASS\b",
+                                                 text, re.IGNORECASE)))
+            if kind == "DONE" and approved:
+                task["reviewed_by"] = helper
+                task["review_verdict"] = "approved"
                 report = task.get("pending_done", "")
                 if task.get("kind") == "work" and task.get("worktree"):   # approved: now commit, gate, push, PR
                     task["ship_held"] = max(task.get("ship_held", 0), 1)   # no reminder: the orchestrator ships it
@@ -3221,10 +3230,12 @@ class SwarmOrchestrator:
                         return await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
                                                     f"Review by {helper}: approved.\n{held[0]}"))
                     if held: report = held[1]
-                self.log_msg(helper, "USER", "DONE", f"{report}\n\n✓ Reviewed by {helper}: {text}", task["id"])
-                return self._finish(task["id"], "DONE", f"{report} (✓ reviewed by {helper})")
+                self.log_msg(helper, "USER", "DONE", f"{report}\n\n✓ Approved by {helper}: {text}", task["id"])
+                return self._finish(task["id"], "DONE", f"{report} (Approved by {helper})")
             # #103: a review that blocked or asked for changes can't be skipped. The lead's next @DONE gets a fresh
             # review by another Goober; after REVIEW_ROUNDS that don't approve, the task can finish, marked.
+            task["reviewed_by"] = helper
+            task["review_verdict"] = "changes_needed"
             n = task["review_fails"] = task.get("review_fails", 0) + 1
             task.setdefault("review_exclude", []).append(helper)
             if n < REVIEW_ROUNDS:

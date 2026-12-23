@@ -56,9 +56,22 @@ class TurnToolsTests(unittest.IsolatedAsyncioTestCase):
             tid = h.task()
             ctx = P.TurnCtx(P.Msg(tid, "USER", "BLOOP", "goal", ""), h.swarm.tasks[tid], True, False, "")
             token = tt.open(ctx)
-            self.assertIn("Recorded", await tt.call(f"Bearer {token}", "done", {"report": "ok"}))
+            # #266: a review part may pass a structured verdict; it is normalized for the review summary.
+            self.assertIn("Recorded", await tt.call(f"Bearer {token}", "done",
+                                                   {"report": "ok", "verdict": "Approved"}))
+            self.assertEqual(ctx.done_verdict, "approved")
             self.assertEqual(ctx.deferred, [("DONE", "ok")])
             self.assertEqual(h.swarm.tasks[tid]["status"], "RUNNING")
+            # The verdict is optional: without it nothing is recorded (free text is read later).
+            ctx2 = P.TurnCtx(P.Msg(tid, "USER", "BLOOP", "goal", ""), h.swarm.tasks[tid], True, False, "")
+            token2 = tt.open(ctx2)
+            self.assertIn("Recorded", await tt.call(f"Bearer {token2}", "done", {"report": "ok"}))
+            self.assertEqual(ctx2.done_verdict, "")
+            self.assertEqual(ctx2.deferred, [("DONE", "ok")])
+            # The tool help (helpers include reviewers) says how to pass it.
+            self.assertIn("verdict='approved'", G.TOOLS["done"][0])
+            self.assertIn("verdict='approved'", G.tools_help("helper"))
+            self.assertIn("verdict='approved'", G.tools_help("lead"))
 
     async def test_handoff_is_deferred(self):
         async with Harness(names=("BLOOP", "SPLAT", "CHONK"),
