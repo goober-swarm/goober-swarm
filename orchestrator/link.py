@@ -72,7 +72,8 @@ def clean_cx(v) -> Optional[dict]:
 
 
 class Verse:
-    def __init__(self, log=None):
+    def __init__(self, log=None, path: Optional[Path] = None):
+        self.path = Path(path or STATE)
         self.ws: Optional[LineConnection] = None   # the daemon's connection (link_socket)
         self.me = {"id": "", "ticket": "", "cx": None}
         self._hi_sent: set = set()               # friends we told our post address this session
@@ -86,7 +87,7 @@ class Verse:
         self.plaza_state = {"on": False, "neighbors": 0, "error": ""}   # from the daemon
         self._here_at = 0.0      # when we last announced ourselves in the plaza
         self.members: Dict[str, dict] = {}       # plaza swarms seen: id -> {name, color, seen}
-        try: self.s = json.loads(STATE.read_text())
+        try: self.s = json.loads(self.path.read_text())
         except (OSError, ValueError): self.s = {}
         self.s.setdefault("name", "my goober swarm")
         self.s.setdefault("color", "#bc8cff")
@@ -95,9 +96,9 @@ class Verse:
         self.s["plaza"] = {**PLAZA_DEFAULT, **self.s.get("plaza", {})}
 
     def _save(self):
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(self.s, indent=1))
-        STATE.chmod(0o600)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.s, indent=1))
+        self.path.chmod(0o600)
 
     # ---------- talking to the daemon ----------
     async def _send_daemon(self, msg: dict):
