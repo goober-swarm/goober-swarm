@@ -1,6 +1,6 @@
 //! Post for friends who are offline, and invite addresses, through CORVAX (github.com/sloev/CORVAX).
 //!
-//! Each swarm has a CORVAX identity derived from its own key (HKDF), and links it to its iroh ID: its Beacon carries
+//! Each swarm has a CORVAX identity (its seed is in link.corvax, see main.rs), and links it to its iroh ID: its Beacon carries
 //! `g` = the iroh ID and `b` = the iroh key's signature over "goober-cx-bind:<corvax address>". Every message we post
 //! carries the same pair, so the receiver knows which swarm wrote it (the CORVAX signature proves the address, the
 //! bind proves the address belongs to that swarm).
@@ -24,6 +24,9 @@ const REPUBLISH: Duration = Duration::from_secs(1800);
 
 pub fn bind_text(address: &str) -> String { format!("goober-cx-bind:{address}") }
 
+/// The CORVAX seed of swarms from before it had a file of its own.
+pub fn derived_seed(key: &SecretKey) -> [u8; 32] { hkdf(&key.to_bytes(), b"goober-swarm/corvax") }
+
 pub struct Post {
     pub peer: Peer,
     key: SecretKey,
@@ -35,8 +38,7 @@ pub struct Arrived { pub from: PublicKey, pub body: Value }
 
 impl Post {
     /// Start: join the anchors, publish our Beacon (with g and b), listen to our inboxes. Arrivals go to `tell`.
-    pub async fn start(key: SecretKey, cx: &Corvax, tell: Arc<dyn Fn(Arrived) + Send + Sync>) -> Result<Arc<Post>> {
-        let seed = hkdf(&key.to_bytes(), b"goober-swarm/corvax");
+    pub async fn start(key: SecretKey, seed: [u8; 32], cx: &Corvax, tell: Arc<dyn Fn(Arrived) + Send + Sync>) -> Result<Arc<Post>> {
         let net: Arc<dyn corvax::net::Net> = cx.net.clone();
         let (peer, events) = Peer::new(Identity::new(seed), net);
         let address = peer.address();

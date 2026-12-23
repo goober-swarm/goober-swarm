@@ -9,9 +9,10 @@
 //!                                            (a bare ID is looked up through iroh's address lookup: no IPs needed)
 //!
 //! The key (~/.config/goober/link.key by default) is the swarm's identity: its public half is the address.
-use std::{path::PathBuf, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+//! Its CORVAX identity is in a file next to it (link.corvax).
+use std::{io::{ErrorKind, Write}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use iroh::SecretKey;
 use serde_json::{json, Value};
 
@@ -34,21 +35,37 @@ pub(crate) fn key_path(args: &[String]) -> PathBuf {
     })
 }
 
-/// Load the swarm's secret key, creating it (mode 0600) on first use.
-pub(crate) fn load_key(path: &PathBuf) -> Result<SecretKey> {
-    if let Ok(bytes) = std::fs::read(path) {
-        let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| anyhow!("{} is not a 32-byte key", path.display()))?;
-        return Ok(SecretKey::from_bytes(&arr));
+/// Load the swarm's secret key, creating it on first use.
+fn load_key(path: &Path) -> Result<SecretKey> { Ok(SecretKey::from_bytes(&load_secret(path, || SecretKey::generate().to_bytes())?)) }
+
+/// The seed of the swarm's CORVAX identity, in a file of its own next to the key (link.key: link.corvax), so the
+/// address stays the same whatever happens to the key. Swarms from before that file derived it from the key: they
+/// save that one, and keep their address.
+fn load_corvax(key_path: &Path, key: &SecretKey) -> Result<[u8; 32]> { load_secret(&key_path.with_extension("corvax"), || post::derived_seed(key)) }
+
+/// 32 secret bytes from a file only we can read, made on first use. A file that is there but can't be right is an
+/// error: a new secret would be a new swarm, and every friend would lose this one.
+fn load_secret(path: &Path, make: impl FnOnce() -> [u8; 32]) -> Result<[u8; 32]> {
+    let at = path.display();
+    match std::fs::read(path) {
+        Ok(b) => return match <[u8; 32]>::try_from(b.as_slice()) {
+            Ok(s) if s != [0; 32] => Ok(s),
+            _ => bail!("{at} is damaged ({} bytes, or empty ones). It holds this swarm's identity, so no new one is made: \
+                        restore the file from a backup", b.len()),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => bail!("can't read {at}, which holds this swarm's identity: {e}"),
     }
-    let key = SecretKey::generate();
+    let secret = make();
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
-    std::fs::write(path, key.to_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(key)
+    // whole or not at all, also when the machine stops halfway
+    let new = path.with_added_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new).with_context(|| format!("can't write {}", new.display()))?;
+    f.write_all(&secret)?;
+    f.sync_all()?;
+    std::fs::rename(&new, path)?;
+    Ok(secret)
 }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
@@ -77,7 +94,9 @@ async fn main() -> Result<()> {
         }
         Some("daemon") => {
             let socket = arg(&args, "--socket").unwrap_or_else(|| "/run/goober/link.sock".into());
-            daemon::run(load_key(&key_path(&args))?, socket).await?;
+            let path = key_path(&args);
+            let key = load_key(&path)?;
+            daemon::run(key.clone(), load_corvax(&path, &key)?, socket).await?;
         }
         Some("ping") => {
             let target = args.get(1).context("usage: goober-link ping TICKET|ID [--n 5]")?;
@@ -102,4 +121,53 @@ async fn main() -> Result<()> {
         _ => bail!("usage: goober-link id|serve|daemon|ping TICKET   (see the top of src/main.rs)"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let d = std::env::temp_dir().join(format!("goober-link-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            Dir(d)
+        }
+    }
+    impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn the_corvax_identity_outlives_the_key() {
+        let d = Dir::new("seed");
+        let path = d.0.join("link.key");
+        let key = load_key(&path).unwrap();
+        assert_eq!(load_key(&path).unwrap().to_bytes(), key.to_bytes());
+        let seed = load_corvax(&path, &key).unwrap();
+        assert_eq!(seed, post::derived_seed(&key), "a swarm from before the file keeps its address");
+        std::fs::remove_file(&path).unwrap();
+        let new = load_key(&path).unwrap();
+        assert_ne!(new.to_bytes(), key.to_bytes());
+        assert_eq!(load_corvax(&path, &new).unwrap(), seed);
+        for f in ["link.key", "link.corvax"] { assert_eq!(std::fs::metadata(d.0.join(f)).unwrap().permissions().mode() & 0o777, 0o600) }
+        assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2, "nothing left behind");
+    }
+
+    #[test]
+    fn a_damaged_file_never_becomes_a_new_identity() {
+        let d = Dir::new("damaged");
+        let path = d.0.join("link.key");
+        let key = load_key(&path).unwrap();
+        let file = d.0.join("link.corvax");
+        for bad in [&b""[..], &[1; 31], &[1; 33], &[0; 32]] {
+            std::fs::write(&file, bad).unwrap();
+            let e = load_corvax(&path, &key).unwrap_err().to_string();
+            assert!(e.contains("link.corvax is damaged"), "{e}");
+            assert_eq!(std::fs::read(&file).unwrap(), bad, "it is left as it was");
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(load_corvax(&path, &key).unwrap_err().to_string().contains("can't read"));
+    }
 }
