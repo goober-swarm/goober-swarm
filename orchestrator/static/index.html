@@ -112,6 +112,10 @@
   .plaza .pb { padding:12px 20px 16px; border-top:1px solid var(--border); }
   .plaza .pset { display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:12px; color:var(--muted); }
   .tsbox { margin-top:14px; padding-top:12px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px; }
+  .qr { width:210px; max-width:100%; flex:none; border-radius:6px; }
+  .devnew { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; font-size:12.5px; } .devnew > div { flex:1 1 220px; min-width:0; }
+  .devask { border:1px solid var(--primary); border-radius:8px; padding:10px 12px; margin-bottom:6px; } .devcode { font-size:28px; font-weight:700; letter-spacing:.2em; margin:4px 0; }
+  .devrow { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:6px 0; overflow-wrap:anywhere; }
   .tsbox .row { margin-top:4px; } .btnlink { background:var(--primary); color:#fff; padding:5px 12px; border-radius:6px; text-decoration:none; font-weight:600; }
   .pgrid { display:grid; grid-template-columns:2fr 1fr; gap:14px; margin-top:10px; } @media (max-width:700px) { .pgrid { grid-template-columns:1fr; } }
   .rmsgs { max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin:6px 0; }
@@ -370,6 +374,7 @@
     <a class="docs" href="/m" title="Simple view for phones: you and the swarm in one conversation">📱 Simple</a>
     <button class="sec" id="ghbtn" onclick="openGit()" title="GitHub sign-in and the repo the swarm works in">🐙 GitHub</button>
     <button class="sec" onclick="openSettings()" title="Who works, review, running commands, remote access, AI clients, password" aria-label="Settings">⚙<span class="hide-sm"> Settings</span></button>
+    <button class="badge" id="devnote" hidden onclick="openSettings(); $('devbox').scrollIntoView()" title="Compare the code, then allow or refuse it"></button>
     <button class="badge" id="approvec" hidden onclick="openFirstApproval()" title="Open the first task with a command waiting for your OK"></button>
     <span class="badge" id="readyc"></span>
     <a class="q" data-doc="concepts.html#swarm-switch"></a>
@@ -582,6 +587,11 @@
     <button class="mini sec" onclick="closeDlg('setdlg')">Close</button></div>
   <div class="tsbox" style="border-top:none;margin-top:6px;padding-top:0"><div><b>🗳 Orchestration</b> <a class="q" data-doc="webapp.html#settings"></a></div>
     <div id="setbody" class="settings" style="border:none;padding:0"></div></div>
+  <section class="tsbox" id="devbox"><div><b>📱 Paired devices: the phone app</b> <a class="q" data-doc="phone-app.html#pairing"></a></div>
+    <div class="meta">Use your swarm from your phone, wherever you are. A paired device can use tasks and the Gooberverse, and allow a
+      waiting command once. It can't see or change settings, keys, logins or files. It needs the
+      <a href="https://github.com/sloev/CORVAX/releases/download/android/corvax.apk" target="_blank" rel="noopener" style="color:var(--link)">CORVAX app</a>, which keeps the connection private.</div>
+    <div id="devwait" aria-live="polite"></div><div id="devpair"></div><div id="devlist" class="meta">…</div></section>
   <div class="tsbox"><div><b>📱 Open it from anywhere: Tailscale</b> <a class="q" data-doc="configuration.html#tailscale"></a></div>
     <div class="meta">Put this VM on your own Tailscale network (free for personal use), then open the swarm from your
       phone or laptop wherever you are, while it keeps running at home.</div>
@@ -1674,7 +1684,52 @@ async function decideRun(rid, decision, cmd) {
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
 function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
-function openSettings() { openDlg('setdlg'); tsPoll(); tgPoll(); refreshBridge(); refreshUpdate(); }
+function openSettings() { openDlg('setdlg'); devPoll(); tsPoll(); tgPoll(); refreshBridge(); refreshUpdate(); }
+// ---------- paired devices ----------
+let devTimer = null, devNew = null;      // devNew: the link made just now; it is never shown again
+async function devPoll() {
+  clearTimeout(devTimer);
+  if (!$('setdlg').classList.contains('open')) return;
+  const d = await fetch('/api/devices').then(r => r.ok ? r.json() : null).catch(() => null);
+  if (d) renderDevices(d);
+  devTimer = setTimeout(devPoll, 1500);
+}
+function put(id, html) { const el = $(id); if (el.dataset.key !== html) { el.dataset.key = html; el.innerHTML = html; } }
+function qrSvg(rows) {
+  const n = rows.length + 8, d = rows.flatMap((r, y) => [...r].map((c, x) => c === '1' ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
+  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code with the pairing link" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path d="${d}"/></svg>`;
+}
+function renderDevices(d) {
+  put('devwait', d.waiting.map(w => `<div class="devask"><div><b>${esc(w.name)}</b> wants to pair. Allow it only if the device shows this code:</div>
+    <div class="devcode">${esc(w.code)}</div>
+    <div class="row"><button onclick="devDecide('${escA(w.id)}', true)">Allow</button><button class="sec" onclick="devDecide('${escA(w.id)}', false)">Refuse</button></div></div>`).join(''));
+  if (devNew && !d.links.some(l => l.id === devNew.id)) devNew = null;      // used, cancelled or too old
+  const others = d.links.filter(l => l.id !== devNew?.id);
+  put('devpair', d.why === 'old' ? `<div class="offline">⚠ Your VM is from before the phone app. Run <code>./vm.sh rebuild</code> once on the computer that runs it. Your work, logins and settings stay.</div>`
+    : d.why ? `<div class="offline">The VM's link program isn't connected yet. Give it a minute.</div>`
+    : (devNew ? `<div class="devnew">${qrSvg(devNew.qr)}<div><div>Scan this with the phone's camera, or open the link on the device. It works once.</div>
+        <div class="vinv"><input readonly value="${escA(devNew.link)}" aria-label="Pairing link" onclick="this.select()"><button class="mini" onclick="copyText(devNew.link, 'Copied the pairing link')">📋 Copy</button></div>
+        <div class="row"><span id="devleft"></span><button class="mini sec" onclick="devCancel('${escA(devNew.id)}')">Cancel this link</button></div></div></div>`
+      : `<div class="row"><button onclick="devLink()">Pair a device</button></div>`)
+      + (others.length ? `<div class="row meta">${others.length === 1 ? 'Another link still works' : others.length + ' other links still work'} for a few minutes.
+        <button class="mini sec" onclick="devCancel(...${escA(JSON.stringify(others.map(l => l.id)))})">Cancel ${others.length === 1 ? 'it' : 'them'}</button></div>` : ''));
+  if (devNew && $('devleft')) { const s = Math.max(0, Math.round(devNew.expires - Date.now() / 1000)); $('devleft').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left`; }
+  put('devlist', d.devices.map(x => `<div class="devrow"><div><b>${esc(x.name)}</b>
+      <div>${x.online ? '<span class="online">● Connected</span>' : `Last seen ${ago(x.seen)} ago`} · paired ${ago(x.paired)} ago</div></div>
+      <div class="row"><button class="mini sec" onclick="devRename('${escA(x.id)}')" data-name="${escA(x.name)}" aria-label="Rename ${escA(x.name)}">Rename</button>
+        <button class="mini sec" onclick="devRemove('${escA(x.id)}')" data-name="${escA(x.name)}" aria-label="Remove ${escA(x.name)}">Remove</button></div></div>`).join('') || 'No device is paired yet.');
+}
+async function devLink() { const d = await api('/api/devices/link', {}); if (d) { devNew = d; await devPoll(); $('devpair').querySelector('input')?.focus(); } }
+async function devCancel(...ids) { for (const i of ids) await api(`/api/devices/links/${i}`, {}, null, 'DELETE'); devPoll(); }
+async function devDecide(id, accept) { await api(`/api/devices/waiting/${id}`, {accept}); devPoll(); }
+async function devRename(id) {
+  const name = await ask({title: 'Name of this device', value: event.target.dataset.name, ok: 'Save'});
+  if (name && name.trim()) { await api(`/api/devices/${id}`, {name}); devPoll(); }
+}
+async function devRemove(id) {
+  if (!await ask({title: `Remove ${event.target.dataset.name}?`, text: 'It is disconnected at once. To come back it needs a new pairing link.', ok: 'Remove', danger: true})) return;
+  await api(`/api/devices/${id}`, {}, null, 'DELETE'); devPoll();
+}
 let tgTimer = null;
 async function tgPoll() {
   clearTimeout(tgTimer);
@@ -2492,6 +2547,9 @@ async function tick() {
   $('readytab').textContent = `${nReady}/${d.agents.length}`;
   dexFilter();
   renderVerse(d.verse);
+  const waits = d.devices?.waiting || [];
+  $('devnote').hidden = !waits.length;
+  if (waits.length) $('devnote').textContent = `📱 ${waits[0].name} wants to pair`;
   const envKey = JSON.stringify([d.env, agentNames]);
   if ($('envlist').dataset.key !== envKey) {
     $('envlist').dataset.key = envKey;

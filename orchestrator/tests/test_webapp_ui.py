@@ -43,6 +43,17 @@ class WebAppUIContract(unittest.TestCase):
         self.assertNotRegex(self.html, r"#approvec \{[^}]*display:none")
         self.assertIn("$('approvec').hidden = !n", self.script)
 
+    def test_paired_devices(self):
+        # #289: the notice is a button shown with `hidden`, and Settings has everything the owner needs.
+        self.assertRegex(self.html, r'<button class="badge" id="devnote" hidden')
+        self.assertIn("$('devnote').hidden = !waits.length", self.script)
+        self.assertIn('id="devbox"', self.html)
+        self.assertRegex(self.script, r"function openSettings\(\) \{[^}]*devPoll\(\)")
+        body = self.script.split("function renderDevices(", 1)[1].split("async function devLink", 1)[0]
+        for word in ("Pair a device", "Allow", "Refuse", "Rename", "Remove", "Cancel this link", "vm.sh rebuild"): self.assertIn(word, body)
+        for field in re.findall(r"\$\{((?:x|w)\.(?:name|code|id))\}", body): self.fail(f"{field} is put in the page without esc()")
+        self.assertIn("ask(", self.script.split("async function devRemove(", 1)[1].split("\n}\n", 1)[0])
+
     def test_phone_viewport(self):
         # #67: without it phones lay the page out at ~980px and no small-screen rule applies.
         self.assertIn('<meta name="viewport" content="width=device-width, initial-scale=1"', self.html)

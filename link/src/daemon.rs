@@ -11,6 +11,7 @@
 //!   - joins the public plaza when the orchestrator says so (plaza.rs: signed messages over iroh-gossip).
 //!   - post (post.rs): when a friend can't be reached, a message given a "post" address goes into their CORVAX post
 //!     boxes; what arrives by post is handled like an iroh message (friends, or knocks).
+//!   - lets the owner's paired devices in, on a CORVAX address of its own (devices.rs, with its messages).
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
 //!
 //! Protocol (one JSON object per line, at most MAX_LINE bytes; the same messages the earlier websocket carried):
@@ -44,7 +45,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 /// Longest line either side accepts: messages are at most 256 KiB of JSON (matches the orchestrator's MAX_LINE).
 const MAX_LINE: usize = 1024 * 1024;
 
-use crate::{corvax::Corvax, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
+use crate::{corvax::Corvax, devices::Devices, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
 
 const MAX_MSG: usize = 256 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -60,6 +61,7 @@ struct Shared {
     next_ref: std::sync::atomic::AtomicU64,
     plaza: Arc<Plaza>,
     post: Mutex<Option<Arc<Post>>>,
+    devices: std::sync::OnceLock<Arc<Devices>>,
 }
 
 impl Shared {
@@ -149,7 +151,8 @@ fn parse_target(to: &str) -> Result<EndpointAddr> {
 }
 
 async fn handle_orch(s: Arc<Shared>, text: String) {
-    let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
+    let Ok(mut v) = serde_json::from_str::<Value>(&text) else { return };
+    if s.devices.get().is_some_and(|d| d.handle(&mut v)) { return }
     match v.get("t").and_then(|t| t.as_str()) {
         Some("friends") => {
             let ids: HashSet<EndpointId> = v.get("ids").and_then(|a| a.as_array()).into_iter().flatten()
@@ -283,11 +286,16 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
     let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
     let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), conns: Mutex::new(HashMap::new()),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
-                              next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None) });
+                              next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None), devices: Default::default() });
     let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone()))
         .accept(iroh_gossip::ALPN, gossip.clone()).spawn();
     tokio::spawn(presence(s.clone()));
     tokio::spawn(start_post(s.clone(), key.clone()));
+    let dtx = s.to_orch.clone();
+    match Devices::start(&key, Arc::new(move |v: Value| { let _ = dtx.send(v.to_string()); })).await {
+        Ok(d) => { let _ = s.devices.set(d); }
+        Err(e) => eprintln!("devices: {e}; the phone app can't connect"),       // the Gooberverse works without
+    }
     eprintln!("gooberverse: id {}", ep.id());
 
     // Keep the orchestrator connection up (it restarts on every code change): reconnect every 3s.
@@ -301,6 +309,7 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
                 let cx = s.post.lock().await.as_ref().map(|p| json!({"a": p.address(), "x": p.x_hex()}));
                 let hello = json!({"t": "hello", "id": ep.id().to_string(), "ticket": EndpointTicket::new(ep.addr()).to_string(), "cx": cx});
                 if wtx.send(hello.to_string()).await.is_err() { continue; }
+                if let Some(d) = s.devices.get() { if wtx.send(d.hello().to_string()).await.is_err() { continue; } }
                 loop {
                     tokio::select! {
                         out = rx.recv() => match out {
@@ -314,6 +323,7 @@ pub async fn run(key: SecretKey, socket: String) -> Result<()> {
                         },
                     }
                 }
+                if let Some(d) = s.devices.get() { d.away(); }
                 eprintln!("gooberverse: orchestrator connection lost; retrying");
             }
             Err(_) => {}

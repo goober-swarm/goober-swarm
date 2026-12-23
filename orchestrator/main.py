@@ -10,6 +10,7 @@ from pydantic import BaseModel
 import evalset, goober_tools, repo_memory, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
+from devices import Devices
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
@@ -51,6 +52,7 @@ bridge.checks = lambda: (issue_bridge.swarm_checks(swarm)
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
+devices = verse.devices = Devices(swarm, verse, ws_mgr.root / ".goober" / "shots", notify=verse.log)
 tg = Telegram(swarm, verse, agent_mgr)
 bridge.notify = tg.send                      # bridge events to Telegram, if configured (#38)
 
@@ -323,6 +325,7 @@ async def startup_event():
     asyncio.create_task(issue_bridge.loop(bridge, log=log))        # no-op while the bridge is disabled (#14)
     swarm.start_background()
     verse.attach(swarm)
+    devices.attach()
     asyncio.create_task(serve_link())
     tg.start()
     # Best-effort observational policy check — never blocks or alters behavior
@@ -571,6 +574,7 @@ async def api_status():
         a["recent_work"] = swarm.recent_work(a["name"])
         a["doing"] = swarm.doing(a["name"])
     return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "github": gh_state(), "verse": verse.state(), "agents": agents,
+            "devices": devices.view(),
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
@@ -1243,6 +1247,46 @@ async def api_clone(req: GitCloneReq):
 async def api_push(req: GitPushReq):
     """Commit all workspace changes and push them to `branch`."""
     return {"output": await asyncio.to_thread(ws_mgr.git_commit_and_push, req.commit_message, req.branch)}
+
+
+# ---------------- Paired devices (the phone app, through CORVAX) ----------------
+class DeviceReq(BaseModel): name: str
+
+
+@app.get("/api/devices")
+async def api_devices():
+    """Paired devices, devices that wait for your yes (with the code to compare), and unused pairing links."""
+    return devices.view()
+
+
+@app.post("/api/devices/link")
+async def api_device_link():
+    """Make a pairing link: it works once, for 10 minutes. `qr` holds the QR code's rows. It is only shown this once."""
+    return _verse_call(devices.link)
+
+
+@app.delete("/api/devices/links/{i}")
+async def api_device_link_cancel(i: str):
+    """Cancel an unused pairing link."""
+    devices.cancel_link(i); return devices.view()
+
+
+@app.post("/api/devices/waiting/{address}")
+async def api_device_decide(address: str, req: VerseDecideReq):
+    """Allow or refuse a device that opened a pairing link."""
+    return {"output": _verse_call(lambda: devices.decide(address, req.accept))}
+
+
+@app.post("/api/devices/{address}")
+async def api_device_rename(address: str, req: DeviceReq):
+    """Rename a paired device."""
+    return {"output": _verse_call(lambda: devices.rename(address, req.name))}
+
+
+@app.delete("/api/devices/{address}")
+async def api_device_remove(address: str):
+    """Remove a paired device: it is disconnected at once, and needs a new link to come back."""
+    return {"output": _verse_call(lambda: devices.remove(address))}
 
 
 # ---------------- The Gooberverse (other swarms, over iroh) ----------------

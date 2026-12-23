@@ -30,6 +30,7 @@ jobs:
           key: link-arm64-${{ hashFiles('link/Cargo.lock') }}
       - name: Build goober-link
         run: |
+          cargo test --release --locked --manifest-path link/Cargo.toml
           cargo build --release --locked --manifest-path link/Cargo.toml
           file link/target/release/goober-link | grep -q aarch64
       - name: Install the OS layer (scripts/provision-os.sh)
