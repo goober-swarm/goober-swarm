@@ -23,6 +23,7 @@ use serde_json::json;
 mod corvax;
 mod daemon;
 mod devices;
+mod net;
 mod plaza;
 mod post;
 

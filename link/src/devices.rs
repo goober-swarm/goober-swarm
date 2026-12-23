@@ -21,7 +21,7 @@ use iroh::SecretKey;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::corvax::{anchors, Corvax};
+use crate::{corvax::{anchors, Corvax}, net};
 
 /// The app protocol a device asks for (docs-src/phone-app.md).
 pub const AP: &str = "goober-app/1";
@@ -62,7 +62,7 @@ impl Devices {
         let cx = Corvax::new()?;
         let peer = Peer::new(Identity::new(seed), cx.net.clone()).0;
         let me = Devices::new(peer.address(), tell);
-        let quic = me.listen(&peer, endpoint, Network::Internet).await?;
+        let quic = me.listen(&peer, endpoint, if net::local().is_some() { Network::Loopback } else { Network::Internet }).await?;
         tokio::spawn(async move {
             let _open = quic;
             let mut wait = 5;
