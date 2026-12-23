@@ -20,7 +20,7 @@ class UsedUpIsACooldown(unittest.TestCase):
     def test_codex_and_grok_are_rate_not_error(self):
         self.assertEqual(A.classify(1, CODEX), "RATE")
         self.assertEqual(A.classify(1, GROK), "RATE")
-        self.assertEqual(A.classify(1, OC), "ERROR")
+        self.assertEqual(A.classify(1, OC), "SERVER_ERROR")
 
     def test_absolute_reset_time(self):
         import datetime
@@ -50,6 +50,7 @@ class OpenCodeServerError(unittest.IsolatedAsyncioTestCase):
         mgr = A.AgentManager.__new__(A.AgentManager)
         mgr.on_settle, mgr.ws_dir = None, "/tmp"
         mgr._record_usage = mgr.persist = mgr._save_cooldown = mock.Mock()
+        mgr._oc_seen, mgr._oc_reason, mgr.agents = None, {}, {}
         calls = []
 
         async def turn(a, prompt, timeout, cwd, images=()):
@@ -62,19 +63,35 @@ class OpenCodeServerError(unittest.IsolatedAsyncioTestCase):
         return mgr, a, calls
 
     async def test_stored_session_is_dropped_and_turn_retried(self):
-        mgr, a, calls = self._mgr([("ERROR", OC), ("OK", "done")])
+        mgr, a, calls = self._mgr([("SERVER_ERROR", OC), ("OK", "done")])
         a.conversation_id = "ses_old"
         verdict, out = await mgr._run_locked(a, a.config.name, "hi", 10, None, False, ())
         self.assertEqual((verdict, out), ("OK", "done"))
         self.assertEqual(calls, ["ses_old", ""])
 
     async def test_no_session_no_retry_and_says_where_to_look(self):
-        mgr, a, calls = self._mgr([("ERROR", OC)])
+        mgr, a, calls = self._mgr([("SERVER_ERROR", OC)])
         a.conversation_id = ""
         verdict, out = await mgr._run_locked(a, a.config.name, "hi", 10, None, False, ())
-        self.assertEqual(verdict, "ERROR")
+        self.assertEqual(verdict, "SERVER_ERROR")
         self.assertEqual(len(calls), 1)
         self.assertIn("~/.local/share/opencode/log", out)
+
+    async def test_a_shared_server_error_does_not_retry_or_pick_another_opencode_goober(self):
+        # #139: another OpenCode Goober failing with the same error within a minute is one server fault. The turn
+        # is not retried on a fresh session, and every OpenCode Goober is cooled down so the reroute goes elsewhere.
+        mgr, a, calls = self._mgr([("SERVER_ERROR", OC), ("OK", "done")])
+        mgr._oc_server_out("SOMENAME", OC)          # another Goober hit the same server first
+        a.conversation_id = "ses_old"
+        a2 = next(A.AgentState(c) for c in A.ROSTER if c.oc_session and c.name != a.config.name)
+        mgr.agents = {a.config.name: a, a2.config.name: a2}
+        verdict, out = await mgr._run_locked(a, a.config.name, "hi", 10, None, False, ())
+        self.assertEqual(verdict, "SERVER_ERROR")
+        self.assertEqual(len(calls), 1)             # no retry on a fresh session: the server, not the session, is broken
+        self.assertIn("OpenCode's own server failed", out)
+        self.assertFalse(a.is_available())
+        self.assertFalse(a2.is_available())         # the reroute must not hand the turn to another OpenCode Goober
+        self.assertTrue(mgr._oc_reason[a.config.name].startswith("OpenCode server error"))
 
 
 if __name__ == "__main__":

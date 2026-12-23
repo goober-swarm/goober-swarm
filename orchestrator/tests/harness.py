@@ -27,6 +27,7 @@ from scrub import Guard       # noqa: E402
 
 
 class FakeAgents:
+    _oc_reason = {}
     """Just enough AgentManager for protocol.py: real AgentConfig/AgentState, scripted turns."""
 
     def __init__(self, names, replies=None):

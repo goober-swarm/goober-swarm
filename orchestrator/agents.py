@@ -79,8 +79,12 @@ NO_CREDIT_PATTERNS = ["insufficient usd or diem balance", "insufficient balance"
 NO_CREDIT_COOLDOWN = 6 * 3600
 # OpenCode's own server failed (not the model): {"name": "UnknownError", "data": {"message": "Unexpected server
 # error. ..."}}. Its log (~/.local/share/opencode/log) has the cause; a stored session it can no longer read is the
-# usual one, so the turn is retried once on a fresh session (#154).
+# usual one, so the turn is retried once on a fresh session (#154). Several Goobers failing minutes apart is one
+# shared server incident, not one bad model each: it gets the SERVER_ERROR verdict and no retry (#139).
 OC_SERVER_ERROR = "unexpected server error"
+OC_LOG_DIR = Path.home() / ".local" / "share" / "opencode" / "log"
+OC_INCIDENT_WINDOW = 60   # seconds: OpenCode errors this close together are one server fault
+OC_INCIDENT_COOLDOWN = 120  # seconds: during a shared server fault, no OpenCode Goober takes a new turn
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -608,14 +612,81 @@ def reset_secs(out: str) -> int:
 
 
 def classify(code: Optional[int], out: str) -> str:
-    """Return OK | AUTH | RATE | CONTEXT | ERROR for a finished CLI run."""
+    """Return OK | AUTH | RATE | CONTEXT | SERVER_ERROR | ERROR for a finished CLI run."""
     low = out.lower()
     tail = low[-2000:]
     suspicious = code != 0 or len(out) < 400  # don't misread long model answers that mention "login"
     if suspicious and any(k in tail for k in RATE_PATTERNS): return "RATE"
     if suspicious and any(k in tail for k in AUTH_PATTERNS): return "AUTH"
     if suspicious and any(k in tail for k in CTX_PATTERNS): return "CONTEXT"
+    # OpenCode's own server failing, not the model: it must not count as a model ERROR (#139)
+    if suspicious and OC_SERVER_ERROR in tail: return "SERVER_ERROR"
     return "OK" if code == 0 else "ERROR"
+
+
+OC_REF_RE = re.compile(r"\b(err_[0-9a-z]{4,})\b", re.I)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+_SECRET_RES = (
+    (re.compile(r"\b(?:sk|rk|pk|ghp|gho|ghs|glpat|xox[abpr])[-_][A-Za-z0-9_-]{8,}"), "[redacted]"),
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[redacted]"),
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*)\s*[=:]\s*['\"]?[^\s'\"]{4,}"), r"\1=[redacted]"),
+)
+# The log-line fields that describe a failure. Everything else (a prompt, a reply) is dropped before it is shown.
+_CAUSE_KEYS = {"error", "cause", "message", "exception", "reason", "code", "status", "name", "service", "provider",
+               "model", "session", "sessionid", "ref", "level", "stack"}
+_CAUSE_MAX = 240
+_OC_LOG_MAX_BYTES = 8 * 1024 * 1024
+
+
+def oc_error_ref(out: str) -> str:
+    """The OpenCode server error's ref (`err_...`) from a failed turn, or ''."""
+    m = OC_REF_RE.search(out or "")
+    return m.group(1) if m else ""
+
+
+def _sanitize_log(text: str) -> str:
+    """One log snippet, safe to show: no ANSI, secrets, emails or other personal detail, and short."""
+    text = _ANSI_RE.sub("", text)
+    text = "".join(ch for ch in text if ch == "\t" or ch >= " ")
+    text = _EMAIL_RE.sub("[email]", text)
+    for rx, repl in _SECRET_RES: text = rx.sub(repl, text)
+    return " ".join(text.split())[: _CAUSE_MAX]
+
+
+def _log_cause(line: str) -> str:
+    """The diagnostic fields of one log line, never the free text around them (which can hold a prompt)."""
+    line = _ANSI_RE.sub("", line).strip()
+    fields = re.findall(r"(?i)\b([a-z_][\w.-]*)=(\"[^\"]*\"|'[^']*'|\S+)", line)
+    kept = [f"{k}={v}" for k, v in fields if k.lower().lstrip("_") in _CAUSE_KEYS]
+    if kept: return _sanitize_log(" ".join(kept))
+    try: obj = json.loads(line)
+    except ValueError: return ""
+    if not isinstance(obj, dict): return ""
+    kept_obj = {k: v for k, v in obj.items() if isinstance(k, str) and k.lower() in _CAUSE_KEYS}
+    return _sanitize_log(json.dumps(kept_obj, ensure_ascii=False)) if kept_obj else ""
+
+
+def oc_log_cause(ref: str, log_dir: Optional[Path] = None) -> str:
+    """What OpenCode itself logged for `ref`, sanitized, or ''. Reads local files only: never probes the server."""
+    if not ref: return ""
+    d = Path(log_dir) if log_dir else OC_LOG_DIR
+    try:
+        files = [p for p in d.iterdir() if p.is_file() and p.suffix == ".log"]
+    except OSError:
+        return ""
+    def _mtime(p: Path) -> float:
+        try: return p.stat().st_mtime
+        except OSError: return 0.0
+    for p in sorted(files, key=_mtime, reverse=True)[:5]:   # newest logs first
+        try:
+            with p.open("rb") as f: text = f.read(_OC_LOG_MAX_BYTES).decode("utf-8", "replace")
+        except OSError:
+            continue
+        for ln in reversed([ln for ln in text.splitlines() if ref in ln]):
+            cause = _log_cause(ln)
+            if cause: return cause
+    return ""
 
 
 def _crlf(text: str) -> bytes:
@@ -960,6 +1031,45 @@ class AgentManager:
         except Exception:
             pass
 
+    def _oc_incident(self, name: str, ref: str, now: Optional[float] = None) -> bool:
+        """Remember one OpenCode server error and say whether it belongs to a shared incident: another Goober (or
+        the same ref) failed within OC_INCIDENT_WINDOW seconds. Then a fresh session cannot help: the server is the
+        problem, so the turn is not retried (#139)."""
+        now = time.time() if now is None else now
+        seen = getattr(self, "_oc_seen", None)
+        if seen is None: seen = self._oc_seen = []
+        seen[:] = [x for x in seen if now - x[0] < OC_INCIDENT_WINDOW]
+        shared = any(n != name or (ref and r == ref) for _, n, r in seen)
+        seen.append((now, name, ref))
+        return shared
+
+    def _oc_server_out(self, name: str, out: str) -> Tuple[bool, str]:
+        """Diagnose OpenCode's own server failure in `out`: correlate its ref with the local log (no live probe),
+        add the sanitized cause, and say whether it is part of a shared incident."""
+        ref = oc_error_ref(out)
+        shared = self._oc_incident(name, ref)
+        cause = oc_log_cause(ref)
+        if "OpenCode's own server failed" not in out:
+            out += ("\nOpenCode's own server failed (not the model): the cause is in its log, "
+                    "~/.local/share/opencode/log/ on the machine running the swarm.")
+        if cause and cause not in out:
+            out += f"\nOpenCode server log{f' ({ref})' if ref else ''}: {cause}"
+        seen = getattr(self, "_oc_reason", None)
+        if seen is None: seen = self._oc_reason = {}
+        seen[name] = (f"OpenCode server error (not the model): {cause}" if cause else
+                      "OpenCode server error (not the model): the cause is in its log, "
+                      "~/.local/share/opencode/log/")
+        return shared, out
+
+    def _oc_cooldown_all(self, seconds: int = OC_INCIDENT_COOLDOWN) -> None:
+        """During a shared OpenCode server fault every OpenCode Goober is briefly unavailable: reroute to another
+        agent instead of burning the handoffs on the same broken server (#139)."""
+        now = time.time()
+        for n, a in self.agents.items():
+            if a.config.oc_session:
+                a.status, a.cooldown_until = "COOLDOWN", now + seconds
+                self._save_cooldown(n, a.cooldown_until)
+
     def model_for(self, a: AgentState) -> str:
         m = self.read_env_file().get(f"{a.config.name}_MODEL") or a.config.model
         live = self.live_models
@@ -1270,21 +1380,30 @@ class AgentManager:
             self.persist(a)
             sessioned = (a.config.session_cmd or a.config.oc_session) and not oneshot
             a.note(f"=== [{a.config.name} TURN {a.turns_used}{' · session' if sessioned else ''}] ===", "35")
+            shared = False
             if sessioned:
                 if a.config.session_cmd: verdict, out = await self._session_turn(a, prompt, timeout, cwd or self.ws_dir)
                 else:
                     had_session = bool(a.conversation_id)
                     verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
-                    if verdict == "ERROR" and had_session and OC_SERVER_ERROR in out.lower():
-                        # OpenCode's server choked, most often on a stored session it can't read since an update:
-                        # drop the session and try the same turn once on a fresh one (#154)
-                        a.note("[OpenCode server error on the stored session; retrying on a fresh one]", "33")
-                        self._save_conversation(a, "")
-                        verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
-                    if verdict == "ERROR" and OC_SERVER_ERROR in out.lower():
-                        out += ("\nOpenCode's own server failed (not the model): the cause is in its log, "
-                                "~/.local/share/opencode/log/ on the machine running the swarm.")
-                return self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
+                    if verdict == "SERVER_ERROR" or (verdict == "ERROR" and OC_SERVER_ERROR in out.lower()):
+                        # OpenCode's own server failed. A single error on a stored session is usually that session
+                        # it can no longer read: drop it and retry once on a fresh one (#154). Several Goobers
+                        # failing within a minute are one shared server fault, though: a fresh session cannot
+                        # help and no other OpenCode Goober should be tried either (#139).
+                        shared, out = self._oc_server_out(name, out)
+                        if not shared and had_session:
+                            a.note(f"[OpenCode server error on the stored session; retrying on a fresh one: "
+                                   f"{out[-300:]}]", "33")
+                            self._save_conversation(a, "")
+                            verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
+                            if verdict == "SERVER_ERROR" or (verdict == "ERROR" and OC_SERVER_ERROR in out.lower()):
+                                shared, out = self._oc_server_out(name, out)
+                        if shared:
+                            self._oc_cooldown_all()
+                result = self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
+                if shared: self._oc_cooldown_all()   # _settle may have reset the status; cool down after it
+                return result
             cmd, env = self.command_for(a, prompt, images)
             chunks: List[bytes] = []
             code: Optional[int] = None
@@ -1339,7 +1458,7 @@ class AgentManager:
         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
         self._record_usage(a, verdict)
         if self.on_settle:
-            try: self.on_settle(name, verdict)
+            try: self.on_settle(name, verdict, out)
             except Exception: pass
         a.last_error = "" if verdict == "OK" else f"{verdict} (exit {code}): {out[-200:]}"
         if verdict == "OK":

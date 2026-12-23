@@ -24,6 +24,11 @@ MAX_PER_DAY = 2
 FOOTER = ("\n\n---\n_Filed automatically by Goober Swarm from its own failures (#98). Triage: relabel "
           "`goober:ready` to let the swarm work on it, or close it._")
 KINDS = {"TIMEOUT": "keeps going quiet", "ERROR": "keeps failing"}
+# The local OpenCode server failing is not a model error (#139): it gets its own kind, one shared signature (a
+# burst across Goobers is one server fault, not one issue per Goober) and a title that never blames a model.
+SERVER_ERROR = "SERVER_ERROR"
+SERVER_SIG = f"{SERVER_ERROR}:opencode-server"
+SERVER_TITLE = "OpenCode local server keeps failing Goober turns"
 
 
 def enabled() -> bool:
@@ -57,14 +62,25 @@ class FailureReporter:
     # ------------------------------------------------------------ what happened
     def turn(self, name: str, verdict: str, model: str = "", reason: str = "") -> Optional[dict]:
         """A Goober's turn ended with `verdict`. Returns an issue draft when this makes a pattern, else None."""
-        if verdict not in KINDS: return None
-        m = f" ({model})" if model else ""
-        title = f"{name}{m} {KINDS[verdict]}"
-        lines = [f"{name}{m} returned {verdict} {{n}} times in the past 24 hours.", "",
-                 "Ideas: check the model is still offered and free, shorten its prompt or session, or retire the "
-                 "Goober in the registry."]
+        if verdict == SERVER_ERROR:
+            sig, title = SERVER_SIG, SERVER_TITLE
+            lines = [
+                "Goober turns returned an OpenCode server error {n} times in the past 24 hours. This is the local "
+                "OpenCode server failing, not the models: the same error can hit several Goobers on different "
+                "providers within a minute.", "",
+                "Ideas: read the OpenCode server log for the error ref, restart or health-check the server, and hand "
+                "the turn to a Goober on a different agent before trying another OpenCode Goober. The model itself "
+                "is not the problem."]
+        elif verdict in KINDS:
+            m = f" ({model})" if model else ""
+            sig, title = f"{verdict}:{name}", f"{name}{m} {KINDS[verdict]}"
+            lines = [f"{name}{m} returned {verdict} {{n}} times in the past 24 hours.", "",
+                     "Ideas: check the model is still offered and free, shorten its prompt or session, or retire the "
+                     "Goober in the registry."]
+        else:
+            return None
         if reason: lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
-        return self._note(f"{verdict}:{name}", title, "\n".join(lines), THRESHOLD)
+        return self._note(sig, title, "\n".join(lines), THRESHOLD)
 
     def stall(self, why: str) -> Optional[dict]:
         """A task paused because nobody could take over (why: e.g. "BLIP returned TIMEOUT")."""
