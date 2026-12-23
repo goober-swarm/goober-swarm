@@ -77,7 +77,6 @@ echo "==> [STEP 5/5] Installing Python uv"
 UV_HOST="astral.sh"
 curl -LsSf "https://${UV_HOST}/uv/install.sh" | sudo env UV_INSTALL_DIR="/usr/local/bin" sh
 
-# Leave no download leftovers in the OS layer either: the CLI layer starts from a copy of it.
 echo "==> Installing minimal stable Rust toolchain"
 curl -fsSL https://sh.rustup.rs | sudo env RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo sh -s -- -y --profile minimal --default-toolchain stable
 sudo ln -sf /usr/local/cargo/bin/* /usr/local/bin/
@@ -87,6 +86,10 @@ CARGO_HOME=/var/cache/goober/cargo
 CARGO_TARGET_DIR=/var/cache/goober/cargo-target
 INNER_EOF
 sudo rm -rf /usr/local/cargo/registry /usr/local/cargo/git
+# Cargo's download and build caches live outside the toolchain; any user that runs the push gate may write them.
+sudo install -d -m 1777 /var/cache/goober /var/cache/goober/cargo /var/cache/goober/cargo-target
+
+# Leave no download leftovers in the OS layer either: the CLI layer starts from a copy of it.
 
 sudo apt-get autoremove -y
 sudo apt-get clean

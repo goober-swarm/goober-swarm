@@ -101,6 +101,7 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
 
         if link_changed:
             cargo_env = dict(env)
+            cargo_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME", "/usr/local/rustup")   # the gate's env is minimal
             cargo_env["CARGO_HOME"] = os.environ.get("GOOBER_CARGO_HOME", "/var/cache/goober/cargo")
             cargo_env["CARGO_TARGET_DIR"] = os.environ.get("GOOBER_CARGO_TARGET_DIR", "/var/cache/goober/cargo-target")
             try:
