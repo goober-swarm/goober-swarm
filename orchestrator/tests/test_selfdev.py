@@ -100,7 +100,8 @@ class Gate(unittest.TestCase):
     def test_gate_env_has_no_credentials(self):
         with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "ghp_x", "OPENROUTER_API_KEY": "sk-or-v1-x"}):
             env = SD._gate_env("/tmp/h")
-        self.assertEqual(set(env), {"PATH", "HOME", "LANG", "PYTHONDONTWRITEBYTECODE", "GIT_TERMINAL_PROMPT"})
+        self.assertEqual(set(env), {"PATH", "HOME", "LANG", "PYTHONDONTWRITEBYTECODE", "GIT_TERMINAL_PROMPT",
+                                     "RUSTUP_HOME", "CARGO_HOME", "CARGO_TARGET_DIR"})
 
 
 class LinkGate(unittest.TestCase):
