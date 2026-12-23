@@ -18,6 +18,18 @@ The app is at **http://127.0.0.1:5700**. In it:
 2. Click **Ping all** (Goobers tab → 🧰 Swarm tools): working Goobers turn `[READY]`.
 3. On the **Tasks** tab, try a **🎨 Demo task**, then give the swarm real work.
 
+## Your swarm, in your pocket {#phone}
+
+Pair your phone with your swarm, and start tasks, answer the Goobers' questions and allow a command from wherever you
+are, while the swarm runs on your computer at home.
+
+- **Peer to peer.** The phone and the swarm talk to each other over a connection that is encrypted from end to end, through [CORVAX](https://github.com/sloev/CORVAX). There is no account to make, no port to open, and no server of ours in the middle.
+- **Paired in a minute.** Scan a QR code, check that both screens show the same code, and click **Allow**.
+- **Limited on purpose.** A phone gets your tasks and the Gooberverse, never your settings, keys, logins or files. Remove it in the swarm and it is cut off at once.
+
+It is new, and works on Android with Chrome. [Pair your phone](phone-app.html#pairing) ·
+[how the connection works](phone-app.html#private) · [try the app with sample data](https://goober-swarm.github.io/app/)
+
 ## vm.sh commands {#vm-commands}
 
 {{vm_commands}}
@@ -37,6 +49,7 @@ every time. `GOOBER_REBUILD_OS=1 ./vm.sh build` rebuilds both. The steps, in ord
 
 - [How the swarm works](concepts.html): leads, parallel parts, subtasks, on/off.
 - [The web app](webapp.html): every button explained.
+- [The phone app](phone-app.html): pair your phone with your swarm, peer to peer.
 - [The Goobers](goobers.html): who's who, and how to sign each one in.
 - [MCP server](mcp.html): drive the swarm from Claude or any MCP client.
 - [Self-development](development.html#selfdev): let the swarm work on Goober Swarm itself.
