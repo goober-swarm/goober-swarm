@@ -29,31 +29,41 @@ pub fn derived_seed(key: &SecretKey) -> [u8; 32] { hkdf(&key.to_bytes(), b"goobe
 
 pub struct Post {
     pub peer: Peer,
-    key: SecretKey,
-    bind: String,                           // hex signature: our iroh key over bind_text(our address)
+    bound: Value,                                                       // {"g","b"}: our iroh ID, tied to our address
+    events: std::sync::Mutex<Option<std::sync::mpsc::Receiver<Event>>>,      // until `start` reads them
+    cx: Corvax,
 }
 
 /// A message that arrived by post, from a verified swarm (iroh ID).
 pub struct Arrived { pub from: PublicKey, pub address: String, pub body: Value }
 
 impl Post {
-    /// Start: join the anchors, publish our Beacon (with g and b), listen to our inboxes. Arrivals go to `tell`.
-    pub async fn start(key: SecretKey, seed: [u8; 32], cx: &Corvax, tell: Arc<dyn Fn(Arrived) + Send + Sync>) -> Result<Arc<Post>> {
-        let net: Arc<dyn corvax::net::Net> = cx.net.clone();
-        let (peer, events) = Peer::new(Identity::new(seed), net);
-        let address = peer.address();
-        let bind = hex(&key.sign(bind_text(&address).as_bytes()).to_bytes());
+    pub fn new(key: &SecretKey, seed: [u8; 32], cx: Corvax) -> Post {
+        let (peer, events) = Peer::new(Identity::new(seed), cx.net.clone());
+        let bind = hex(&key.sign(bind_text(&peer.address()).as_bytes()).to_bytes());
         peer.set_fields(vec![("g".into(), key.public().to_string()), ("b".into(), bind.clone())]);
+        Post { peer, bound: json!({"g": key.public().to_string(), "b": bind}), events: std::sync::Mutex::new(Some(events)), cx }
+    }
+
+    /// Our iroh ID and the proof that it goes with our address, as `verify_bind` reads it.
+    pub fn bound(&self) -> Value { self.bound.clone() }
+
+    /// Join the anchors, publish our Beacon (with g and b), listen to our inboxes. Arrivals go to `tell`. When no anchor
+    /// answers it fails, and can be called again.
+    pub async fn start(&self, tell: Arc<dyn Fn(Arrived) + Send + Sync>) -> Result<()> {
+        let peer = self.peer.clone();
         let mut lines = String::new();
         for a in anchors() {
-            if let Ok(r) = cx.net.http.get(format!("{a}/")).header("accept", "text/plain").send().await {
+            if let Ok(r) = self.cx.net.http.get(format!("{a}/")).header("accept", "text/plain").send().await {
                 lines += &r.text().await.unwrap_or_default(); lines.push('\n');
             }
         }
-        let post = Arc::new(Post { peer: peer.clone(), key, bind });
         let p = peer.clone();
-        let joined = tokio::task::spawn_blocking(move || { let n = p.join(&lines); if n > 0 { let _ = p.publish(None); p.listen(); } n }).await?;
+        let joined = tokio::task::spawn_blocking(move || p.join(&lines)).await?;
         if joined == 0 { return Err(anyhow!("no CORVAX anchor answered")); }
+        let p = peer.clone();
+        tokio::task::spawn_blocking(move || { if let Err(e) = p.publish(None) { eprintln!("gooberverse: publish: {e}"); } p.listen(); }).await?;
+        let Some(events) = self.events.lock().unwrap().take() else { return Ok(()) };
         // Arrivals: verify who wrote it, put parts together, hand over.
         std::thread::spawn(move || {
             let mut parts: HashMap<String, (Vec<Option<String>>, Instant)> = HashMap::new();
@@ -74,7 +84,7 @@ impl Post {
                 let _ = tokio::task::spawn_blocking(move || p.publish(None)).await;
             }
         });
-        Ok(post)
+        Ok(())
     }
 
     pub fn address(&self) -> String { self.peer.address() }
@@ -84,7 +94,7 @@ impl Post {
     pub async fn send(&self, address: &str, x_hex: &str, body: &Value) -> Result<()> {
         let to: [u8; 32] = corvax::text::key32(address).ok_or_else(|| anyhow!("bad CORVAX address"))?;
         let x: [u8; 32] = unhex(x_hex).and_then(|v| v.try_into().ok()).ok_or_else(|| anyhow!("bad CORVAX x key"))?;
-        let me = json!({"g": self.key.public().to_string(), "b": self.bind});
+        let me = &self.bound;
         let text = body.to_string();
         let msgs: Vec<Value> = if text.len() <= PART {
             vec![json!({"g": me["g"], "b": me["b"], "m": body})]
@@ -119,7 +129,7 @@ impl Post {
 }
 
 /// The iroh ID behind a CORVAX address, if the bind signature checks out.
-fn verify_bind(address: &str, body: &Value) -> Option<PublicKey> {
+pub fn verify_bind(address: &str, body: &Value) -> Option<PublicKey> {
     let id: PublicKey = body.get("g")?.as_str()?.parse().ok()?;
     let sig: [u8; 64] = unhex(body.get("b")?.as_str()?)?.try_into().ok()?;
     id.verify(bind_text(address).as_bytes(), &Signature::from_bytes(&sig)).ok()?;

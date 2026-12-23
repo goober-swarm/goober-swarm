@@ -8,7 +8,8 @@ anyhow = "1.0.105"
 # CORVAX (github.com/sloev/CORVAX, rust/): plaza discovery (topics), post boxes for offline friends, invite
 # addresses. No WebRTC: iroh carries live traffic.
 corvax = { version = "0.3", default-features = false }
-corvax-iroh = "0.1"
+# Exact: its version is part of how two swarms talk, so moving it is a step of its own.
+corvax-iroh = "=0.1.0"
 futures-util = "0.3.34"
 iroh = "1.6"
 iroh-gossip = "0.103"

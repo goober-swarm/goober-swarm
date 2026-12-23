@@ -32,3 +32,15 @@ jobs:
           key: link-test-${{ hashFiles('link/Cargo.lock') }}
       - name: Build and test goober-link
         run: cargo test --locked --manifest-path link/Cargo.toml
+      # The last build that speaks only the older protocol, as v2.11.0 does, but with the settings the test needs. Friends
+      # on it have to stay reachable until #254 drops that protocol.
+      - name: Talk to the previous version
+        env:
+          PREVIOUS: 3e52ffafbe14bc74d1f6e7e585a2be88a0cb71d7
+        run: |
+          git fetch -q --depth 1 origin "$PREVIOUS"
+          git worktree add -q --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
+          cargo build --locked --manifest-path "$RUNNER_TEMP/previous/link/Cargo.toml" --target-dir link/target/previous
+          old="$PWD/link/target/previous/debug/goober-link"
+          GOOBER_LINK_B="$old" cargo test --locked --manifest-path link/Cargo.toml --test two_daemons
+          GOOBER_LINK_A="$old" cargo test --locked --manifest-path link/Cargo.toml --test two_daemons -- --skip addresses_are
