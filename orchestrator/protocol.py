@@ -3244,7 +3244,7 @@ class SwarmOrchestrator:
         shots[url] = []
         if browser.available() and not browser.check_url(url, allow_remote=True):
             res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), (1280, 800),
-                                      [["scroll", "800"], ["shot"], ["scroll", "800"], ["shot"]], settle=1500)
+                                      [["scroll", "800"], ["shot"], ["scroll", "800"], ["shot"]], settle=1500, allow_remote=True)
             shots[url] = [f["path"] for f in res.get("frames", [])]
             if shots[url]:
                 self.log_msg("ORCHESTRATOR", "ALL", "SHOT", json.dumps({

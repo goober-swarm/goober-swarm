@@ -340,9 +340,10 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 
 Browser v2 (issue #51) grows the scripted vocabulary and the digest without changing the existing invocation:
 `browser.shoot()` still calls `shot.js` with `{url, out, width, height, steps, full, settle}` and now adds
-`wait_limit` (seconds, `WAIT_LIMIT = 30`) and `tabs` (`MAX_TABS = 8`). `shot.js` stays read-only: no downloads,
+`wait_limit` (seconds, `WAIT_LIMIT = 30`) and `tabs` (`MAX_TABS = 8`). `@SHOT` stays read-only: no downloads,
 no uploads, no logged-in profiles, no profile reuse, no writes to the page — only workspace files or local dev
 servers (`http://localhost:PORT`), and every `tab new` URL passes the same `check_url` as the main target.
+Existing `@FETCH` and public-page previews may navigate remotely only after Python's `check_url` approves them.
 
 New steps, normalised by `browser.normalize_steps()` before they leave Python (unknown verbs are dropped with a
 note; every wait is capped at `wait_limit`):

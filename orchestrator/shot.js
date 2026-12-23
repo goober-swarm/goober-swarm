@@ -2,7 +2,7 @@
 // @SHOT runner: renders pages in the VM's shared headless Chrome and saves webp frames + a text "layout digest".
 // Usage: node shot.js '<json spec>'   spec = {url, out, width, height, steps: [[verb, ...args]], settle, wait_limit, tabs}
 // Prints one JSON line: {frames: [{path,label}], digest: {...}} or {error}.
-// Read-only: workspace files and local dev servers only; no remote navigation, uploads, downloads or profiles.
+// Read-only: @SHOT is local-only; checked @FETCH may navigate public pages. No uploads, downloads or profiles.
 const puppeteer = require('puppeteer-core');
 
 const spec = JSON.parse(process.argv[2]);
@@ -26,9 +26,10 @@ function navAllowed(url) {
   if (!/^https?:/i.test(url)) return true;
   try {
     const u = new URL(url);
-    if (!LOCAL_HOSTS.has(u.hostname.toLowerCase())) return false;
+    const local = LOCAL_HOSTS.has(u.hostname.toLowerCase());
     const port = +u.port || (u.protocol === 'https:' ? 443 : 80);
-    return !BLOCKED_PORTS.has(port);
+    if (local) return !BLOCKED_PORTS.has(port);
+    return !!spec.allow_remote;
   } catch { return false; }
 }
 

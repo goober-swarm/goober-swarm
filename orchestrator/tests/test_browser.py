@@ -360,6 +360,20 @@ class ShootSpec(unittest.TestCase):
         self.assertEqual(seen["tabs"], B.MAX_TABS)
         self.assertEqual(seen["steps"], [["wait", "30000"], ["tab", "new"]])
         self.assertEqual(seen["width"], 1280)
+        self.assertFalse(seen["allow_remote"])
+
+    def test_fetch_marks_python_checked_remote_navigation(self):
+        import asyncio
+        seen = {}
+
+        async def fake(spec):
+            seen.update(spec)
+            return {}
+
+        with mock.patch.object(B, "_node", fake):
+            asyncio.run(B.fetch("https://example.com"))
+        self.assertEqual(seen["mode"], "fetch")
+        self.assertTrue(seen["allow_remote"])
 
 
 class ChromeShot(unittest.TestCase):
