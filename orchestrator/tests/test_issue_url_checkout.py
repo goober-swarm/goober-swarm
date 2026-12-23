@@ -29,7 +29,9 @@ class IssueUrlCheckout(unittest.TestCase):
 
     def test_unrelated_repo_pr_url_not_recognized(self):
         url = "https://github.com/foo/bar/pull/2"
-        self.assertIsNone(P.PR_URL_RE.search(url))
+        # PR_URL_RE matches any repo's pull link; recognition of a self-repo PR goes
+        # through pr_url_for_repo, which rejects foreign repos (issue #165).
+        self.assertIsNone(P.pr_url_for_repo(url, SD.SELF_REPO))
 
 
 if __name__ == "__main__":
