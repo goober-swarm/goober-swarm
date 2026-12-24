@@ -361,7 +361,8 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((a["type"], a["size"], len(a["b64"]), b["b64"]), ("image/png", D.PIECE + 5, 349528, "eHh4eHg="))
             (w.shots / "t/v.mp4").write_bytes(b"film"); (w.shots / "t/d.svg").write_text("<svg/>"); (w.shots / "t/d.png").write_bytes(b"drawn")
             (w.shots / "t/only.svg").write_text("<svg/>")
-            for src, kind, data in (("/shots/t/v.mp4", "video/mp4", b"film"), ("/shots/t/d.svg", "image/png", b"drawn")):
+            (w.shots / "t/s.mp3").write_bytes(b"tune")
+            for src, kind, data in (("/shots/t/v.mp4", "video/mp4", b"film"), ("/shots/t/s.mp3", "audio/mpeg", b"tune"), ("/shots/t/d.svg", "image/png", b"drawn")):
                 d = (await p.do("image", src=src))["d"]
                 self.assertEqual((d["type"], base64.b64decode(d["b64"])), (kind, data))
             for src in ("/shots/t/only.svg", "/shots/../out.png", "/shots/t/k.txt", "/shots/t/l.png", "/shots//etc/passwd", "/etc/hosts", "/shots/", "/shots/t/2.png", "/shots/\0.png"):

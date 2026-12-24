@@ -161,10 +161,12 @@ MAX_SERVERS = 3     # background dev servers per task (@SERVE)
 SERVE_WAIT = 40     # seconds for a dev server to start listening
 MEDIA_IMG = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 MEDIA_VID = {".mp4", ".webm", ".mov"}
+MEDIA_AUD = {".mp3", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".flac"}
 VM_TOOLS = ["python3", "node", "git", "jq", "rg", "curl", "sqlite3", "ffmpeg", "ffprobe", "convert", "gifsicle",
             "img2webp", "cwebp"]   # mentioned in prompts when installed, so Goobers know what @RUN can use
 VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "animation", "animated", "style",
-                "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend"}
+                "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend",
+                "image", "picture", "gif", "video", "audio", "sound"}
 TASK_WS: contextvars.ContextVar = contextvars.ContextVar("task_ws", default=None)
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
 OPEN = ("queued", "running", "waiting")   # waiting: a part that starts once the parts it is `after` are done
@@ -241,7 +243,7 @@ TAG_LINES = [
             "                        press Enter; scroll 600; wait 500; shot; record 6 250 (= 6 frames, 250ms apart).\n"
             "                        You get a layout report (+ the images if you can see them); the user sees them.\n"
             "                        Use it to check and iterate on anything visual."),
-    ("all", "  @SHOW:path|caption    show an image, GIF or video you made (e.g. with ffmpeg/ImageMagick) to the user"),
+    ("all", "  @SHOW:path|caption    show an image, GIF, video or sound you made (e.g. with ffmpeg/ImageMagick) to the user"),
     ("all", "  @SERVE:command|PORT   start a dev server in the background (for @SHOT); stops when the task ends"),
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
     ("all", "  @WEB:query            search the web (DuckDuckGo): titles, links and snippets come back; @FETCH what you need"),
@@ -2365,13 +2367,14 @@ class SwarmOrchestrator:
         return sheet if sheet.exists() else None
 
     async def _show(self, tid: str, agent: str, arg: str) -> Tuple[str, List[str]]:
-        """@SHOW: put an image/GIF/video from the repo into the chat. Returns (feedback, images for vision Goobers)."""
+        """@SHOW: put an image, GIF, video or sound from the repo into the chat. Returns (feedback, images for vision Goobers)."""
         rel, _, caption = arg.partition("|")
         try: src = self.ws._safe_path(rel.strip())
         except PermissionError as e: return f"[SHOW ERROR] {e}", []
         if not src.is_file(): return f"[SHOW ERROR] Not found: {rel.strip()}", []
         ext = src.suffix.lower()
-        if ext not in MEDIA_IMG | MEDIA_VID: return "[SHOW ERROR] images (png jpg gif webp svg) or videos (mp4 webm mov) only", []
+        if ext not in MEDIA_IMG | MEDIA_VID | MEDIA_AUD:
+            return "[SHOW ERROR] images (png jpg gif webp svg), videos (mp4 webm mov) or sound (mp3 wav ogg opus m4a aac flac) only", []
         if src.stat().st_size > 40 * 1024 * 1024: return "[SHOW ERROR] files up to 40 MB", []
         dest = browser.new_shot_prefix(self.ws.root, tid, "m").with_suffix(ext)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -2385,11 +2388,11 @@ class SwarmOrchestrator:
             elif ext == ".gif": seen = [str(dest)]
         elif ext == ".svg" and shutil.which("convert"):
             png = dest.with_suffix(".png")
-            p = await asyncio.create_subprocess_exec("convert", str(dest), str(png), stdout=asyncio.subprocess.DEVNULL,
+            p = await asyncio.create_subprocess_exec("convert", "-density", "192", str(dest), str(png), stdout=asyncio.subprocess.DEVNULL,
                                                      stderr=asyncio.subprocess.DEVNULL)
             await p.wait()
             if png.exists(): seen = [str(png)]
-        else:
+        elif ext in MEDIA_IMG:
             seen = [str(dest)]
         self.log_msg(agent, "USER", "SHOT", json.dumps({"target": rel.strip(), "media": True, "frames": frames,
                                                        "caption": caption.strip(), "issues": [], "console": []}), tid)

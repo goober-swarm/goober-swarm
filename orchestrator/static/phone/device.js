@@ -3,6 +3,7 @@
 // messages travel (corvax.js does) or how they look (screens.js does).
 export const VERSION = 1;
 const WAIT = 15000, PIECE = 262144, LONGEST = 250000;      // bytes in one message; the swarm takes 256 KiB
+const MEDIA = /^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|wav|ogg|mp4|aac|flac))$/;
 const OVER = ['denied', 'expired', 'unknown'];               // the swarm's last word: it closes the connection next
 const values = (o, key = 'id') => Object.entries(o || {}).map(([k, v]) => ({...v, [key]:k}));
 
@@ -91,17 +92,19 @@ export class Device {
     return {entries:(await this.room(id, 0)).map(m => ({k:'say', ...m}))};
   }
   result(req) { return this.do('result', {req, changes:true}); }
-  /** A picture or video comes in pieces, and only when somebody opens it. `onpart` hears how much is here, from 0 to 1. */
-  async image(src, onpart = () => {}) {
+  /** A picture, video or sound comes in pieces. `onpart` hears how much is here, from 0 to 1. More than `most` bytes: it
+   *  stops after the first piece, with the size on the error, so that the person can decide. */
+  async image(src, {onpart = () => {}, most = Infinity} = {}) {
     if (this.pics.has(src)) return this.pics.get(src);
     const parts = []; let from = 0, d;
     do {
       d = await this.do('image', {src, from, size:PIECE});
+      if (!MEDIA.test(d.type)) throw new Error('Not a picture, video or sound.');
+      if (d.size > most) throw Object.assign(new Error('Large'), {size:d.size});
       const b = Uint8Array.from(atob(d.b64), c => c.charCodeAt(0));
       if (!b.length) break;
       parts.push(b); from += b.length; onpart(Math.min(1, from / d.size));
     } while (from < d.size);
-    if (!/^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime))$/.test(d.type)) throw new Error('Not a picture.');
     const url = URL.createObjectURL(new Blob(parts, {type:d.type}));
     this.pics.set(src, url); return url;
   }

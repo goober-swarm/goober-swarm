@@ -10,7 +10,7 @@ from pydantic import BaseModel
 import evalset, goober_tools, repo_memory, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
-from devices import Devices
+from devices import MEDIA, Devices
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
@@ -875,7 +875,7 @@ async def view_shot(path: str):
     root = (ws_mgr.root / ".goober" / "shots").resolve()
     target = (root / path).resolve()
     if not target.is_relative_to(root) or not target.is_file(): raise HTTPException(404)
-    return FileResponse(target, headers={"Cache-Control": "max-age=86400"})
+    return FileResponse(target, media_type=MEDIA.get(target.suffix.lower()), headers={"Cache-Control": "max-age=86400"})
 
 
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}

@@ -27,7 +27,7 @@ const ACTIONS = {
   'run.deny': a => send(`/api/runs/${id(a.rid)}`, {decision:'deny', pattern:''}),
 };
 export const http = {
-  can: {attach:true, view:true, full:true, eager:true, verse:true},
+  can: {attach:true, view:true, full:true, verse:true},
   onstate() {},
   async do(a, args) { const d = await ACTIONS[a](args); tick(); return d; },
   async messages(tid, since) { return (await call(`/api/tasks/${id(tid)}/messages?since=${since}`)).messages; },

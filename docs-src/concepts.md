@@ -108,7 +108,7 @@ server they started with `goober_serve`. It can click, type, scroll, and record 
 - **Goobers that passed the [vision check](#talents)** also get the images attached to their next turn.
 
 So a Goober can build, look, fix, and look again, while you follow along. Things a Goober *makes* (a chart, an
-animated GIF, a video rendered with ffmpeg) go into the chat with `goober_show`; Goobers that can see get the image, or for
+animated GIF, a video or sound made with ffmpeg) go into the chat with `goober_show`; Goobers that can see get the image, or for
 videos and GIFs a 2×2 contact sheet of frames. You can join in: paste or drop a screenshot
 or mockup into the chat, and the lead gets it. The **🎨 Design loop** template asks for exactly this cycle.
 
