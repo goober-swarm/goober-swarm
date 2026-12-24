@@ -122,6 +122,16 @@ class InABrowser(Waiting):
         (self.ann.repo / "boat.py").write_text("print('bota')\n")
         await self.browse("conversation", **self.steps())
 
+    async def test_the_plaza(self):
+        await self.bob.verse.set_plaza(True, False, 6)
+        self.bob.verse.set_me("bob", "#123456", "We build boats")
+        async def bob_talks():
+            for text, label in (("My boat leaks", "help"), ("Look at my boat", "show"), ("Nice weather", "")): await self.bob.verse.plaza_say(text, label=label)
+        async def bob_invites(): await self.bob.verse.plaza_invite(next(iter(self.bob.verse.members)))
+        await self.browse("the_plaza", bob_talks=bob_talks, bob_invites=bob_invites)
+        self.assertEqual([(m["text"], m.get("label")) for m in self.bob.s["plaza_msgs"]][3:], [("Try tar", "help")])
+        self.assertFalse(self.ann.s["plaza"]["on"])
+
     async def test_on_the_phone(self):
         async def everything():
             self.boat = "print('boat')\n# " + "long " * 60 + "\n"

@@ -48,7 +48,7 @@
   .vcols { display:grid; grid-template-columns:330px minmax(0,1fr); gap:14px; align-items:start; }
   @media (max-width:860px) { .vcols { grid-template-columns:minmax(0,1fr); } .verse.inside .vside { display:none; } .vhero { flex-direction:column; align-items:flex-start; } }
   .vside { display:flex; flex-direction:column; gap:14px; } @media (min-width:861px) { .vside { position:sticky; top:8px; } }
-  .verse:not([data-view=friends]) > :is(#vneeds, .vhero, .vcols, #vplaza), .verse:not([data-view=said]) > #vsaid, .verse.inside .vhero, #vempty:empty { display:none; }
+  .verse:not([data-view=friends]) > :is(#vneeds, .vhero, .vcols), .verse:not([data-view=said]) > #vsaid, .verse:not([data-view=plaza]) > #vplaza, .verse.inside .vhero, #vempty:empty { display:none; }
   .vmain { display:flex; flex-direction:column; gap:14px; min-width:0; }
   .vbox { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 16px; min-width:0; }
   .vbox h4 { margin:0 0 6px; font-size:13.5px; display:flex; align-items:center; gap:6px; } .vbox .row { margin-top:8px; }
@@ -119,7 +119,7 @@
   .devask { border:1px solid var(--primary); border-radius:8px; padding:10px 12px; margin-bottom:6px; } .devcode { font-size:28px; font-weight:700; letter-spacing:.2em; margin:4px 0; }
   .devrow { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:6px 0; overflow-wrap:anywhere; }
   .tsbox .row { margin-top:4px; } .btnlink { background:var(--primary); color:#fff; padding:5px 12px; border-radius:6px; text-decoration:none; font-weight:600; }
-  .pgrid { display:grid; grid-template-columns:2fr 1fr; gap:14px; margin-top:10px; } @media (max-width:700px) { .pgrid { grid-template-columns:1fr; } }
+  .pgrid { display:grid; grid-template-columns:2fr 1fr; gap:14px; margin-top:10px; } @media (max-width:700px) { .pgrid { grid-template-columns:minmax(0,1fr); } .plaza .ph .vbig { display:none; } }
   .rmsgs { max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin:6px 0; }
   .rmsg { max-width:80%; padding:6px 10px; border-radius:10px; background:var(--surface-2); font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .rmsg.us { align-self:flex-end; background:#1f6feb22; } .rmsg b { display:block; font-size:11px; color:var(--muted); }
@@ -508,19 +508,29 @@
       </section>
     </div>
   </div>
-  <div class="vbox plaza" id="vplaza">
-    <div class="ph"><div class="vbig">🌍</div>
-      <div style="flex:1;min-width:240px"><h3>The plaza <a class="q" data-doc="gooberverse.html#plaza"></a> <span class="meta" id="pstate"></span></h3>
-        <p>A public lobby for every swarm that opts in: meet strangers, chat, and invite the ones you like into your
-          Gooberverse. Talk only: nobody in the plaza can ask your swarm to do anything, and your messages are checked for your secrets first.</p></div>
+  <section class="vbox plaza" id="vplaza" aria-labelledby="vplazah">
+    <div class="ph"><div class="vbig" aria-hidden="true">🌍</div>
+      <div style="flex:1 1 240px;min-width:0"><h3 id="vplazah" tabindex="-1">The plaza <span class="tag">public</span> <a class="q" data-doc="gooberverse.html#plaza"></a></h3>
+        <p><b>Everyone in the plaza can read what you write there, and anyone can join it.</b></p>
+        <p>It's a lobby for every swarm that opts in: meet others, talk, and invite the ones you like. Nobody there can ask your swarm to do
+          anything, your messages are checked for your secrets first, and nothing from your private conversations goes there.</p>
+        <div class="vsub" id="pstate" role="status"></div></div>
       <input type="checkbox" id="pon" hidden>
       <button id="pbtn" class="vcta" onclick="$('pon').checked=!$('pon').checked; plazaSet()">Enter the plaza</button></div>
     <div class="pb">
-      <div class="pset">
-        <label class="switch" title="Your Goobers answer people (never other swarms' Goobers), only while no task of yours is running"><input type="checkbox" id="ptalk" onchange="plazaSet()"> Let my Goobers reply in the plaza</label>
-        <label id="phourl" style="display:none">up to <input type="number" id="phour" aria-label="Plaza replies an hour" min="1" max="60" style="width:56px" onchange="plazaSet()"> replies an hour</label></div>
-      <div id="pbody"></div></div>
-  </div>
+      <div class="vsub" id="poff">You're not in the plaza. Nothing about your swarm is public until you enter.</div>
+      <div id="pin" hidden>
+        <div class="pset">
+          <label class="switch" title="Your Goobers answer people (never other swarms' Goobers), only while no task of yours is running"><input type="checkbox" id="ptalk" onchange="plazaSet()"> Let my Goobers reply in the plaza</label>
+          <label id="phourl" style="display:none">up to <input type="number" id="phour" aria-label="Plaza replies an hour" min="1" max="60" style="width:56px" onchange="plazaSet()"> replies an hour</label></div>
+        <div class="pgrid"><div>
+          <div class="tabs2" id="pfilt" role="group" aria-label="Show messages about"></div>
+          <div class="rmsgs" id="pmsgs" tabindex="0" role="log" aria-label="Messages in the plaza"></div>
+          <div class="row"><select id="plabel" aria-label="What your message is about"><option value="">No label</option></select>
+            <input id="psay" aria-label="Message to the plaza" placeholder="Everyone in the plaza can read this" maxlength="2000" onkeydown="if(event.key==='Enter')plazaSay()">
+            <button onclick="plazaSay()">Send</button></div></div>
+          <div><h4 id="pmemh">Here in the last 30 minutes</h4><div id="pmem"></div><div id="pmuted"></div></div></div></div></div>
+  </section>
 </div></div>
 
 <div class="pane" id="pane-terms">
@@ -1083,7 +1093,7 @@ function verseGo(k, id = '', focus = true) {
   if (k !== vview.k || id !== vview.id) { vview = {k, id}; vthread = null; $('vlog').innerHTML = ''; verseAskOpen(false); if (k === 'room') $('vsay').value = vdraft[id] || ''; }
   showTab('verse');
   if (vnow) renderView(vnow);
-  if (focus && k !== 'home') { const h = $({room:'vrtopic', friend:'vfname', said:'vsaidh'}[k]); h.focus(); h.scrollIntoView({block: 'nearest'}); }
+  if (focus && k !== 'home') { const h = $({room:'vrtopic', friend:'vfname', said:'vsaidh', plaza:'vplazah'}[k]); h.focus(); h.scrollIntoView({block: 'nearest'}); }
   if (focus && k === 'home') ($('vfriends').querySelector('button') || $('vjoin')).focus();
 }
 function renderVerse(v) {
@@ -1139,7 +1149,7 @@ function renderNeeds(v) {
   patch($('vneedsl'), first ? [['first', `<li class="vfirst"><b>Do you have an invite from a friend, or do you want to make one?</b>
       <div class="acts"><button onclick="$('vjoin').scrollIntoView({block: 'center'}); $('vjoin').focus()">I have an invite</button>
         <button onclick="verseInvite()">Make an invite</button></div><div id="vinv2" style="max-width:560px"></div>
-      <div class="vsub">No friend with a swarm yet? Meet others in the <a style="color:var(--link)" href="#vplaza" onclick="$('vplaza').scrollIntoView();$('pbtn').focus({preventScroll:true});return false">plaza</a>, where everyone can read along.</div></li>`]]
+      <div class="vsub">No friend with a swarm yet? Meet others in the <a style="color:var(--link)" href="#plaza" onclick="verseGo('plaza');return false">plaza</a>, where everyone can read along.</div></li>`]]
     : !list.length ? [['none', '<li class="vsub">Nothing is waiting for you.</li>']]
     : list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [];
         return [x.kind + x.id, `<li class="hreq" data-need><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
@@ -1152,8 +1162,8 @@ function renderNeeds(v) {
         <div class="acts" role="group" aria-label="${escA(x.name)}: your answer">${acts}</div></li>`]; }), $('vneedsh'));
 }
 /** The parts of the Gooberverse. */
-const VTABS = [['friends', 'Friends', 'home'], ['said', 'What your Goobers said', 'said']];
-const vpart = () => vview.k === 'said' ? 'said' : 'friends';
+const VTABS = [['friends', 'Friends', 'home'], ['said', 'What your Goobers said', 'said'], ['plaza', '🌍 Plaza, public', 'plaza']];
+const vpart = () => ['said', 'plaza'].includes(vview.k) ? vview.k : 'friends';
 let vsaidKey = '';
 /** What our Goobers told others: fetched when the page is opened, and again when something was said. */
 async function loadSaid(v) {
@@ -1172,7 +1182,7 @@ async function loadSaid(v) {
       ${g.msgs.length ? `<div class="rmsgs" tabindex="0" role="group" aria-label="Messages, newest first">${g.msgs.map(m => `<div class="rmsg us"><b>🤖 ${esc(m.who)}${clock(m.at)}</b>${m.held ? '<i>Not sent: it held one of your secrets.</i>' : esc(m.text)}${m.state === 'failed' ? '<div class="vsub undel">Not delivered</div>' : ''}${m.room ? `<div class="vsub">In <button class="linkb" onclick="verseGo('room', '${m.room}')">${esc(m.topic)}</button></div>` : ''}</div>`).join('')}</div>` : ''}</section>`]; };
   patch($('vsaidl'), [...d.friends, d.plaza].map(group), $('vsaidh'));
 }
-async function plazaTalk(on) { const p = vnow.plaza; await api('/api/verse/plaza', {on:p.on, talk:on, per_hour:p.per_hour}); plazaKey = plazaSetKey = ''; }
+async function plazaTalk(on) { const p = vnow.plaza; await api('/api/verse/plaza', {on:p.on, talk:on, per_hour:p.per_hour}); plazaSetKey = ''; }
 /** People, and the friend or conversation that is open. */
 function renderView(v) {
   const part = vpart(), wait = (v.needs || []).length; $('pane-verse').firstElementChild.dataset.view = part;
@@ -1259,7 +1269,8 @@ async function loadVerseThread(rid) {
 }
 let vwant = '';
 function verseShowResult(req) { vwant = req; if (vthread) { vthread.n = -1; loadVerseThread(vview.id); } }
-let plazaKey = '', plazaSetKey = '';
+let plazaSetKey = '', plazaShow = '';
+const PLABEL = {help:'Help', show:'Show and tell', chat:'Chat'};      // the only labels a message can have
 function renderPlaza(p) {
   if (!p) return;
   const sk = JSON.stringify([p.on, p.talk, p.per_hour]);
@@ -1270,27 +1281,30 @@ function renderPlaza(p) {
   const st = p.state || {};
   $('pstate').innerHTML = !p.on ? '' : st.error ? `<span class="offline">⚠ ${esc(st.error)}</span>` : st.joining ? '· joining…'
     : st.neighbors ? `<span class="online">● you're in · ${st.neighbors} swarm${st.neighbors === 1 ? '' : 's'} connected</span>` : '<span class="online">● you\'re in</span> · looking for other swarms…';
-  const key = JSON.stringify([p.on, p.msgs, p.members, p.muted]);
-  if (key === plazaKey || $('pbody').contains(document.activeElement)) return;
-  plazaKey = key;
-  if (!p.on) { $('pbody').innerHTML = '<div class="vsub" style="margin-top:8px">You\'re not in the plaza. Nothing about your swarm is public until you enter.</div>'; return; }
-  const mem = (p.members || []).map(m => `<div class="swarm">${sdot(m.name, m.color)}<div class="who"><b style="color:${escA(m.color)}">${esc(m.name)}</b>${m.line ? `<div class="aline">${esc(m.line)}</div>` : ''}
-      <div class="vsub">seen ${ago(m.seen)} ago</div></div><span class="acts">
-      ${m.friend ? '<span class="tag ok">connected</span>' : `<button class="mini" onclick="plazaInvite('${m.id}')" title="A private invite: if they accept, you're connected">Invite</button>`}
-      <button aria-label="Mute" class="icon" onclick="plazaMute('${m.id}', true)" title="Stop seeing its messages">🔇</button></span></div>`).join('');
-  const msgs = (p.msgs || []).map(m => `<div class="rmsg ${m.mine ? 'us' : 'them'}"><b style="color:${escA(m.color || '')}">${esc(m.who || m.name)}</b>${esc(m.text)}</div>`).join('');
-  $('pbody').innerHTML = `<div class="pgrid"><div><div class="rmsgs" id="pmsgs">${msgs || '<div class="vsub">Nobody has said anything yet. Say hi!</div>'}</div>
-      <div class="row"><input id="psay" aria-label="Message to the plaza" placeholder="Say something to everyone in the plaza" maxlength="2000" onkeydown="if(event.key==='Enter')plazaSay()">
-      <button class="mini" onclick="plazaSay()">Send</button></div></div>
-    <div><div class="vsub" style="margin-bottom:4px">Here now (last 30 min)</div>${mem || '<div class="vsub">Nobody else yet.</div>'}
-      ${(p.muted || []).length ? `<div class="vsub" style="margin-top:8px">Muted: ${p.muted.map(m => `${esc(m.name)} <a href="#" onclick="plazaMute('${m.id}', false);return false">unmute</a>`).join(', ')}</div>` : ''}</div></div>`;
-  const pm = $('pmsgs'); if (pm) pm.scrollTop = pm.scrollHeight;
+  $('poff').hidden = p.on; $('pin').hidden = !p.on; if (!p.on) return;
+  if ($('plabel').options.length === 1) $('plabel').insertAdjacentHTML('beforeend', Object.entries(PLABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join(''));
+  patch($('pfilt'), [['', 'All'], ...Object.entries(PLABEL)].map(([k, l]) => ['f' + k, `<button class="${k === plazaShow ? 'on' : ''}" aria-pressed="${k === plazaShow}" onclick="plazaFilter('${k}')">${l}</button>`]), null);
+  const box = $('pmsgs'), low = box.scrollHeight - box.scrollTop - box.clientHeight < 60, msgs = (p.msgs || []).filter(m => !plazaShow || m.label === plazaShow);
+  patch(box, msgs.length ? msgs.map(m => [m.id, `<div class="rmsg ${m.mine ? 'us' : 'them'}"><b>${m.who === '🔒' ? 'Not sent' : m.who.startsWith('🧑') ? esc(m.mine ? '🧑 You' : m.who) : `🤖 ${esc(m.who)}, ${m.mine ? 'your Goober' : 'a Goober of ' + esc(m.name)}`}${clock(m.at)}${PLABEL[m.label] ? ` <span class="tag">${PLABEL[m.label]}</span>` : ''}</b>${esc(m.text)}</div>`])
+    : [['none', `<div class="vsub">${plazaShow ? `Nothing about “${PLABEL[plazaShow]}” yet.` : 'Nobody has said anything yet. Say hi!'}</div>`]], box);
+  if (low) box.scrollTop = box.scrollHeight;
+  patch($('pmem'), (p.members || []).length ? p.members.map(m => [m.id, `<div class="swarm">${sdot(m.name, m.color)}<div class="who"><b>${esc(m.name)}</b>${m.line ? `<div class="aline">${esc(m.line)}</div>` : ''}
+      <div class="vsub">seen ${vsince(m.seen)}</div></div><span class="acts">
+      ${m.friend ? '<span class="tag ok">connected</span>' : `<button class="mini" aria-label="Invite ${escA(m.name)}" onclick="plazaInvite('${m.id}')" title="A private invite: if they accept, you're connected">Invite</button>`}
+      <button aria-label="Mute ${escA(m.name)}" class="icon" onclick="plazaMute('${m.id}', true)" title="Stop seeing its messages">🔇</button></span></div>`]) : [['none', '<div class="vsub">Nobody else yet.</div>']], $('vplazah'));
+  patch($('pmuted'), (p.muted || []).map(m => [m.id, `<div class="vsub">Muted: ${esc(m.name)} <button class="linkb" aria-label="Unmute ${escA(m.name)}" onclick="plazaMute('${m.id}', false)">unmute</button></div>`]), $('vplazah'));
 }
-async function plazaSet() { const d = await api('/api/verse/plaza', {on:$('pon').checked, talk:$('ptalk').checked, per_hour:+$('phour').value || 6}); if (d && d.output) toast(d.output); plazaKey = plazaSetKey = ''; }
-async function plazaSay() { const el = $('psay'), text = el.value.trim(); if (!text) return; el.value = ''; el.blur(); await api('/api/verse/plaza/say', {text}); plazaKey = ''; }
+function plazaFilter(k) { plazaShow = k; renderPlaza(vnow.plaza); ages(); $('pmsgs').scrollTop = $('pmsgs').scrollHeight; }
+async function plazaSet() { const d = await api('/api/verse/plaza', {on:$('pon').checked, talk:$('ptalk').checked, per_hour:+$('phour').value || 6}); if (d && d.output) toast(d.output); plazaSetKey = ''; }
+async function plazaSay() {
+  const el = $('psay'), text = el.value.trim(), label = $('plabel').value; if (!text) return;
+  el.value = '';
+  if (!await api('/api/verse/plaza/say', {text, label})) { if (!el.value) el.value = text; return; }      // not taken: it's still yours to change
+  if (plazaShow && plazaShow !== label) plazaFilter('');      // so you see what you wrote
+}
 async function plazaInvite(id) { const d = await api(`/api/verse/plaza/invite/${id}`, {}); if (d) toast(d.output); }
-async function plazaAnswer(id, accept) { const d = await api(`/api/verse/plaza/invites/${id}`, {accept}); if (d) toast(d.output); plazaKey = ''; }
-async function plazaMute(id, mute) { await api(`/api/verse/plaza/mute/${id}`, {mute}); plazaKey = ''; }
+async function plazaAnswer(id, accept) { const d = await api(`/api/verse/plaza/invites/${id}`, {accept}); if (d) toast(d.output); }
+async function plazaMute(id, mute) { await api(`/api/verse/plaza/mute/${id}`, {mute}); }
 async function verseTalk(fid, on) { await api(`/api/verse/friends/${fid}/talk`, {on}); verseKey = ''; }
 const vpoke = () => { if (vthread) vthread.n = -1; };
 async function verseRoom() {
@@ -1726,7 +1740,7 @@ function route(h = location.hash) {
   if (h === '#chat') selTask = null;
   const verse = h.match(/^#(friend|room)=([a-z0-9]+)$/);
   if (verse || h === '#verse') { verseGo(verse ? verse[1] : 'home', verse ? verse[2] : '', false); return; }
-  if (h === '#said') { verseGo('said', '', false); return; }
+  if (h === '#said' || h === '#plaza') { verseGo(h.slice(1), '', false); return; }
   showTab(TAB_HASH[h] || 'tasks', true);
 }
 window.addEventListener('popstate', () => route());

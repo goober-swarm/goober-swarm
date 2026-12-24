@@ -83,6 +83,22 @@ const tests = {
     await button(page, /not connected anymore/).click(); await button(page, /^Boats/).click(); await see(page, 'I do'); assert.equal(await page.locator('#vsay').isDisabled(), true);
     await button(page, 'Remove conversation').click(); await button(page, 'Remove').click(); await see(page, 'Nobody yet'); assert.deepEqual(page.bad, []);
   },
+  async the_plaza() {
+    const page = await open(), log = page.locator('#pmsgs'); await see(page, 'Do you have an invite'); assert.equal(await page.locator('#vplaza').isVisible(), false);
+    await button(page, '🌍 Plaza, public').click(); await see(page, 'Everyone in the plaza can read what you write there'); await see(page, 'You\'re not in the plaza.'); await fits(page, 'plaza-off');
+    assert.equal(await page.locator('#vneeds').isVisible(), false); assert.equal(await page.locator('#psay').isVisible(), false);
+    await button(page, '🚪 Enter the plaza').click(); await see(page, 'Nobody has said anything yet'); await see(page, 'We build boats');
+    await step('bob_talks'); await log.getByText('Nice weather').waitFor(); await fits(page, 'plaza');
+    const filter = page.getByRole('group', {name:'Show messages about'}); await filter.getByRole('button', {name:'Help'}).press('Enter');
+    await log.getByText('Nice weather').waitFor({state:'detached'}); assert.equal(await log.locator('.rmsg').count(), 1); assert.equal(await filter.getByRole('button', {name:'Help'}).getAttribute('aria-pressed'), 'true');
+    await filter.getByRole('button', {name:'Chat'}).click(); await see(page, 'Nothing about “Chat” yet.');
+    await page.getByLabel('What your message is about').selectOption('help'); await page.getByLabel('Message to the plaza').fill('Try tar'); await page.keyboard.press('Enter');
+    await log.getByText('Try tar').waitFor(); await log.getByText('Nice weather').waitFor(); await see(page, '🧑 You');
+    const wide = await open('/#plaza', {width:1200, height:900}); await wide.locator('#pmsgs').getByText('Try tar').waitFor(); await fits(wide, 'plaza-wide'); await wide.close();
+    await step('bob_invites'); await button(page, 'Friends (1 needs you)').click(); await see(page, 'invites you to connect. You met in the plaza.'); await page.goBack(); await log.getByText('Try tar').waitFor();
+    await button(page, 'Mute bob').click(); await log.getByText('Nice weather').waitFor({state:'detached'}); await button(page, 'Unmute bob').click();
+    await button(page, 'Leave the plaza').click(); await see(page, 'You\'re not in the plaza.'); assert.deepEqual(page.bad, []);
+  },
   async on_the_phone() {
     const page = await open('/m#verse'), nav = page.locator('#n-verse'), cards = n => page.waitForFunction(n => document.querySelectorAll('#vbody .card.need').length === n, n);
     await see(page, 'Nothing is waiting for you.'); await see(page, 'No friends yet'); await fits(page, 'm-empty');
