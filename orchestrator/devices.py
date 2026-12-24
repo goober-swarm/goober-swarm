@@ -36,7 +36,7 @@ PIECE = 262_144                   # bytes of a picture in one answer
 KEEP = 60                         # answers kept per device, for one that asks again
 BUSY, PER_MIN = 24, 90            # actions of one device at the same time, and changes per minute
 SOON = 8                          # seconds until an action that is still going is answered without its result
-MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
          ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
          ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac"}
 
@@ -364,7 +364,6 @@ class Devices:
         root = self.shots.resolve()
         src = _text(args, "src", 500)
         path = (root / src.removeprefix("/shots/")).resolve()
-        if path.suffix.lower() == ".svg": path = path.with_suffix(".png")      # goober_show drew it; a device never gets the SVG itself
         kind = MEDIA.get(path.suffix.lower())
         if not src.startswith("/shots/") or not path.is_relative_to(root) or not kind or not path.is_file(): raise No("No such picture.")
         start = int(_number(args, "from"))

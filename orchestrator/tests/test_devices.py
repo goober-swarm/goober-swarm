@@ -359,13 +359,12 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             (w.shots.parent / "out.png").write_text(SECRET); (w.shots / "t/l.png").symlink_to(w.shots.parent / "out.png")
             a, b = [(await p.do("image", src="/shots/t/1.png", **{"from": n, "size": 10 ** 9}))["d"] for n in (0, D.PIECE)]
             self.assertEqual((a["type"], a["size"], len(a["b64"]), b["b64"]), ("image/png", D.PIECE + 5, 349528, "eHh4eHg="))
-            (w.shots / "t/v.mp4").write_bytes(b"film"); (w.shots / "t/d.svg").write_text("<svg/>"); (w.shots / "t/d.png").write_bytes(b"drawn")
-            (w.shots / "t/only.svg").write_text("<svg/>")
+            (w.shots / "t/v.mp4").write_bytes(b"film"); (w.shots / "t/d.svg").write_text("<svg/>")
             (w.shots / "t/s.mp3").write_bytes(b"tune")
-            for src, kind, data in (("/shots/t/v.mp4", "video/mp4", b"film"), ("/shots/t/s.mp3", "audio/mpeg", b"tune"), ("/shots/t/d.svg", "image/png", b"drawn")):
+            for src, kind, data in (("/shots/t/v.mp4", "video/mp4", b"film"), ("/shots/t/s.mp3", "audio/mpeg", b"tune"), ("/shots/t/d.svg", "image/svg+xml", b"<svg/>")):
                 d = (await p.do("image", src=src))["d"]
                 self.assertEqual((d["type"], base64.b64decode(d["b64"])), (kind, data))
-            for src in ("/shots/t/only.svg", "/shots/../out.png", "/shots/t/k.txt", "/shots/t/l.png", "/shots//etc/passwd", "/etc/hosts", "/shots/", "/shots/t/2.png", "/shots/\0.png"):
+            for src in ("/shots/../out.png", "/shots/t/k.txt", "/shots/t/l.png", "/shots//etc/passwd", "/etc/hosts", "/shots/", "/shots/t/2.png", "/shots/\0.png"):
                 self.assertEqual((src, (await p.do("image", src=src))["t"]), (src, "no"))
 
     async def test_a_long_history_comes_in_parts(self):
