@@ -53,6 +53,7 @@ async function open(world, {path = '/app/', saved, clock, ...o} = {}) {
   await page.goto(base + path); return page;
 }
 const FILM = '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';      // one second of ffmpeg's testsrc, 64x36
+const TONE = 'T2dnUwACAAAAAAAAAACM4TllAAAAAGhXyIgBE09wdXNIZWFkAQE4AUAfAAAAAABPZ2dTAAAAAAAAAAAAAIzhOWUBAAAAPyGuHwE+T3B1c1RhZ3MNAAAATGF2ZjYwLjE2LjEwMAEAAAAdAAAAZW5jb2Rlcj1MYXZjNjAuMzEuMTAyIGxpYm9wdXNPZ2dTAAT4XgAAAAAAAIzhOWUCAAAAtXz2IRoQEhERDxEPEBUNExAOEQ8UEg4UDw0QDhYRDgiDEOHGGCi5b4tH4X8ifLAIpxpdipguX1mdQjFN4xCEhoAIoS8Q5F373AbP/itUS7z8wAihONB3MqpWvVyTFjKczpqACKE40HcyqlabmKwXCuUQCKFMwD3q5pyv/ezixQprFxkIoTjQdzKqXE564S22TLMIoN9IxurV1hkXQS55ioLgCJ/wcHcyqlxLrcAwOTd+gzYqnUwnCKEvEORd/D1kIVLM0gihONB3MqpeqMS0hFSR1dLtjoAIoTjQdzKqW/azzQnXuCEuCKEvEORd+9wGwxVbeFgIoTjQdzKqXE/B7JpKYbwZlAihONB3Mqpejplv7t35qwihONB3MqpcToxcX+oSB/f3RcvxCKE40Hcyql6P1ERRUxkBYWZACKEvEORd+9wECYOK9qkIoTjO/AZGOKbMqSW60xedfAzBQAihONB3MqpeUQhvyrEJUAihSANG1VJz2oR2z5wIoUzAPetxsVq7xgzNf/+gCKEvEOSj+GlLZgxo1uAIpDH8ME22zvGGmr5CFTJJrrjNGfugCKPJjvwGRkcyU1xX6zOMEkUIg/ikhaHLxuBKYfHMwA==';      // half a second of ffmpeg's sine
 const PAIRED = {to:TO, token:'TOKEN', paired:true, swarm:'Sample swarm', name:'Phone'};
 const see = (page, text) => page.getByText(text).first().waitFor();
 const tap = (page, name) => page.getByRole('button', {name}).first().click();
@@ -66,7 +67,7 @@ const tests = {
   async 'sample data: tasks and the Gooberverse'() {
     const page = await open(null); await see(page, 'Your swarm, on this device'); await fits(page, 'welcome');
     await tap(page, 'Try it with sample data'); await see(page, 'Claude asks you'); await fits(page, 'tasks');
-    await tap(page, /recipe site/); await see(page, 'Should the theme follow'); await tap(page, 'Show picture'); await page.getByAltText('Picture from the swarm').waitFor(); await fits(page, 'task');
+    await tap(page, /recipe site/); await see(page, 'Should the theme follow'); await page.getByAltText('Picture from the swarm').waitFor(); await fits(page, 'task');
     await page.locator('#msg').fill('Follow the phone'); await tap(page, 'Send'); await see(page, 'Follow the phone'); await see(page, 'Thanks, I\'ll use that');
     await tap(page, '✕ Cancel'); await tap(page, 'Tap again to cancel'); await see(page, 'cancelled');
     await page.goBack(); await tap(page, /tests are slow/); await tap(page, 'Allow once'); await see(page, 'Decided');
@@ -109,16 +110,26 @@ const tests = {
     w.hear = true; w.all(s => s.peer('connected')); await tap(page, 'Try again'); await page.getByText('Not delivered').waitFor({state:'detached'});
     assert.equal(w.swarm.messages.t1.filter(m => m.body === 'Use the phone setting').length, 1); await done(page);
   },
-  async 'a video from the swarm plays in the conversation'() {
-    const w = new World(), real = ACTIONS.image, size = atob(FILM).length; w.grant = true;
-    w.swarm.messages.t1.push({sender:'Claude', target:'USER', kind:'SHOT', ts:Date.now() / 1000, body:JSON.stringify({target:'clip.webm', media:true, caption:'A short film', frames:[{src:'/shots/t1/m1.webm'}, {src:'/shots/t1/m1-sheet.webp'}]})});
-    ACTIONS.image = (_, a) => ({type:'video/webm', size, b64:btoa(atob(FILM).slice(a.from, a.from + 1000))});      // in two pieces
+  async 'pictures, videos and sound show by themselves, and play on when a message comes'() {
+    const w = new World(), real = ACTIONS.image, asked = [], CUT = 1000, files = {webm:['video/webm', FILM], ogg:['audio/ogg', TONE]}; w.grant = true;
+    const show = (name, ...frames) => w.swarm.messages.t1.push({sender:'Claude', target:'USER', kind:'SHOT', ts:Date.now() / 1000, body:JSON.stringify({target:name, media:true, caption:'This is ' + name, frames:frames.map(src => ({src}))})});
+    show('clip.webm', '/shots/t1/m1.webm', '/shots/t1/m1-sheet.webp'); show('tone.ogg', '/shots/t1/m2.ogg'); show('long.webm', '/shots/t1/big.webm'); show('broken.webm', '/shots/t1/broken.webm');
+    ACTIONS.image = (_, a) => {
+      asked.push(a.src); const ext = a.src.split('.').pop(); if (!files[ext]) return real(_, a);
+      const [type, b64] = files[ext], all = a.src.includes('broken') ? 'nonsense' : atob(b64);
+      return {type, size:a.src.includes('big') && !w.small ? 23e6 : all.length, b64:btoa(all.slice(a.from, a.from + CUT))};      // in pieces
+    };
     try {
-      const page = await open(w, {saved:PAIRED}); await tap(page, /recipe site/); await see(page, 'A short film');
-      assert.equal(await page.locator('.b', {hasText:'A short film'}).locator('.pic').count(), 1, 'the video, without its sheet of frames');
-      await tap(page, 'Show video'); await page.waitForFunction(() => document.querySelector('#log video')?.videoWidth === 64);
-      await page.evaluate(() => document.querySelector('#log video').play()); await page.waitForFunction(() => document.querySelector('#log video').currentTime > 0);
-      await fits(page, 'video'); await done(page);
+      const page = await open(w, {saved:PAIRED}); await tap(page, /recipe site/); await see(page, 'This is clip.webm');
+      await page.waitForFunction(() => document.querySelector('#log video')?.videoWidth === 64 && document.querySelector('#log audio')?.duration > 0.4 && document.querySelector('#log .shots img')?.naturalWidth);
+      assert.ok(!asked.some(s => s.includes('sheet')), 'the video, without its sheet of frames');
+      await see(page, 'can\'t show webm files'); await see(page, 'Show video · 23 MB'); assert.equal(asked.filter(s => s.includes('big')).length, 1);
+      const n = asked.length;
+      await page.evaluate(() => { const v = document.querySelector('#log video'); v.loop = true; v.muted = true; window.film = v; return v.play(); });
+      await page.locator('#msg').fill('Nice film'); await tap(page, 'Send'); await see(page, 'Nice film'); await page.getByText('Sending…').waitFor({state:'detached'});
+      assert.ok(await page.evaluate(() => film.isConnected && !film.paused), 'it plays on'); assert.equal(asked.length, n, 'nothing is fetched again');
+      w.small = true; await tap(page, 'Show video · 23 MB'); await page.waitForFunction(() => document.querySelectorAll('#log video').length === 2);
+      await fits(page, 'media'); await done(page);
     } finally { ACTIONS.image = real; }
   },
   async 'light, dark and still logos'() {

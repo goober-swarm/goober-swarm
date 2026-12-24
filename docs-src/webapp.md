@@ -123,7 +123,7 @@ timeout that was handed to someone else, show as one quiet line.
 
 📸 messages show what a Goober looked at with `goober_shot`: the page, the size, the steps it took, and the frames. Click an
 image to enlarge it; **▶ play** runs a recording. Problems the layout check found are listed underneath
-([seeing the work](concepts.html#seeing)). 🎞 messages are images, GIFs or videos a Goober made and showed you with
+([seeing the work](concepts.html#seeing)). 🎞 messages are images, GIFs, videos or sound a Goober made and showed you with
 `goober_show`.
 
 **Show them yours:** paste an image (Ctrl+V), drop one on the chat, or click **📎**. Text in the box goes with it as a

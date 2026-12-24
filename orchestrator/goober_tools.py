@@ -60,7 +60,7 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
              "You get a layout report (+ the images if you can see them).",
              {"target": ("file or URL", True), "size": ("mobile|tablet|desktop|WxH (optional)", False),
               "steps": ("steps, separated by ; (optional)", False)}),
-    "show": ("Show the user an image, GIF or video you made.", {"path": ("file", True), "caption": ("caption", False)}),
+    "show": ("Show the user an image, GIF, video or sound you made; it plays in the chat.", {"path": ("file", True), "caption": ("caption", False)}),
     "serve": ("Start a dev server in the background (for shot); it stops when the task ends.",
               {"command": ("the command", True), "port": ("its port", True)}),
     "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "

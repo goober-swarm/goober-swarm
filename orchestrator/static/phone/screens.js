@@ -2,13 +2,13 @@
 //
 // Used twice: by /m (mobile.html, over HTTP) and by the installable app (index.html, through the CORVAX app).
 // The screens never fetch anything themselves. They get a connection:
-//   can            what it offers: {attach, view, full, control, verse, about, eager}. Screens hide the rest
+//   can            what it offers: {attach, view, full, control, verse, about}. Screens hide the rest
 //   onstate        set by the screens; the connection calls it with the whole state (see "state" below)
 //   do(a, args, id)   carry out an action → its answer. Rejects with an Error; `lost` on it means: not delivered,
 //                     and the same id may be sent again without the action running twice
 //   messages(tid, since) → a task's messages newer than `since`
 //   thread(id, most) → the last `most` entries of a conversation: {n, entries, more?}, see Verse.thread in link.py
-//   image(src, onpart) → an address for an <img> or <video>       result(req) → {summary, changes, deleted}
+//   image(src, {onpart, most}) → an address for an <img>, <video> or <audio>       result(req) → {summary, changes, deleted}
 //   attach(tid, file, text)   only with can.attach
 // state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], verse?}
 //
@@ -242,13 +242,48 @@ function kindOf(m, t) {
   return '';                                                      // chatter
 }
 
-const VIDEO = /\.(mp4|webm|mov)$/i;
-const pic = src => {
-  const video = VIDEO.test(src);
-  if (!conn.can.eager) return `<button class="pic" data-do="picture" data-a="${escA(src)}">${video ? '▶ Show video' : '🖼 Show picture'}</button>`;
-  return video ? `<video src="${escA(src)}" controls loop muted playsinline preload="metadata"></video>`
-    : `<img loading="lazy" data-src="${escA(src)}" data-do="zoom" alt="Picture from the swarm">`;
-};
+// Pictures, videos and sound show by themselves when they come near the screen. A large one waits for a tap. Each keeps its
+// element, so that a video goes on playing when the conversation is drawn again.
+const VIDEO = /\.(mp4|webm|mov)$/i, SOUND = /\.(mp3|wav|ogg|opus|m4a|aac|flac)$/i, BY_ITSELF = 10e6;
+const shown = new Map(), loading = new Set();
+let queue = Promise.resolve(), watcher;
+const pic = src => `<span class="pic" data-media="${escA(src)}">Loading…</span>`;
+const spot = src => [...document.querySelectorAll('[data-media]')].find(e => e.dataset.media === src);
+function put(src, el) { el.dataset.media = src; shown.set(src, el); spot(src)?.replaceWith(el); if (stick) toBottom(); }
+function button(src, text) {
+  const b = document.createElement('button'); b.className = 'pic'; b.dataset.do = 'picture'; b.dataset.a = src; b.textContent = text; return b;
+}
+function mediaElement(src, url) {
+  const video = VIDEO.test(src), el = document.createElement(video ? 'video' : SOUND.test(src) ? 'audio' : 'img');
+  if (el.tagName === 'IMG') { el.alt = 'Picture from the swarm'; el.dataset.do = 'zoom'; el.src = url; }
+  else { el.controls = true; el.playsInline = true; el.preload = 'metadata'; el.src = video ? url + '#t=0.001' : url; }   // the time makes phones draw the first frame
+  for (const e of ['load', 'loadedmetadata']) el.addEventListener(e, () => { if (stick) toBottom(); }, {once:true});
+  el.addEventListener('error', () => {
+    const p = document.createElement('span'); p.className = 'pic'; p.textContent = `This browser can't show ${src.split('.').pop()} files like this one.`; put(src, p);
+  }, {once:true});
+  return el;
+}
+/** One at a time, so that they don't hold up the messages. */
+function load(src, most = BY_ITSELF) {
+  if (loading.has(src)) return;
+  loading.add(src);
+  queue = queue.then(async () => {
+    try { put(src, mediaElement(src, await conn.image(src, {most, onpart: part => { const e = spot(src); if (e) e.textContent = `Loading… ${Math.round(part * 100)}%`; }}))); }
+    catch (e) {
+      put(src, button(src, e.size ? `${VIDEO.test(src) ? '▶ Show video' : SOUND.test(src) ? '▶ Show sound' : '🖼 Show picture'} · ${Math.round(e.size / 1e6)} MB` : 'Didn\'t load. Try again'));
+      if (e.lost) shown.delete(src);       // no connection: the next time it is drawn it tries by itself
+    }
+    loading.delete(src);
+  });
+}
+function showMedia(box, playing) {
+  watcher ||= new IntersectionObserver(all => { for (const x of all) if (x.isIntersecting) { watcher.unobserve(x.target); load(x.target.dataset.media); } }, {root:box, rootMargin:'600px 0px'});
+  watcher.disconnect();
+  for (const e of box.querySelectorAll('[data-media]')) {
+    const have = shown.get(e.dataset.media);
+    if (have) { e.replaceWith(have); if (playing.includes(have)) have.play().catch(() => {}); } else watcher.observe(e);
+  }
+}
 function swarmBubble(m, t) {
   const k = m.kind, lead = m.sender;
   const cls = k === 'ASK' ? 'ask' : FAIL.includes(k) ? 'bad' : k === 'DONE' ? 'ok' : '';
@@ -365,14 +400,11 @@ function renderChat() {
   else if (sel && !t) html = `<div class="empty">This task isn't on the swarm's list anymore.</div>`;
   else if (sel && !msgs.length) html = `<div class="empty">Loading…</div>`;
 
-  const box = $('log'), keep = box.scrollTop;
+  const box = $('log'), keep = box.scrollTop, playing = [...box.querySelectorAll('video, audio')].filter(e => !e.paused);
   box.innerHTML = html + mine; paint(box);
   // 💬 on: expand thinking details. Default (off) stays collapsed — issue #147.
   if (chatter) for (const d of box.querySelectorAll('details.thinking')) d.open = true;
-  for (const img of box.querySelectorAll('img')) {
-    img.addEventListener('load', () => { if (stick) box.scrollTop = box.scrollHeight; }, {once:true});
-    if (img.dataset.src) conn.image(img.dataset.src).then(u => { img.src = u; }, () => {});
-  }
+  showMedia(box, playing);
   if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if (grew) $('newpill').style.display = 'block'; }
 }
@@ -619,16 +651,7 @@ const DO = {
   cancel: (a, b, el) => { if (cancelling) { cancelling = false; act('task.cancel', a, el); } else cancelling = true; renderChat(); },
   zoom: (a, b, el) => lightbox(el.src), unzoom: () => { $('lightbox').style.display = 'none'; },
   older: () => { room.most = 500; loadRoom(); },
-  picture: async (a, b, el) => {
-    el.disabled = true; el.textContent = 'Loading…';
-    try {
-      const url = await conn.image(a, part => { el.textContent = `Loading… ${Math.round(part * 100)}%`; });
-      const video = VIDEO.test(a), show = document.createElement(video ? 'video' : 'img');
-      if (video) Object.assign(show, {controls:true, loop:true, muted:true, playsInline:true});
-      else { show.alt = 'Picture from the swarm'; show.dataset.do = 'zoom'; }
-      show.src = url; el.replaceWith(show);
-    } catch (e) { el.disabled = false; el.textContent = 'Didn\'t load. Try again'; }
-  },
+  picture: (a, b, el) => { el.textContent = 'Loading…'; load(a, Infinity); },
 };
 
 /** Puts the screens on the page and lets them follow the connection. */
@@ -656,4 +679,4 @@ export function start(connection, options = {}) {
   show(/^#(chat|tasks|task=.+|verse|friend=.+|room=.+|result=.+)$/.test(location.hash) ? location.hash : '#tasks', false);
 }
 /** Forget everything shown and written, for example when another swarm is paired. */
-export function clear() { last = null; sel = null; thread = {tid:null, msgs:[], since:0, busy:false}; room = {id:null}; results = {}; outbox = []; localStorage.removeItem(OUTBOX); show('#tasks', false); }
+export function clear() { last = null; shown.clear(); sel = null; thread = {tid:null, msgs:[], since:0, busy:false}; room = {id:null}; results = {}; outbox = []; localStorage.removeItem(OUTBOX); show('#tasks', false); }

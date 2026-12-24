@@ -2214,7 +2214,7 @@ function bubble0(m) {
   }
   if (k === 'SHOT') {
     let s; try { s = JSON.parse(m.body); } catch (e) { s = {target:m.body, frames:[]}; }
-    const film = f => /\.(mp4|webm|mov)$/i.test(f.src), all = s.frames || [];
+    const film = f => /\.(mp4|webm|mov)$/i.test(f.src), sound = f => /\.(mp3|wav|ogg|opus|m4a|aac|flac)$/i.test(f.src), all = s.frames || [];
     const fr = all.some(film) ? all.filter(film) : all, id = 'sh' + Math.round(m.ts * 1000);
     const head = m.sender === 'USER' ? `${who('USER', 1)} attached ${fr.length > 1 ? fr.length + ' images' : 'an image'}`
       : s.media ? `🎞 ${who(m.sender, 1)} shows <code>${esc(s.target)}</code>`
@@ -2222,8 +2222,9 @@ function bubble0(m) {
     const imgs = fr.length > 1 && /frame/.test(fr[1].label)
       ? `<figure><img id="${id}" src="${fr[0].src}" data-frames='${escA(JSON.stringify(fr))}' onclick="lightbox(this.src, '${escA(s.target)}')"><figcaption>
           <button class="mini sec" onclick="playFrames('${id}')">▶ play ${fr.length} frames</button></figcaption></figure>`
-      : fr.map(f => film(f)
-        ? `<figure><video src="${f.src}" controls loop muted playsinline style="max-height:260px;max-width:100%;border-radius:6px"></video><figcaption>${esc(f.label)}</figcaption></figure>`
+      : fr.map(f => sound(f) ? `<figure><audio src="${f.src}" controls preload="metadata" style="width:320px;max-width:100%"></audio><figcaption>${esc(f.label)}</figcaption></figure>`
+        : film(f)
+        ? `<figure><video src="${f.src}" controls playsinline preload="metadata" style="max-height:260px;max-width:100%;border-radius:6px"></video><figcaption>${esc(f.label)}</figcaption></figure>`
         : `<figure><img loading="lazy" src="${f.src}" onclick="lightbox(this.src, ${escA(JSON.stringify(f.label))})"><figcaption>${esc(f.label)}</figcaption></figure>`).join('');
     const bad = [...(s.issues || []).map(x => '⚠ ' + x), ...(s.console || []).map(x => '🐞 ' + x)];
     return `<div class="cm shot ${m.sender === 'USER' ? 'user' : ''}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${head} · ${time} ${q('webapp.html#screenshots')}</div>
@@ -2318,7 +2319,12 @@ function renderChat(d, fromThread) {
   const keep = box.scrollTop;
   quietUntil = Date.now() + 150;
   copyStore = [];
+  const had = [...box.querySelectorAll('video, audio')].map(e => [e, !e.paused]);   // they keep their place, and go on playing
   box.innerHTML = msgs.length ? bubbles(msgs) : '<div class="empty">No messages yet.</div>';
+  for (const e of box.querySelectorAll('video, audio')) {
+    const [old, playing] = had.find(([x]) => x.src === e.src) || [];
+    if (old) { e.replaceWith(old); if (playing) old.play().catch(() => {}); }
+  }
   for (const img of box.querySelectorAll('img'))  // screenshots load after layout: keep the bottom pinned
     img.addEventListener('load', () => { if (stick) { quietUntil = Date.now() + 150; box.scrollTop = box.scrollHeight; } }, {once:true});
   if (stick) box.scrollTop = box.scrollHeight;

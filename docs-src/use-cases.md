@@ -9,7 +9,7 @@ accounts, no keys.
 - `goober_read`/`goober_search`/`goober_diff` inspect the repo; `goober_edit`/`goober_write` change it.
 - `goober_run` runs a shell command in the VM, subject to the run-mode policy.
 - `goober_serve` starts a local dev server; `goober_shot` sees a repo page or that local server (layout report and image);
-  `goober_show` shows an image, GIF or video to you.
+  `goober_show` shows an image, GIF, video or sound to you.
 - `goober_fetch` reads a web page as markdown; `goober_web` searches the web.
 - `goober_git` works on the repo (status, commit, pull request, issue, comment); `goober_ask` asks you a question.
 - Nothing in that list posts to a social network, sends email, books a meeting, or spends money.

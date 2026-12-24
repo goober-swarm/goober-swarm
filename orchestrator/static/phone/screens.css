@@ -47,6 +47,7 @@ pre code { padding:0; background:none; }
 .shots { display:flex; gap:6px; overflow-x:auto; margin-top:8px; }
 .shots img { height:140px; border-radius:10px; }
 .shots video { max-height:240px; max-width:100%; border-radius:10px; }
+.shots audio { width:260px; max-width:100%; }
 /* milestones: one quiet line, like Claude's thread links under a reply */
 .ms { align-self:flex-start; display:flex; align-items:center; gap:8px; color:var(--dim); font-size:14px; padding:0 8px; max-width:100%; }
 .ms::before { content:''; width:12px; height:14px; border-left:1.5px solid var(--hook); border-bottom:1.5px solid var(--hook);
@@ -136,7 +137,7 @@ nav .cnt { position:absolute; top:6px; right:14px; min-width:9px; height:9px; bo
 .b.unsent { opacity:.75; border:1px dashed var(--dim2); }
 .b.unsent .hd { margin:6px 0 0; }
 .ctl { display:flex; gap:8px; padding:0 14px 8px; flex-shrink:0; }
-.pic { border:1px solid var(--line); background:none; border-radius:10px; padding:18px 14px; font-size:14px; }
+.pic { display:inline-block; border:1px solid var(--line); background:none; border-radius:10px; padding:18px 14px; font-size:14px; }
 nav button { min-height:44px; }
 
 /* ---------- Gooberverse ---------- */

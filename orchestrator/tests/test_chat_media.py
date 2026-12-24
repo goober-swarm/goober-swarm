@@ -1,10 +1,16 @@
-"""What goober_show puts in the web app's chat: a video is a player, not the first frame of an animation."""
+"""What goober_show puts in the web app's chat: players for video and sound, and pictures."""
 import json
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+
+from harness import Harness  # noqa: E402
 
 INDEX = Path(__file__).resolve().parents[1] / "static" / "index.html"
 NODE = shutil.which("node")
@@ -26,6 +32,9 @@ class ChatMedia(unittest.TestCase):
         self.assertNotIn("<img", html)
         self.assertNotIn("layout issues", html)
 
+    def test_sound(self):
+        self.assertIn('<audio src="/shots/t/m1.mp3" controls', self.draw(("/shots/t/m1.mp3", "tone.mp3")))
+
     def test_pictures(self):
         for name in ("a.png", "a.gif", "a.svg"):
             self.assertIn(f'src="/shots/t/{name}"', self.draw((f"/shots/t/{name}", name)))
@@ -34,6 +43,19 @@ class ChatMedia(unittest.TestCase):
         html = self.draw(("/shots/t/1.webp", "start"), ("/shots/t/2.webp", "frame 1"), media=False)
         self.assertIn("play 2 frames", html)
         self.assertIn("no layout issues found", html)
+
+
+class Show(unittest.IsolatedAsyncioTestCase):
+    async def test_a_sound_is_shown_and_other_files_are_not(self):
+        async with Harness() as h:
+            tid = h.task()
+            (h.repo / "tone.mp3").write_bytes(b"tune"); (h.repo / "a.txt").write_text("no")
+            text, seen = await h.swarm._show(tid, "BLOOP", "tone.mp3|A tone")
+            self.assertEqual((text, seen), ("SHOWN tone.mp3 to the user (0 KB)", []))
+            m = json.loads([m for m in h.db.load_task_messages(tid) if m["kind"] == "SHOT"][-1]["body"])
+            self.assertEqual((m["caption"], [f["label"] for f in m["frames"]]), ("A tone", ["tone.mp3"]))
+            self.assertTrue(m["frames"][0]["src"].endswith(".mp3"))
+            self.assertIn("[SHOW ERROR]", (await h.swarm._show(tid, "BLOOP", "a.txt"))[0])
 
 
 if __name__ == "__main__":
