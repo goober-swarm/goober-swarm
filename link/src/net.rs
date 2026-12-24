@@ -130,7 +130,10 @@ fn parse(places: &str) -> Result<Vec<(PublicKey, SocketAddr)>> {
 async fn endpoint(key: SecretKey) -> Result<Endpoint> {
     let bound = |e| anyhow!("bind: {e}");
     let Some(places) = local() else {
-        let ep = Endpoint::builder(presets::N0).secret_key(key).bind().await.map_err(bound)?;
+        // iroh's network checks would reach every relay it knows, about 12 MB an hour
+        let relays = corvax_iroh::Relays::default();
+        let ep = Endpoint::builder(presets::N0).relay_mode(relays.mode()).secret_key(key).bind().await.map_err(bound)?;
+        relays.follow(&ep);
         // online = connected to a home relay, so others can reach us; don't hang forever without network
         if tokio::time::timeout(Duration::from_secs(15), ep.online()).await.is_err() {
             eprintln!("warning: no relay connection after 15s (offline?); direct addresses only");
