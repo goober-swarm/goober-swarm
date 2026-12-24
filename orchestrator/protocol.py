@@ -1562,6 +1562,7 @@ class SwarmOrchestrator:
         if t["status"] != "RUNNING":
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
+            t["rate_handoffs"] = 0
             self._nudges.pop(t["id"], None)
             for k in [k for k in self._looking if k[0] == t["id"]]: self._looking.pop(k, None)
         self._save(t)
@@ -1835,6 +1836,7 @@ class SwarmOrchestrator:
             t["status"], t["finished_at"] = "RUNNING", None
             if t.pop("budget_paused", None):   # paused by a circuit breaker (#117): a person's ▶ is a fresh budget
                 t["opened_at"], t["opened_steps"], t["leads"] = now, t.get("steps", 0), t["lead"] and [t["lead"]] or []
+                t["rate_handoffs"] = 0
                 t.pop("paused_at", None)
                 if "waiting_since" in t: t["waiting_since"] = now
             elif (paused_at := t.pop("paused_at", None)) is not None:
@@ -2013,7 +2015,10 @@ class SwarmOrchestrator:
         body = m.body
         if task and task["lead"] == m.target and not (m.sub and self._sub(task, m.sub)):   # a part: not the lead role
             task["lead"] = alt
+            before = len(task.get("leads") or [])
             self._note_lead(task, alt)
+            if why == "returned RATE" and len(task["leads"]) > before:   # its provider is resting, not a failure
+                task["rate_handoffs"] = task.get("rate_handoffs", 0) + 1
             if self.tracer: self.tracer.span(m.tid, "handoff", time.time(), frm=m.target, to=alt, why=why)
             if self._limit_hit(task): return True
             if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
@@ -2221,7 +2226,9 @@ class SwarmOrchestrator:
         if mins >= lim["minutes"]:
             return f"It ran {int(mins)} minutes, the time budget for one task."
         leads = task.get("leads") or []
-        changes = max(0, len(leads) - 1)
+        # A handoff because the lead's provider hit a rate limit isn't the lead failing at the work: on free tiers
+        # they come in bursts and used up the budget in minutes, pausing tasks that were making progress (2026-12-24)
+        changes = max(0, len(leads) - 1 - task.get("rate_handoffs", 0))
         if changes >= lim["lead_changes"]:
             return f"The lead changed hands {changes} times ({' → '.join(leads[-6:])}), the budget for one task."
         return ""

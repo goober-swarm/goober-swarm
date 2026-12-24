@@ -31,6 +31,13 @@ class BudgetTests(unittest.TestCase):
         leads = [f"G{i}" for i in range(P.TASK_LIMITS["lead_changes"] + 1)]
         self.assertIn("changed hands", O._over_limit(task(leads=leads)))
 
+    def test_rate_limit_handoffs_do_not_use_up_the_lead_budget(self):
+        n = P.TASK_LIMITS["lead_changes"]
+        leads = [f"G{i}" for i in range(n + 1)]
+        self.assertEqual(O._over_limit(task(leads=leads, rate_handoffs=n)), "")
+        self.assertIn("changed hands", O._over_limit(task(leads=leads + ["X"], rate_handoffs=0)))
+        self.assertIn("changed hands", O._over_limit(task(leads=leads + ["X", "Y"], rate_handoffs=1)))
+
     def test_task_limits_override(self):
         self.assertIn("turns", O._over_limit(task(steps=3, limits={"turns": 3})))
 
