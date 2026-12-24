@@ -29,7 +29,7 @@ help {req, room, topic, brief, files} (a request; friends before v2.13 send no r
 summary?, files?, deleted?, why?} (its progress), and help_again {req, round, comment} (a result sent back, for another
 round in the same folder). Only friends whose "hi" says can: ["again"] understand help_again.
 """
-import asyncio, difflib, hashlib, json, os, random, re, secrets, shutil, subprocess, time
+import asyncio, difflib, hashlib, json, os, random, re, secrets, shutil, subprocess, time, unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -47,6 +47,7 @@ TALK_DEFAULT = {"on": False, "per_hour": 20, "rounds": 4}
 MAX_ROOMS, MAX_MSGS = 30, 200
 FRIEND_ROOMS = 10                          # conversations one friend can make here
 MAX_FILES, MAX_BYTES = 30, 150_000        # per help request / result (a message is at most 256 KiB)
+LINE_MAX = 120                             # the line a swarm says about itself
 CAN = ["again"]                            # what this version understands beyond the basics: said in "hi"
 HELP_PER_DAY = 10                          # requests a friend may send us a day
 # Never sent with "whole repo": key, env and credential files, and generated lockfiles (big, and rebuilt anyway).
@@ -59,6 +60,12 @@ PLAZA_KEEP = 200                           # messages kept
 
 def clean_name(s: str) -> str:
     return NAME_RE.sub("", str(s or ""))[:40].strip() or "a goober swarm"
+
+
+def clean_line(s) -> str:
+    """A swarm's one line about itself: plain text, without tags, line breaks or invisible characters."""
+    keep = "".join(" " if c.isspace() else c for c in s if c not in "<>" and (c.isspace() or unicodedata.category(c)[0] != "C")) if isinstance(s, str) else ""
+    return " ".join(keep.split())[:LINE_MAX].strip()
 
 
 def clean_color(s: str) -> str:
@@ -215,7 +222,12 @@ class Verse:
 
     def _hi(self, t: str = "hi") -> dict:
         """Who we are, as every connecting message says it."""
-        return {"t": t, "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx"), "can": CAN}
+        return {"t": t, "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx"), "can": CAN, **self._line()}
+
+    def _line(self) -> dict:
+        """Our line, if there is one, and it isn't a secret (a key may have been added since it was written)."""
+        line = self.s.get("line", "")
+        return {"line": line} if line and not self._guard().has(line) else {}
 
     async def send_full(self, to: str, body: dict, timeout: float = 45, post: Optional[dict] = None) -> dict:
         if not self.ws: raise RuntimeError("The Gooberverse link isn't running (goober-link service in the VM).")
@@ -299,7 +311,7 @@ class Verse:
             link = str(body.get("plaza_invite"))[:400]
             if not (CX_INVITE_RE.search(link) or ENDPOINT_INVITE_RE.search(link)):
                 return {"t": "refused", "why": "bad invite"}
-            self.s["pinv"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+            self.s["pinv"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")), "line": clean_line(body.get("line")),
                                    "link": link, "at": time.time()}
             self._save()
             self.log(f"🌌 {clean_name(body.get('name'))} (from the plaza) invites you to connect: see the Gooberverse tab.")
@@ -311,7 +323,7 @@ class Verse:
             if inv.get("used"): return {"t": "refused", "why": "That invite was already used. Ask for a new one."}
             if inv["expires"] < time.time(): return {"t": "refused", "why": "That invite expired. Ask for a new one."}
             if frm in self.s["requests"]: return {"t": "ok", "note": "already asked"}
-            self.s["requests"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+            self.s["requests"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")), "line": clean_line(body.get("line")),
                                        "secret": body["secret"], "at": time.time(), "cx": clean_cx(body.get("cx")),
                                        "can": clean_can(body.get("can"))}
             self._save()
@@ -332,7 +344,7 @@ class Verse:
             self.log(f"🌌 {name} removed you from their Gooberverse.")
         elif t == "hi" and frm in self.s["friends"]:   # name/colour changes
             f = self.s["friends"][frm]
-            f["name"], f["color"] = clean_name(body.get("name")), clean_color(body.get("color"))
+            f["name"], f["color"], f["line"] = clean_name(body.get("name")), clean_color(body.get("color")), clean_line(body.get("line"))
             can = clean_can(body.get("can"))
             if can != f.get("can"):
                 f["can"] = can
@@ -355,7 +367,7 @@ class Verse:
 
     async def _accept(self, frm: str, iroh: str, body: dict):
         """An accepted knock: they're a friend now (we already checked they're the swarm we knocked on)."""
-        self.s["friends"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+        self.s["friends"][frm] = {"iroh": iroh, "name": clean_name(body.get("name")), "color": clean_color(body.get("color")), "line": clean_line(body.get("line")),
                                   "since": time.time(), "cx": clean_cx(body.get("cx")), "can": clean_can(body.get("can"))}
         self._save(); await self._sync_friends()
         self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
@@ -377,7 +389,7 @@ class Verse:
         answer to a newcomer (gap: at most once a minute)."""
         if not (self.s["plaza"]["on"] and self.plaza_state.get("neighbors")) or time.time() - self._here_at < gap: return
         self._here_at = time.time()
-        try: await self._plaza_send({"t": "here", "name": self.s["name"], "color": self.s["color"]})
+        try: await self._plaza_send({"t": "here", "name": self.s["name"], "color": self.s["color"], **self._line()})
         except Exception: pass
 
     def _fname(self, fid: str, rec: Optional[dict] = None) -> str:
@@ -391,13 +403,14 @@ class Verse:
         f = self.s["friends"].get(fid, {})
         return {"name": f.get("name", ""), "color": f.get("color", "")}
 
-    def _guard(self) -> Guard:
+    def _secrets(self) -> List[str]:
+        """Our keys, and what the login files of the AI tools hold."""
         out = [v for k, v in self.swarm.agents.read_env_file().items() if not k.endswith("_MODEL")]
-        for rel in SECRET_FILES: out += secrets_in_file(Path.home() / rel)
-        return Guard(out)
+        return out + [x for rel in SECRET_FILES for x in secrets_in_file(Path.home() / rel) if len(x) >= 12]
 
-    def _scrubber(self) -> Scrubber:
-        return Scrubber(known=[v for k, v in self.swarm.agents.read_env_file().items() if not k.endswith("_MODEL")])
+    def _guard(self) -> Guard: return Guard(self._secrets())
+
+    def _scrubber(self) -> Scrubber: return Scrubber(known=self._secrets())
 
     # ---------- conversations ----------
     def talk_of(self, fid: str) -> dict:
@@ -416,7 +429,7 @@ class Verse:
         if fid not in self.s["friends"]: raise ValueError("No such friend.")
         topic = clean_topic(topic)
         if not topic: raise ValueError("Give the conversation a topic.")
-        if self._guard().check(topic)[1]: raise ValueError("Not sent: that topic contains one of your secrets.")
+        if self._guard().has(topic): raise ValueError("Not sent: that topic contains one of your secrets.")
         rid = secrets.token_hex(5)
         self._new_room(rid, fid, topic)
         first = self.say(rid, f"Let's talk about: {topic}")
@@ -879,7 +892,7 @@ class Verse:
         if not comment: raise ValueError("Say what should be different.")
         sc = self._scrubber().resume(a.get("map") or {})
         clean = sc.scrub(comment)
-        if self._guard().check(clean)[1]: raise ValueError("Not sent: that comment contains one of your secrets.")
+        if self._guard().has(clean): raise ValueError("Not sent: that comment contains one of your secrets.")
         n = a.get("round", 0) + 1
         res = await self.send(a["friend"], {"t": "help_again", "req": req, "round": n, "comment": clean})
         if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take it back.")
@@ -935,7 +948,7 @@ class Verse:
                 "members": sorted([{"id": k, **v} for k, v in self.members.items() if now - v["seen"] < 1800
                                    and k not in self.s["muted"]], key=lambda x: -x["seen"]),
                 "muted": [{"id": k, "name": v} for k, v in self.s["muted"].items()],
-                "invites": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]} for k, v in self.s["pinv"].items()
+                "invites": [{"id": k, "name": v["name"], "color": v["color"], "line": v.get("line", ""), "at": v["at"]} for k, v in self.s["pinv"].items()
                             if k not in self.s["muted"] and v.get("iroh", k) not in self.s["muted_iroh"]]}
 
     async def set_plaza(self, on: bool, talk: bool, per_hour: int) -> str:
@@ -980,8 +993,10 @@ class Verse:
         if frm in self.s["muted"] or iroh in self.s["muted_iroh"]: return
         if not isinstance(body, dict) or body.get("t") not in ("say", "here"): return
         name, color = clean_name(body.get("name")), clean_color(body.get("color"))
-        new = time.time() - self.members.get(frm, {}).get("seen", 0) > 1800
-        self.members[frm] = {"name": name, "color": color, "seen": time.time(), "iroh": iroh, "friend": frm in self.s["friends"]}
+        was = self.members.get(frm, {})
+        new = time.time() - was.get("seen", 0) > 1800
+        line = clean_line(body.get("line")) if body["t"] == "here" else was.get("line", "")      # only "here" says it
+        self.members[frm] = {"name": name, "color": color, "line": line, "seen": time.time(), "iroh": iroh, "friend": frm in self.s["friends"]}
         if body["t"] == "here":
             if new: asyncio.create_task(self._plaza_here(gap=60))   # a newcomer: let them know we're here too
             return
@@ -1067,8 +1082,8 @@ class Verse:
         and the lists on the page can't disagree. Kinds: connect, plaza, help, result."""
         online = {f["id"] for f in v["friends"] if f["online"]}
         def item(kind, i, name, color, at, **more): return {"kind": kind, "id": i, "name": name, "color": color, "at": at, **more}
-        out = [item("connect", r["id"], r["name"], r["color"], r["at"]) for r in v["requests"]]
-        out += [item("plaza", r["id"], r["name"], r["color"], r["at"]) for r in v["plaza"]["invites"]]
+        out = [item("connect", r["id"], r["name"], r["color"], r["at"], line=r["line"]) for r in v["requests"]]
+        out += [item("plaza", r["id"], r["name"], r["color"], r["at"], line=r["line"]) for r in v["plaza"]["invites"]]
         out += [item("help", h["req"], h["from_name"], h["from_color"], h["at"], online=h["from"] in online, room=h["room"], brief=h["brief"], comment=h["comment"],
                      files=h["files"]) for h in v["help"] if h["status"] == "new"]
         out += [item("result", a["req"], a["friend_name"], a["friend_color"], a["at"], online=a["friend"] in online, room=a["room"], brief=a["brief"],
@@ -1083,10 +1098,10 @@ class Verse:
         now = time.time()
         for k, inv in list(self.s["invites"].items()):
             if inv["expires"] < now: self.s["invites"].pop(k)
-        return {"running": self.ws is not None, "id": self.my_id(), "iroh": self.me["id"], "cx": bool(self.me.get("cx")), "name": self.s["name"], "color": self.s["color"],
+        return {"running": self.ws is not None, "id": self.my_id(), "iroh": self.me["id"], "cx": bool(self.me.get("cx")), "name": self.s["name"], "color": self.s["color"], "line": self.s.get("line", ""),
                 "friends": [{"id": k, **v, **self.peers.get(k, {"online": False, "path": "", "rtt_ms": 0, "seen": 0})}
                             for k, v in self.s["friends"].items()],
-                "requests": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]}
+                "requests": [{"id": k, "name": v["name"], "color": v["color"], "line": v.get("line", ""), "at": v["at"]}
                              for k, v in self.s["requests"].items()],
                 "joining": [{"id": k, **v} for k, v in self.s["joining"].items()],
                 "talk": {k: self.talk_of(k) for k in self.s["friends"]},
@@ -1111,9 +1126,16 @@ class Verse:
                                 for k, v in self.s["asks"].items()], key=lambda x: -x["at"]),
                 "invites": len([1 for v in self.s["invites"].values() if not v.get("used")])}
 
-    def set_me(self, name: str, color: str):
+    def set_me(self, name: str, color: str, line: Optional[str] = None):
+        """What others see of this swarm. No `line`: it stays as it is. An empty one is gone, for friends too."""
+        if line is not None:
+            if len(line.strip()) > LINE_MAX: raise ValueError(f"That line is too long: at most {LINE_MAX} characters.")
+            line = clean_line(line)
+            if self._guard().has(line): raise ValueError("Not saved: that line contains one of your secrets.")
+            self.s["line"] = line
         self.s["name"], self.s["color"] = clean_name(name), clean_color(color)
         self._save()
+        asyncio.create_task(self._plaza_here())
         for fid in self.s["friends"]:
             asyncio.create_task(self._quiet_send(fid, self._hi()))
 
@@ -1182,7 +1204,7 @@ class Verse:
         if accept:
             inv = self.s["invites"].get(req["secret"])
             if inv: inv["used"] = True
-            self.s["friends"][rid] = {"iroh": req.get("iroh", rid), "name": req["name"], "color": req["color"], "since": time.time(), "cx": req.get("cx"),
+            self.s["friends"][rid] = {"iroh": req.get("iroh", rid), "name": req["name"], "color": req["color"], "line": req.get("line", ""), "since": time.time(), "cx": req.get("cx"),
                                        "can": req.get("can", [])}
             self._save(); await self._sync_friends()
             await self._quiet_send(rid, self._hi("accepted"))

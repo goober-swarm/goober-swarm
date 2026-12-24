@@ -420,6 +420,7 @@ class Doing(unittest.IsolatedAsyncioTestCase):
 
 class P_Guard:
     def check(self, text): return text, False
+    def has(self, text): return False
 
 
 class QR(unittest.TestCase):

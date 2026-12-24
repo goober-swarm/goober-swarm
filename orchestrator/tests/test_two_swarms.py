@@ -497,6 +497,89 @@ class TestSendBack(HelpInRooms):
         self.assertEqual(self.bob.s["help"][req]["status"], "done")
 
 
+class TestLoginFiles(HelpInRooms):
+    async def test_a_login_never_leaves_in_plain(self):
+        """The tools' login files hold secrets too, not only the saved keys."""
+        login = "plainlogintoken42"
+        with mock.patch("link.secrets_in_file", lambda _: [login]):
+            with self.assertRaisesRegex(ValueError, "secrets"): await self.ann.verse.start_room(self.b, "Why " + login)
+            await self.finish(req := await self.ask(brief="Fix " + login))
+            self.assertEqual(self.bob.s["help"][req]["brief"], "Fix ‹SECRET_1›")
+            await self.ann.verse.send_back(req, f"{login} is still wrong")
+            self.assertEqual(self.bob.s["help"][req]["comment"], "‹SECRET_1› is still wrong")
+        self.assertNotIn(login, json.dumps([m["body"] for m in self.ann.daemon.sent]))
+
+
+class TestLine(TwoSwarms):
+    """One line a swarm says about itself (#260)."""
+
+    def seen(self): return self.bob.s["friends"][self.bob.id_of(self.ann)].get("line")
+
+    def me(self, line=None): self.ann.verse.set_me("ann", "#123456", line)
+
+    async def test_set_changed_emptied(self):
+        self.me("We  build\nboats")
+        await self.befriend()                                                      # in "accepted"
+        self.assertEqual(self.seen(), "We build boats")
+        self.me("We sell boats")                                                   # in "hi"
+        await until(lambda: self.seen() == "We sell boats")
+        self.me()                                                                  # a new name or colour only
+        self.assertEqual(self.ann.s["line"], "We sell boats")
+        self.me("")
+        await until(lambda: self.seen() == "")
+        self.assertNotIn("line", self.ann.verse._hi())
+        self.assertEqual(self.bob.verse.state()["friends"][0]["line"], "")
+
+    async def test_in_a_connect_request(self):
+        self.bob.verse.set_me("bob", "#123456", "Hello from Bob")
+        await self.bob.verse.join(self.ann.verse.invite())
+        self.assertEqual([x["line"] for x in self.ann.verse.state()["needs"]], ["Hello from Bob"])
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        self.assertEqual(self.ann.verse.state()["friends"][0]["line"], "Hello from Bob")
+
+    async def test_too_long_or_secret(self):
+        self.me("Boats")
+        with self.assertRaisesRegex(ValueError, "too long"): self.me("x" * 121)
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        for secret in ("9876543210jihgfedcba-ks", "sk-abcdefghij0123456789"):
+            with self.assertRaisesRegex(ValueError, "secrets"): self.me("Boats " + secret)
+        self.assertEqual(self.ann.s["line"], "Boats")
+        self.ann.s["line"] = "sk-abcdefghij0123456789"                             # it became a key later
+        self.assertNotIn("line", self.ann.verse._hi())
+
+    async def test_what_others_send_is_cleaned(self):
+        await self.befriend()
+        for sent, kept in (("<img src=x onerror=alert(1)> hi", "img src=x onerror=alert(1) hi"), ("a\u202eb\x00", "ab"), ("x" * 500, "x" * 120), (["no"], ""), (None, "")):
+            await self.bob.verse._on_msg(self.ann.daemon.id, {"t": "hi", "name": "ann", "line": sent}, self.ann.daemon.a)
+            self.assertEqual(self.seen(), kept)
+
+    async def test_a_friend_on_an_older_version(self):
+        self.me("Boats")
+        await self.befriend()
+        await self.bob.verse._on_msg(self.ann.daemon.id, {"t": "hi", "name": "ann"}, self.ann.daemon.a)
+        self.assertEqual(self.seen(), "")
+
+    async def test_the_plaza_only_while_in_it(self):
+        self.me("Boats")
+        said = lambda: [m["body"].get("line") for m in self.ann.daemon.sent_plaza]
+        await self.bob.verse.set_plaza(True, False, 6)
+        await asyncio.sleep(0.05)
+        self.assertEqual(said(), [])
+        await self.ann.verse.set_plaza(True, False, 6)
+        member = lambda: next(iter(self.bob.verse.plaza_view()["members"]), {}).get("line")
+        await until(lambda: member() == "Boats")
+        await self.ann.verse.plaza_say("Hi")
+        await until(lambda: self.bob.s["plaza_msgs"])
+        self.assertEqual(member(), "Boats")
+        self.me("")
+        await until(lambda: member() == "")
+        await self.ann.verse.set_plaza(False, False, 6)
+        n = len(said())
+        self.me("Trains")
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(said()), n)
+
+
 class TestRestart(TwoSwarms):
     async def test_everything_is_still_there(self):
         await self.befriend()

@@ -467,9 +467,9 @@ function needs(v) {
   const away = id => v.friends.some(f => f.id === id && f.online) ? '' : ' · offline now';
   const see = room => room ? `<button class="pill" data-do="show" data-a="#room=${escA(room)}">Open the conversation</button>` : '';
   return [
-    ...v.requests.map(r => ({at:r.at, html:card(r.name, r.color, 'wants to connect with your swarm. They used one of your invite links.', r.at, '', '',
+    ...v.requests.map(r => ({at:r.at, html:card(r.name, r.color, 'wants to connect with your swarm. They used one of your invite links.', r.at, '', line(r),
       btn('Accept', 'verse.accept', r.id, 'go') + btn('Decline', 'verse.decline', r.id))})),
-    ...v.invites.map(r => ({at:r.at, html:card(r.name, r.color, 'invites you to connect. You met in the plaza.', r.at, '', '',
+    ...v.invites.map(r => ({at:r.at, html:card(r.name, r.color, 'invites you to connect. You met in the plaza.', r.at, '', line(r),
       btn('Accept', 'invite.accept', r.id, 'go') + btn('Decline', 'invite.decline', r.id))})),
     ...v.help.filter(h => h.status === 'new').map(h => ({at:h.at, html:card(h.from_name, h.from_color, h.comment ? 'sent your swarm\'s result back with a comment. Does your swarm go on?' : 'asks your swarm for help. Do you take it on?', h.at, away(h.from),
       `${h.comment ? `<p>${esc(h.comment)}</p><p class="hd">They first asked: ${esc(h.brief)}</p>` : `<p>${esc(h.brief)}</p>`}${h.files.length ? `<p class="hd">With ${esc(h.files.join(', '))}</p>` : ''}`, YESNO(h.req) + see(h.room))})),
@@ -477,6 +477,8 @@ function needs(v) {
       `<p>${esc(a.brief)}</p>`, `<button class="pill go" data-do="show" data-a="#result=${escA(a.req)}">See the changes</button>${see(a.room)}`)})),
   ].sort((a, b) => b.at - a.at);
 }
+/** What a swarm says about itself. */
+const line = f => f?.line ? `<p><i>${esc(f.line)}</i></p>` : '';
 const btn = (label, a, b, cls = '') => `<button class="pill ${cls}" data-do="act" data-a="${a}" data-b="${escA(b)}">${label}</button>`;
 const card = (name, color, what, at, more, body, btns) => `<div class="card need" role="group" aria-label="${escA(name)}"><div class="hd">${dot(name, color)}<span><b>${esc(name)}</b> ${what} ${ago(at)}${more}</span></div>${body}<div class="btns">${btns}</div></div>`;
 const status = f => f.online ? 'online' : `offline${f.seen ? ', seen ' + ago(f.seen) + ' ago' : ''}`;
@@ -493,7 +495,7 @@ function renderVerse() {
     title = f ? f.name : 'Not a friend anymore'; sub = f ? status(f) : ''; const open = new Set([...v.help.filter(h => h.status === 'new'), ...v.asks.filter(a => a.status === 'done')].map(x => x.room));
     const work = [...v.help.filter(h => !h.room && h.from === view.id && h.status !== 'new').map(h => ({at:h.at, brief:h.brief, t:`They asked · ${HST[h.status] || h.status}`, go:h.tid ? '#task=' + h.tid : ''})),
                   ...v.asks.filter(a => !a.room && a.friend === view.id).map(a => ({at:a.at, brief:a.brief, t:`You asked · ${HST[a.status] || a.status}`, go:a.result_files.length ? '#result=' + a.req : ''}))].sort((a, b) => b.at - a.at);
-    html = `<h2>Conversations</h2>${rooms.map(r => `<button class="row" data-do="show" data-a="#room=${escA(r.id)}"><span class="tx"><b>${esc(r.topic)}</b><small>${open.has(r.id) ? '<span class="flag">Needs you · </span>' : ''}${r.last ? esc(`${r.last.who}: ${r.last.text}`) : 'No messages yet'}</small></span><small>${ago(r.at)}</small></button>`).join('')
+    html = `${line(f) && `<div class="card">${line(f)}</div>`}<h2>Conversations</h2>${rooms.map(r => `<button class="row" data-do="show" data-a="#room=${escA(r.id)}"><span class="tx"><b>${esc(r.topic)}</b><small>${open.has(r.id) ? '<span class="flag">Needs you · </span>' : ''}${r.last ? esc(`${r.last.who}: ${r.last.text}`) : 'No messages yet'}</small></span><small>${ago(r.at)}</small></button>`).join('')
       || `<div class="empty">No conversations yet. Write a topic below to start one.</div>`}${work.length ? `<h2>Help</h2>${work.map(w => w.go
       ? `<button class="row" data-do="show" data-a="${escA(w.go)}"><span class="tx"><b>${esc(firstLine(w.brief))}</b><small>${esc(w.t)}</small></span></button>`
       : `<div class="row"><span class="tx"><b>${esc(firstLine(w.brief))}</b><small>${esc(w.t)}</small></span></div>`).join('')}` : ''}`;

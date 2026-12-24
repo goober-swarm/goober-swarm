@@ -58,6 +58,9 @@ def _some(d: dict, *names) -> dict:
     return {n: d[n] for n in names if d.get(n) is not None}
 
 
+def _line_of(d: dict) -> dict: return {"line": d["line"]} if d.get("line") else {}
+
+
 def _by(rows: List[dict], key: str, n: int) -> Dict[str, dict]:
     return {str(r[key]): r for r in rows[:n]}
 
@@ -215,10 +218,10 @@ class Devices:
             "runs": {rid: {"tid": r["tid"]} for rid, r in sw.pending_runs.items()},
             "verse": {
                 "running": bool(v["running"]),
-                "friends": {f["id"]: {**_some(f, "name", "color"), "online": bool(f.get("online")),
+                "friends": {f["id"]: {**_some(f, "name", "color"), **_line_of(f), "online": bool(f.get("online")),
                                       **({} if f.get("online") else _some(f, "seen"))} for f in v["friends"]},
-                "requests": {r["id"]: _some(r, "name", "color", "at") for r in v["requests"]},
-                "invites": {r["id"]: _some(r, "name", "color", "at") for r in v["plaza"]["invites"]},
+                "requests": {r["id"]: {**_some(r, "name", "color", "at"), **_line_of(r)} for r in v["requests"]},
+                "invites": {r["id"]: {**_some(r, "name", "color", "at"), **_line_of(r)} for r in v["plaza"]["invites"]},
                 "help": {h["req"]: {**_some(h, "room", "from", "from_name", "from_color", "status", "at"),
                                     "brief": str(h["brief"])[:4000], "files": list(h["files"])[:50],
                                     **({"comment": str(h["comment"])[:4000]} if h.get("comment") else {})} for h in v["help"][:20]},

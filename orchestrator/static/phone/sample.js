@@ -66,7 +66,7 @@ function sample() {
     },
     runs:{r1:{tid:'t2'}},
     verse:{running:true,
-      friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
+      friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true, line:'We build weather tools in the evenings.'}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
       requests:{q1:{name:'Noor\'s swarm', color:'#d2a8ff', at:t - 300}}, invites:{},
       help:{h1:{from:'robin', from_name:'Robin\'s swarm', from_color:'#7ee787', room:'c1', brief:'Our date parser fails on leap days. Could your swarm have a look?', files:['dates.py', 'test_dates.py'], status:'new', at:t - 1200}},
       asks:{a1:{friend:'kim', friend_name:'Kim\'s workshop', friend_color:'#ffa657', room:'c2', brief:'Add a test for the greeting function', status:'done', again:true, at:t - 9000, result_files:['greet.py', 'test_greet.py'], summary:'I made the greeting say hello properly, and added a test for it.'}},

@@ -15,6 +15,7 @@ async def _room(v, b): return {"room": await v.start_room(b["friend"], b["topic"
 
 #: The Gooberverse part of main.py: (method, path) -> what it calls on the Verse.
 ROUTES = [
+    ("POST", r"/api/verse/me", lambda v, b: v.set_me(b["name"], b["color"], b["line"])),
     ("POST", r"/api/verse/invite", lambda v, b: {"link": v.invite()}),
     ("POST", r"/api/verse/join", lambda v, b: v.join(b["link"])),
     ("GET", r"/api/verse/rooms/([^/]+)", lambda v, b, i: v.thread(i)),

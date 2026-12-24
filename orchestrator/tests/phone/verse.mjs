@@ -29,9 +29,10 @@ async function waiting(page, n) {
 const tests = {
   async needs_you() {
     const page = await open(); await see(page, 'Do you have an invite from a friend'); await waiting(page, 0); await fits(page, 'first-visit');
+    await page.getByLabel('One line about your swarm').fill('We <b>build</b> boats'); await page.keyboard.press('Tab'); await page.waitForFunction(() => document.getElementById('vline').value === 'We bbuild/b boats');
     await button(page, 'I have an invite').click(); assert.equal(await page.evaluate(() => document.activeElement.id), 'vjoin');
     await button(page, 'Make an invite').click(); await see(page, 'it works once, for 7 days');
-    await step('everything'); await waiting(page, 4); await fits(page, 'needs-you');
+    await step('everything'); await waiting(page, 4); await see(page, 'Boats and trains and'); await fits(page, 'needs-you');
     const wide = await open('/#verse', {width:1200, height:900}); await waiting(wide, 4); await fits(wide, 'needs-you-wide'); await wide.close();
     assert.equal(await page.getByRole('region', {name:/^Needs you/}).getByRole('listitem').count(), 4);
     assert.equal(await page.locator('#vneeds').getByText('Fix the typo').count(), 1);

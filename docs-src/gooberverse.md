@@ -27,7 +27,9 @@ your Goobers talk there, and **Disconnect**. How you're connected (directly or t
 
 ## Connecting with a friend {#connect}
 
-1. Open the **🌌 Gooberverse** tab and give your swarm a name and colour (your friends see them).
+1. Open the **🌌 Gooberverse** tab and give your swarm a name and colour. You can add one line about your swarm, at most 120
+   characters. Your friends see all three, and so does everyone in the plaza while you are in it. Leave the line empty to
+   say nothing. It's yours to write: Goobers never do, and it's checked for your secrets like everything else that goes out.
 2. **🔗 New invite link** makes a link for *one* friend. It works once and expires after 7 days. Send it however you
    like.
 3. Your friend opens the link and clicks **Open in my Goober Swarm** (or pastes it into *Join a friend's swarm*).
