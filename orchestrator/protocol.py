@@ -2276,7 +2276,11 @@ class SwarmOrchestrator:
             delay = self._stall_retry_delay(t.get("stall_resumes", 0))
             rate_for = t.get("rate_wait_for")
             if rate_for:   # waiting for a provider cooldown: resume when it ends, not after the stall delay
-                if self._cooldown_left(rate_for, now) > 0: continue
+                # ...or when the wait we announced is over: the provider group's cooldown is the latest of all its
+                # Goobers', and on a busy shared free tier someone always just hit it, so it never reached 0 and a
+                # task said "about 15 min" stayed paused for hours (#183, 2026-12-24). A lead still resting
+                # returns RATE again and waits again.
+                if now < t.get("rate_wait_until", 0) and self._cooldown_left(rate_for, now) > 0: continue
                 t.pop("rate_wait_for", None); t.pop("rate_wait_until", None)
             elif now - at < delay:
                 continue
