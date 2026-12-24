@@ -70,6 +70,22 @@ class LeadRateWaitTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([m.target for m in h.queued("BLOOP")], ["BLOOP"])
             self.assertEqual(t["stall_resumes"], 1)
 
+    async def test_the_wait_ends_when_announced_even_if_others_in_the_group_still_rest(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            tid, t = self._task(h, cooldown=900)
+            await sw._reroute(P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), t, "returned RATE")
+            self.assertEqual(t["status"], "PAUSED")
+            until = t["rate_wait_until"]
+            for n in ("SPLAT", "ZORP"):   # the rest of the free group keeps hitting the limit
+                h.agents.get(n).cooldown_until = until + 3600
+            sw._group = lambda n: "free"
+            self.assertGreater(sw._cooldown_left("BLOOP", until + 1), 0)
+            await sw._retry_stalled(now=until - 1)
+            self.assertEqual(t["status"], "PAUSED")
+            await sw._retry_stalled(now=until + 1)
+            self.assertEqual(t["status"], "RUNNING")
+
     async def test_without_progress_the_turn_is_rerouted_as_before(self):
         async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
             sw = h.swarm
