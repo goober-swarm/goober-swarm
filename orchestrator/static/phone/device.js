@@ -91,17 +91,17 @@ export class Device {
     return {entries:(await this.room(id, 0)).map(m => ({k:'say', ...m}))};
   }
   result(req) { return this.do('result', {req, changes:true}); }
-  /** A picture comes in pieces, and only when somebody opens it. */
-  async image(src) {
+  /** A picture or video comes in pieces, and only when somebody opens it. `onpart` hears how much is here, from 0 to 1. */
+  async image(src, onpart = () => {}) {
     if (this.pics.has(src)) return this.pics.get(src);
     const parts = []; let from = 0, d;
     do {
       d = await this.do('image', {src, from, size:PIECE});
       const b = Uint8Array.from(atob(d.b64), c => c.charCodeAt(0));
       if (!b.length) break;
-      parts.push(b); from += b.length;
+      parts.push(b); from += b.length; onpart(Math.min(1, from / d.size));
     } while (from < d.size);
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(d.type)) throw new Error('Not a picture.');
+    if (!/^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime))$/.test(d.type)) throw new Error('Not a picture.');
     const url = URL.createObjectURL(new Blob(parts, {type:d.type}));
     this.pics.set(src, url); return url;
   }

@@ -1,6 +1,7 @@
 """Paired devices (#287, #288): who gets in, what a device sees, and what it may do. The daemon and the phone are played
 by the test; swarm, database and Gooberverse are the real ones, in a temporary folder."""
 import asyncio
+import base64
 import json
 import re
 import sys
@@ -358,7 +359,12 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             (w.shots.parent / "out.png").write_text(SECRET); (w.shots / "t/l.png").symlink_to(w.shots.parent / "out.png")
             a, b = [(await p.do("image", src="/shots/t/1.png", **{"from": n, "size": 10 ** 9}))["d"] for n in (0, D.PIECE)]
             self.assertEqual((a["type"], a["size"], len(a["b64"]), b["b64"]), ("image/png", D.PIECE + 5, 349528, "eHh4eHg="))
-            for src in ("/shots/../out.png", "/shots/t/k.txt", "/shots/t/l.png", "/shots//etc/passwd", "/etc/hosts", "/shots/", "/shots/t/2.png", "/shots/\0.png"):
+            (w.shots / "t/v.mp4").write_bytes(b"film"); (w.shots / "t/d.svg").write_text("<svg/>"); (w.shots / "t/d.png").write_bytes(b"drawn")
+            (w.shots / "t/only.svg").write_text("<svg/>")
+            for src, kind, data in (("/shots/t/v.mp4", "video/mp4", b"film"), ("/shots/t/d.svg", "image/png", b"drawn")):
+                d = (await p.do("image", src=src))["d"]
+                self.assertEqual((d["type"], base64.b64decode(d["b64"])), (kind, data))
+            for src in ("/shots/t/only.svg", "/shots/../out.png", "/shots/t/k.txt", "/shots/t/l.png", "/shots//etc/passwd", "/etc/hosts", "/shots/", "/shots/t/2.png", "/shots/\0.png"):
                 self.assertEqual((src, (await p.do("image", src=src))["t"]), (src, "no"))
 
     async def test_a_long_history_comes_in_parts(self):

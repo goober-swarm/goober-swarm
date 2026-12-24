@@ -8,7 +8,7 @@
 //                     and the same id may be sent again without the action running twice
 //   messages(tid, since) → a task's messages newer than `since`
 //   thread(id, most) → the last `most` entries of a conversation: {n, entries, more?}, see Verse.thread in link.py
-//   image(src) → an address an <img> can show                        result(req) → {summary, changes, deleted}
+//   image(src, onpart) → an address for an <img> or <video>       result(req) → {summary, changes, deleted}
 //   attach(tid, file, text)   only with can.attach
 // state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], verse?}
 //
@@ -242,8 +242,13 @@ function kindOf(m, t) {
   return '';                                                      // chatter
 }
 
-const pic = src => conn.can.eager ? `<img loading="lazy" data-src="${escA(src)}" data-do="zoom" alt="Picture from the swarm">`
-  : `<button class="pic" data-do="picture" data-a="${escA(src)}">🖼 Show picture</button>`;
+const VIDEO = /\.(mp4|webm|mov)$/i;
+const pic = src => {
+  const video = VIDEO.test(src);
+  if (!conn.can.eager) return `<button class="pic" data-do="picture" data-a="${escA(src)}">${video ? '▶ Show video' : '🖼 Show picture'}</button>`;
+  return video ? `<video src="${escA(src)}" controls loop muted playsinline preload="metadata"></video>`
+    : `<img loading="lazy" data-src="${escA(src)}" data-do="zoom" alt="Picture from the swarm">`;
+};
 function swarmBubble(m, t) {
   const k = m.kind, lead = m.sender;
   const cls = k === 'ASK' ? 'ask' : FAIL.includes(k) ? 'bad' : k === 'DONE' ? 'ok' : '';
@@ -258,7 +263,7 @@ function swarmBubble(m, t) {
   }
   if (k === 'SHOT') {
     let s; try { s = JSON.parse(m.body); } catch (e) { s = {target:m.body, frames:[]}; }
-    const fr = (s.frames || []).filter(f => !/\.(mp4|webm|mov)$/i.test(f.src));
+    const all = s.frames || [], fr = all.some(f => VIDEO.test(f.src)) ? all.filter(f => VIDEO.test(f.src)) : all;   // the video, without its sheet of frames
     return `<div class="b ${m.sender === 'USER' ? 'me' : 'sw'}">${m.sender === 'USER' ? '' : hd}${s.caption ? md(s.caption) : `<p>${esc(s.target || '')}</p>`}
       <div class="shots">${fr.map(f => pic(f.src)).join('')}</div></div>`;
   }
@@ -616,8 +621,13 @@ const DO = {
   older: () => { room.most = 500; loadRoom(); },
   picture: async (a, b, el) => {
     el.disabled = true; el.textContent = 'Loading…';
-    try { const img = new Image(); img.src = await conn.image(a); img.alt = 'Picture from the swarm'; img.dataset.do = 'zoom'; el.replaceWith(img); }
-    catch (e) { el.disabled = false; el.textContent = '🖼 Didn\'t load. Try again'; }
+    try {
+      const url = await conn.image(a, part => { el.textContent = `Loading… ${Math.round(part * 100)}%`; });
+      const video = VIDEO.test(a), show = document.createElement(video ? 'video' : 'img');
+      if (video) Object.assign(show, {controls:true, loop:true, muted:true, playsInline:true});
+      else { show.alt = 'Picture from the swarm'; show.dataset.do = 'zoom'; }
+      show.src = url; el.replaceWith(show);
+    } catch (e) { el.disabled = false; el.textContent = 'Didn\'t load. Try again'; }
   },
 };
 
