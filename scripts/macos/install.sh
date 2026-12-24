@@ -8,7 +8,7 @@ set -euo pipefail
 main() {
   if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
     echo "[!] This installs Goober Swarm on Macs with Apple silicon (M1 or newer)."
-    echo "    On Linux, use the AppImage: https://goober-swarm.github.io/#download"
+    echo "    On Linux, use the AppImage: https://supernihil.party/sites/goober/#download"
     exit 1
   fi
   if (( $(sw_vers -productVersion | cut -d. -f1) < 15 )); then

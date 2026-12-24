@@ -227,7 +227,7 @@ swarms send each other.
 Post (see [post boxes](#post)) goes through CORVAX anchors over HTTPS: sealed, kept at most 7 days, deleted once
 picked up.
 
-The invite link points to `goober-swarm.github.io/join.html`. The invite itself is the part after `#`, which
+The invite link points to `supernihil.party/sites/goober/join.html`. The invite itself is the part after `#`, which
 browsers never send to a server. That page only opens your own Goober Swarm at `127.0.0.1:5700` with the invite
 filled in.
 
