@@ -116,6 +116,40 @@ class InABrowser(Waiting):
         await self.browse("needs_you", everything=self.everything)
         self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
 
+    async def test_conversation(self):
+        await self.befriend()
+        (self.ann.repo / "boat.py").write_text("print('bota')\n")
+        v, room = self.bob.verse, lambda: next(iter(self.bob.s["rooms"]))
+        async def bob_says():
+            await v.say(room(), "I do")
+            await v._post_room(room(), "Goose", "They float")
+        async def bob_works(): await v.decide_help(next(iter(self.bob.s["help"])), True)
+        async def bob_finishes():
+            (h,) = self.bob.s["help"].values()
+            (Path(h["folder"]) / "boat.py").write_text("print('boat')\n")
+            self.bob.swarm.finish(h["tid"], "DONE", "Fixed it. " + "a_very_long_name_" * 12)
+        async def bob_leaves():
+            await self.bob.offline()
+            self.see_bob(False)
+        async def bob_returns():
+            await self.bob.connect()
+            self.see_bob(True)
+        async def nobody():
+            await bob_leaves()
+            self.cx, self.friend()["cx"] = self.friend()["cx"], None
+        async def bob_is_back():
+            self.friend()["cx"] = self.cx
+            await bob_returns()
+        async def bob_asks(): await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Paint my boat", [], room=room())
+        await self.browse("conversation", bob_says=bob_says, bob_works=bob_works, bob_finishes=bob_finishes, bob_leaves=bob_leaves,
+                          bob_returns=bob_returns, nobody=nobody, bob_is_back=bob_is_back, bob_asks=bob_asks)
+
+    def friend(self): return self.ann.s["friends"][self.ann.id_of(self.bob)]
+
+    def see_bob(self, online):
+        """What Ann's daemon says when Bob comes or goes."""
+        self.ann.daemon.tell(self.ann.daemon.named({"t": "peer", "id": self.bob.daemon.id, "online": online, "path": "direct", "rtt_ms": 1}, self.bob.daemon.id))
+
 
 if __name__ == "__main__":
     unittest.main()

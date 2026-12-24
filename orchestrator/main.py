@@ -421,7 +421,7 @@ class VerseTalkReq(BaseModel):
 
 
 class VerseRoomReq(BaseModel): friend: str; topic: str
-class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = False
+class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = False; room: str = ""; seen: str = ""
 
 
 class VerseDecideReq(BaseModel): accept: bool
@@ -1343,6 +1343,12 @@ async def api_verse_room(req: VerseRoomReq):
     return {"room": await _verse_await(verse.start_room(req.friend, req.topic))}
 
 
+@app.get("/api/verse/rooms/{rid}")
+async def api_verse_thread(rid: str):
+    """A whole conversation: messages, help requests and every step those took, oldest first."""
+    return _verse_call(lambda: verse.thread(rid))
+
+
 @app.post("/api/verse/rooms/{rid}/say")
 async def api_verse_say(rid: str, req: TextReq):
     """Write in a conversation (as a person)."""
@@ -1357,8 +1363,15 @@ async def api_verse_room_close(rid: str):
 @app.post("/api/verse/friends/{fid}/help")
 async def api_verse_ask_help(fid: str, req: VerseHelpReq):
     """Ask a friend's swarm for help: a brief plus files from your active repo (secrets, emails and user names are
-    replaced before sending). They accept or decline; you get the changed files back to review and apply."""
-    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files, req.whole))}
+    replaced before sending). They accept or decline; you get the changed files back to review and apply. room = the
+    conversation it belongs to (without one it gets its own); seen = the value from the preview, so that nothing else is sent."""
+    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files, req.whole, req.room, req.seen))}
+
+
+@app.post("/api/verse/help-preview")
+async def api_verse_help_preview(req: VerseHelpReq):
+    """What a help request would send, with secrets, emails and user names already replaced. Nothing leaves."""
+    return _verse_call(lambda: verse.help_preview(req.brief, req.files, req.whole))
 
 
 @app.post("/api/verse/help/{req_id}")

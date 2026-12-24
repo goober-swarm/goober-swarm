@@ -46,8 +46,9 @@
   .chip { font-size:11.5px; padding:3px 10px; border-radius:20px; background:var(--surface-2); border:1px solid var(--border); color:var(--text-2); white-space:nowrap; }
   a.chip { color:var(--link); text-decoration:none; } a.chip:hover { border-color:var(--link); }
   .vcols { display:grid; grid-template-columns:330px minmax(0,1fr); gap:14px; align-items:start; }
-  @media (max-width:860px) { .vcols { grid-template-columns:1fr; } .vhero { flex-direction:column; align-items:flex-start; } }
-  .vside { display:flex; flex-direction:column; gap:14px; position:sticky; top:8px; }
+  @media (max-width:860px) { .vcols { grid-template-columns:minmax(0,1fr); } .verse.inside .vside { display:none; } .vhero { flex-direction:column; align-items:flex-start; } }
+  .vside { display:flex; flex-direction:column; gap:14px; } @media (min-width:861px) { .vside { position:sticky; top:8px; } }
+  .verse.inside .vhero, #vempty:empty { display:none; }
   .vmain { display:flex; flex-direction:column; gap:14px; min-width:0; }
   .vbox { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 16px; min-width:0; }
   .vbox h4 { margin:0 0 6px; font-size:13.5px; display:flex; align-items:center; gap:6px; } .vbox .row { margin-top:8px; }
@@ -95,7 +96,13 @@
   .hst { font-size:11px; padding:2px 9px; border-radius:10px; background:var(--surface-2); color:var(--muted); font-weight:600; }
   .hst.new, .hst.done { background:#1f6feb33; color:var(--link); } .hst.working, .hst.sent { background:#d2992233; color:var(--warn-text); }
   .hst.applied { background:#3fb95033; color:var(--ok-text); } .hst.declined, .hst.failed, .hst.withheld { background:#f8514922; color:var(--bad-text); }
-  .room summary { cursor:pointer; font-size:12.5px; padding:4px 0; }
+  .vbox [hidden] { display:none !important; } .vmain h3 { margin:8px 0 2px; font-size:16px; overflow-wrap:anywhere; } #vfriend h4, #vask h4 { margin-top:14px; }
+  #vfacts .switch { white-space:normal; } #vfacts .switch input { flex:0 0 30px; min-width:0; } .vlist { list-style:none; margin:0; padding:0; } .prow { display:flex; gap:10px; align-items:center; width:100%; text-align:left; background:none; border-radius:8px; padding:8px 6px; color:var(--text); font-weight:normal; }
+  .prow:hover, .prow[aria-current=true] { background:var(--surface-2); } .prow .who { flex:1; min-width:0; } .prow .who b, .prow .who small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prow small { color:var(--muted); } #vask, .vdet { margin-top:10px; } #vask textarea, #vsay { width:100%; resize:vertical; } #vask { border-top:1px solid var(--border); }
+  .rmsgs.vlog { max-height:56vh; padding:4px; } .vlog .rmsg.ev { max-width:100%; align-self:stretch; border:1px solid var(--border); background:var(--bg); } .vlog .step { align-self:center; font-size:12px; color:var(--muted); text-align:center; overflow-wrap:anywhere; }
+  .rmsg .acts { flex-wrap:wrap; margin-top:6px; } .rmsg .txt { white-space:pre-wrap; } .rmsg.ev { white-space:normal; } .undel { color:var(--bad-text); } .rmsg time, .step time { font-weight:normal; color:var(--muted); font-size:11px; margin-left:6px; }
+  .df { white-space:pre; } .df i { display:block; font-style:normal; min-height:1.3em; } .df .a { background:#3fb95022; } .df .d { background:#f8514922; } .df .h { color:var(--muted); }
   .tabs2 { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; } .tabs2 button { background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
   .tabs2 button.on { background:#1f6feb33; color:var(--link); border-color:var(--accent); }
   .plaza { padding:0; overflow:hidden; }
@@ -378,7 +385,7 @@
   <button id="tab-chat" onclick="selTask = null; showTab('chat')" title="Everything the swarm says, across all tasks"><span class="ti">💬</span> <span class="tl">Activity</span></button>
   <button id="tab-terms" onclick="showTab('terms')"><span class="ti">📟</span> <span class="tl">Goobers</span> <span class="cnt" id="readytab"></span></button>
   <button id="tab-scout" onclick="showTab('scout')"><span class="ti">🧭</span> <span class="tl">Scout</span></button>
-  <button id="tab-verse" onclick="showTab('verse')"><span class="ti">🌌</span> <span class="tl">Gooberverse</span> <span class="cnt" id="versetab" style="display:none"></span></button>
+  <button id="tab-verse" onclick="verseGo('home', '', false)"><span class="ti">🌌</span> <span class="tl">Gooberverse</span> <span class="cnt" id="versetab" style="display:none"></span></button>
 </nav>
 
 <div class="pane" id="pane-tasks"><div class="wrap"><h2 class="sr">Tasks</h2>
@@ -433,7 +440,7 @@
 <div class="pane" id="pane-verse"><div class="verse">
   <section class="vbox" id="vneeds" aria-labelledby="vneedsh">
     <h3 id="vneedsh" tabindex="-1">Needs you <span class="meta" id="vneedsn" role="status"></span></h3>
-    <div id="vneedsl"></div>
+    <ul id="vneedsl"></ul>
   </section>
   <div class="vhero">
     <div class="vbig">🌌</div>
@@ -447,37 +454,48 @@
   <div id="vdown" class="vbox warn" style="display:none"></div>
   <div class="vcols">
     <div class="vside">
-      <div class="vbox"><h4>Your swarm</h4><div class="vme" id="vme"></div></div>
-      <div class="vbox"><h4>Your Gooberverse <span class="meta" id="vcount"></span></h4><div id="vfriends"></div></div>
-      <div class="vbox" id="vconnect"><h4>➕ Connect a swarm</h4>
-        <div class="vsub">An invite link works once, for one swarm, for 7 days. You accept their request before anything is shared.</div>
-        <div class="row" id="vinvbtn"><button onclick="verseInvite()">🔗 New invite link</button></div>
+      <section class="vbox" aria-labelledby="vpeopleh"><h4 id="vpeopleh">People <span class="meta" id="vcount"></span></h4>
+        <div id="vfriends"></div>
+        <div class="vsub" style="margin-top:10px">Invite a friend with a link. It works once, for 7 days, and you accept them before anything is shared.</div>
+        <div class="row"><button onclick="verseInvite()">🔗 New invite link</button></div>
         <div id="vinv"></div>
-        <div class="vsub" id="vjoinlbl" style="margin-top:12px">Got a link from a friend? Paste it here:</div>
+        <div class="vsub" style="margin-top:10px">Got a link from a friend? Paste it here:</div>
         <div class="row"><input id="vjoin" aria-label="Invite link from a friend" placeholder="https://goober-swarm.github.io/join.html#cx.…" onkeydown="if(event.key==='Enter')verseJoin()" />
-          <button onclick="verseJoin()">Join</button></div></div>
+          <button onclick="verseJoin()">Join</button></div></section>
+      <div class="vbox"><h4>Your swarm</h4><div class="vme" id="vme"></div></div>
     </div>
     <div class="vmain">
       <div id="vempty"></div>
-      <div class="vbox" id="vcoop" style="display:none">
-        <div class="tabs2"><button id="vt-help" class="on" onclick="verseMode('help')">🤝 Ask for help</button><button id="vt-talk" onclick="verseMode('talk')">💬 Start a conversation</button>
-          <a class="q" data-doc="gooberverse.html#help" style="margin-left:auto"></a></div>
-        <div id="vm-help">
-          <div class="vsub">Their swarm decides whether to take it on, and does it as its own task. You get the changed files back to review and apply.
-            Secrets, emails and user names are swapped for placeholders before anything leaves.</div>
-          <div class="row"><select id="vhelpf" aria-label="Friend to ask for help" class="vfsel" title="Which friend"></select>
-            <input id="vhfiles" aria-label="Files to send" placeholder="Files from your repo (optional): src/a.py, README.md" />
-            <label class="switch sm" title="Every text file in your active repo (at most 30 files, 150 KB). Never .env, key or credential files, binaries or lockfiles."><input type="checkbox" id="vhwhole" onchange="$('vhfiles').disabled=this.checked"> whole repo</label></div>
-          <textarea id="vhbrief" aria-label="What you need help with" rows="3" placeholder="What do you need? e.g. Add input validation to parse() in src/a.py and a test" style="width:100%;margin-top:8px"></textarea>
-          <div class="row"><button onclick="verseAsk()">Send request</button></div></div>
-        <div id="vm-talk" style="display:none">
-          <div class="vsub">Your Goobers and theirs in one chat. Goobers join on each side that switched <b>Goobers talk</b> on for the other.</div>
-          <div class="row"><select id="vroomf" aria-label="Friend to talk with" class="vfsel" title="Which friend"></select>
-            <input id="vtopic" aria-label="Conversation topic" placeholder="Topic, e.g. how should we test the parser?" onkeydown="if(event.key==='Enter')verseRoom()" />
-            <button onclick="verseRoom()">Start</button></div></div>
-      </div>
-      <div id="vhelp"></div>
-      <div id="vrooms"></div>
+      <div class="vbox" id="vhome"><div class="vsub">Pick a friend under People to talk, or to ask their swarm for help.</div></div>
+      <section class="vbox" id="vfriend" aria-labelledby="vfname" hidden>
+        <button class="mini sec" onclick="verseGo('home')">← People</button>
+        <h3 id="vfname" tabindex="-1"></h3><div class="vsub" id="vfstate"></div>
+        <h4>Conversations</h4><ul class="vlist" id="vfrooms"></ul>
+        <div id="vfacts">
+          <div class="row"><input id="vtopic" aria-label="Topic of a new conversation" placeholder="Topic, e.g. how should we test the parser?" maxlength="200" onkeydown="if(event.key==='Enter')verseRoom()" />
+            <button onclick="verseRoom()">Start a conversation</button></div>
+          <div class="vsub">You can ask for help inside a conversation.</div>
+          <div class="row"><label class="switch sm"><input type="checkbox" id="vftalk" onchange="verseTalk(vview.id, this.checked)"> <span id="vftalkl"></span></label></div>
+          <details class="vdet"><summary>Details</summary><div class="vsub" id="vfdet"></div></details>
+          <div class="row"><button class="sec" onclick="verseRemove(vview.id)">Disconnect</button></div></div>
+      </section>
+      <section class="vbox" id="vroom" aria-labelledby="vrtopic" hidden>
+        <button class="mini sec" id="vrback" onclick="verseGo('friend', vthread && vthread.friend)"></button>
+        <h3 id="vrtopic" tabindex="-1"></h3><div class="vsub" id="vrstate"></div>
+        <div class="rmsgs vlog" id="vlog" role="log" aria-labelledby="vrtopic" tabindex="0"></div>
+        <div id="vrwrite">
+          <div class="row"><textarea id="vsay" rows="2" aria-label="Message" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();verseSay()}"></textarea>
+            <button onclick="verseSay()">Send</button></div>
+          <div class="row"><button class="sec" id="vaskbtn" aria-expanded="false" aria-controls="vask" onclick="verseAskOpen($('vask').hidden)">🤝 Ask for help</button>
+            <button class="mini sec" onclick="verseCloseRoom()" title="Remove it here, not on their side">Remove conversation</button></div>
+          <div id="vask" hidden><h4>Ask for help about “<span id="vasktopic"></span>” <a class="q" data-doc="gooberverse.html#help"></a></h4>
+            <div class="vsub">Their swarm does it only if they say yes. You get the changed files back, and decide whether to apply them.</div>
+            <textarea id="vhbrief" aria-label="What you need help with" rows="3" placeholder="What do you need? e.g. Add input validation to parse() in src/a.py and a test" oninput="verseUnsee()"></textarea>
+            <div class="row"><input id="vhfiles" aria-label="Files to send" placeholder="Files from your repo (optional): src/a.py, README.md" oninput="verseUnsee()" />
+              <label class="switch sm" title="Every text file in your active repo (at most 30 files, 150 KB). Never .env, key or credential files, binaries or lockfiles."><input type="checkbox" id="vhwhole" onchange="$('vhfiles').disabled=this.checked;verseUnsee()"> whole repo</label></div>
+            <div class="row"><button class="sec" onclick="verseLook()">See what will be sent</button><button class="sec" onclick="verseAskOpen(false)">Cancel</button></div>
+            <div id="vseen" role="status"></div></div></div>
+      </section>
     </div>
   </div>
   <div class="vbox plaza" id="vplaza">
@@ -1023,13 +1041,40 @@ function makeCard(a) {
 
 // ---------- Gooberverse ----------
 const sdot = (name, color, on, sm) => `<span class="sdot${sm ? ' sm' : ''}" style="background:${escA(color || '#8b949e')}">${esc((name || '?').trim()[0] || '?').toUpperCase()}${on === undefined ? '' : `<i class="${on ? 'on' : ''}"></i>`}</span>`;
-let verseKey = '', verseMeKey = '', verseFriends = [], verseSeen = null;
-function verseMode(m) {
-  for (const x of ['help', 'talk']) { $(`vm-${x}`).style.display = x === m ? '' : 'none'; $(`vt-${x}`).classList.toggle('on', x === m); }
+let verseKey = '', verseMeKey = '', verseSeen = null, vnow = null;
+let vview = {k:'home', id:''}, vthread = null, vfetching = false, vlooked = null;      // where we are: home, friend=…, room=…
+const vdraft = {};
+/** Bring the children of box in line with [key, html], and touch only what changed: focus and open parts stay. */
+function patch(box, items, lost) {
+  const old = new Map([...box.children].map(e => [e.dataset.k, e])), had = box.contains(document.activeElement) ? document.activeElement : null;
+  const parts = e => [...e.querySelectorAll('button, summary, input, a')];
+  items.forEach(([k, h], i) => {
+    let e = old.get(k); old.delete(k);
+    if (!e || e._h !== h) {
+      const t = document.createElement('template'); t.innerHTML = h; const n = t.content.firstElementChild; n.dataset.k = k; n._h = h;
+      if (e) {
+        const at = had && e.contains(had) ? parts(e).indexOf(had) : -1;
+        n.querySelectorAll('details').forEach((d, x) => { if (e.querySelectorAll('details')[x]?.open) d.open = true; });
+        e.replaceWith(n); if (at >= 0) parts(n)[at]?.focus();
+      }
+      e = n;
+    }
+    if (box.children[i] !== e) box.insertBefore(e, box.children[i] || null);
+  });
+  old.forEach(e => e.remove());
+  if (had && !document.body.contains(had) && document.activeElement === document.body) lost?.focus();
 }
-function verseWith(fid, mode) {          // the 🤝 / 💬 buttons on a friend: preselect them in the form
-  verseMode(mode); $(mode === 'help' ? 'vhelpf' : 'vroomf').value = fid;
-  $('vcoop').scrollIntoView({behavior: 'smooth', block: 'center'}); setTimeout(() => $(mode === 'help' ? 'vhbrief' : 'vtopic').focus(), 300);
+/** How long ago, filled in apart from the rest, so that a minute passing changes nothing else. */
+const vsince = at => `<span data-ago="${+at || 0}"></span>`;
+const ages = () => document.querySelectorAll('#pane-verse [data-ago]').forEach(e => { const t = ago(+e.dataset.ago) + ' ago'; if (e.textContent !== t) e.textContent = t; });
+const vname = id => ((vnow?.friends || []).find(f => f.id === id) || (vnow?.rooms || []).find(r => r.friend === id) || {}).name || (vnow?.rooms || []).find(r => r.friend === id)?.friend_name || 'A friend';
+function verseGo(k, id = '', focus = true) {
+  if (vview.k === 'room') vdraft[vview.id] = $('vsay').value;
+  if (k !== vview.k || id !== vview.id) { vview = {k, id}; vthread = null; $('vlog').innerHTML = ''; verseAskOpen(false); if (k === 'room') $('vsay').value = vdraft[id] || ''; }
+  showTab('verse');
+  if (vnow) renderView(vnow);
+  if (focus && k !== 'home') { const h = $(k === 'room' ? 'vrtopic' : 'vfname'); h.focus(); h.scrollIntoView({block: 'nearest'}); }
+  if (focus && k === 'home') ($('vfriends').querySelector('button') || $('vjoin')).focus();
 }
 function renderVerse(v) {
   if (!v) return;
@@ -1048,121 +1093,129 @@ function renderVerse(v) {
       ${v.running ? '<span class="tag ok">● link running</span>' : '<span class="tag">○ link down</span>'}
       ${v.cx ? '<span class="tag post" title="Friends can leave you post while your swarm is off: it waits up to 7 days in your CORVAX post box">📮 gets post while off</span>' : ''}</div></div>`;
   }
-  renderNeeds(v); renderCoop(v); renderPlaza(v.plaza);
-  const key = JSON.stringify([v.friends, v.joining, v.talk]);
+  vnow = v; renderNeeds(v); renderView(v); renderPlaza(v.plaza); ages();
+  const key = JSON.stringify(v.friends);
   if (key === verseKey) return;
   verseKey = key;
-  const f = v.friends || []; verseFriends = f;
+  const f = v.friends || [];
   $('vcount').textContent = f.length ? `${f.filter(x => x.online).length} of ${f.length} online` : '';
-  $('vfriends').innerHTML = (f.length ? f.map(x => {
-      const t = v.talk[x.id] || {};
-      const tags = x.online
-        ? `<span class="tag ok">● online</span><span class="tag">${x.path.startsWith('direct') ? '⚡ direct' : '↻ relay'} · ${x.rtt_ms} ms</span>`
-        : `<span class="tag">○ offline${x.seen ? ' · seen ' + ago(x.seen) + ' ago' : ''}</span>`;
-      return `<div class="swarm">${sdot(x.name, x.color, !!x.online)}
-      <div class="who"><b style="color:${escA(x.color)}">${esc(x.name)}</b>
-        <div class="tags">${tags}${x.cx ? '<span class="tag post" title="When they\'re offline, your messages and help requests wait in their post box (up to 7 days)">📮 post</span>' : ''}</div>
-        <label class="switch sm" style="margin-top:5px" title="Your Goobers join conversations with ${escA(x.name)}: at most ${t.per_hour || 20} messages an hour, ${t.rounds || 4} in a row before a person speaks. Free Goobers only, never 🔍 ones.">
-          <input type="checkbox" ${t.on ? 'checked' : ''} onchange="verseTalk('${x.id}', this.checked)"> Goobers talk</label></div>
-      <span class="acts"><button aria-label="Ask ${escA(x.name)} for help" class="icon" onclick="verseWith('${x.id}', 'help')" title="Ask ${escA(x.name)} for help">🤝</button>
-        <button aria-label="Start a conversation with ${escA(x.name)}" class="icon" onclick="verseWith('${x.id}', 'talk')" title="Start a conversation with ${escA(x.name)}">💬</button>
-        <button aria-label="Disconnect" class="icon" onclick="verseRemove('${x.id}', '${escA(x.name)}')" title="Disconnect: they're told, and can't reach you anymore">✕</button></span></div>`;
-    }).join('')
-    : `<div class="vsub" style="padding:6px 0">No swarms yet: your friends show up here once you're connected.</div>`) +
-    (v.joining || []).map(j => `<div class="swarm"><span class="sdot" style="background:#30363d;color:#8b949e">…</span><div class="who"><span class="vsub">Waiting for a swarm to accept your request (sent ${ago(j.at)} ago)</span></div>
-      <span class="acts"><button class="mini sec" onclick="verseCancelJoin('${j.id}')" title="Forget this request">Cancel</button></span></div>`).join('');
   const fresh = verseSeen && f.filter(x => !verseSeen.has(x.id));
   verseSeen = new Set(f.map(x => x.id));
   if (fresh && fresh.length) {                                   // a new friend: say so, and show what to do next
     const x = fresh[0];
-    $('vempty').innerHTML = `<div class="vbox vwelcome"><h4>🎉 You're connected with <span style="color:${escA(x.color)}">${esc(x.name)}</span></h4>
-      <div class="vsub">Your swarms can now help each other and talk. Their status is on the left; ${x.cx ? 'post reaches them even while they\'re offline.' : 'they need v2.7.0 for post while offline.'}</div>
-      <div class="acts"><button onclick="verseWith('${x.id}', 'help')">🤝 Ask them for help</button><button class="sec" onclick="verseWith('${x.id}', 'talk')">💬 Start a conversation</button>
-      <button class="mini sec" onclick="$('vempty').innerHTML=''">Got it</button></div></div>`;
+    $('vempty').innerHTML = `<div class="vbox vwelcome"><h4>🎉 You're connected with ${esc(x.name)}</h4>
+      <div class="vsub">Your swarms can now talk and help each other. ${x.cx ? 'What you send waits for them while they\'re offline.' : 'They need v2.7.0 to get messages while they\'re offline.'}</div>
+      <div class="acts"><button onclick="$('vempty').innerHTML='';verseGo('friend', '${x.id}')">Open their page</button>
+      <button class="sec" onclick="$('vempty').innerHTML=''">Got it</button></div></div>`;
     return;
   }
   if (f.length && $('vempty').querySelector('.vwelcome')) return;  // keep the welcome until dismissed
   $('vempty').innerHTML = '';
 }
-let needsKey = '';
-const openResults = new Set();
 const NEED = {
   connect: x => ['wants to connect with your swarm. They used one of your invite links.', `<button onclick="verseDecide('${x.id}', true)">Accept</button><button class="sec" onclick="verseDecide('${x.id}', false)">Decline</button>`],
   plaza: x => ['invites you to connect. You met in the plaza.', `<button onclick="plazaAnswer('${x.id}', true)">Accept</button><button class="sec" onclick="plazaAnswer('${x.id}', false)">Decline</button>`],
-  help: x => ['asks your swarm for help. Do you take it on?', `<button onclick="verseHelp('${x.id}', true)" title="Your swarm does it as a normal task, in its own folder, with your approvals">Yes, my swarm does it</button><button class="sec" onclick="verseHelp('${x.id}', false)">No</button>`],
-  result: x => ['finished what you asked for.', `${x.files.length ? `<button onclick="verseApply('${x.id}')" title="Write these files into your repo">Apply to my repo</button>` : ''}<button class="sec" onclick="verseDismiss('asks', '${x.id}')">Dismiss</button>`],
+  help: x => ['asks your swarm for help. Do you take it on?', `${YESNO(x.id)}<button class="sec" onclick="verseGo('room', '${x.room}')">Open the conversation</button>`],
+  result: x => ['finished what you asked for.', `<button onclick="verseGo('room', '${x.room}');verseShowResult('${x.id}')">See the changes</button>`],
 };
-/** What waits for the owner's answer. Each thing is here and nowhere else on the page. */
+const YESNO = req => `<button onclick="verseHelp('${req}', true)" title="Your swarm does it as a normal task, in its own folder, with your approvals">Yes, my swarm does it</button><button class="sec" onclick="verseHelp('${req}', false)">No</button>`;
+/** What waits for the owner's answer, first on the page. Picking one opens the conversation it belongs to. */
 function renderNeeds(v) {
   const list = v.needs || [], first = !list.length && !(v.friends || []).length && !(v.joining || []).length;
-  const key = JSON.stringify([list, first]);
-  if (key === needsKey) return;
-  needsKey = key;
-  const box = $('vneedsl'), had = box.contains(document.activeElement) ? document.activeElement : null;
-  const at = had && [had.closest('[data-need]')?.dataset.need, [...(had.closest('[data-need]')?.querySelectorAll('button, summary') || [])].indexOf(had)];
   $('vneeds').classList.toggle('hot', !!list.length);
-  $('vneedsn').textContent = list.length ? `${list.length} waiting for your answer` : '';
-  box.innerHTML = first ? `<div class="vfirst"><b>Do you have an invite from a friend, or do you want to make one?</b>
+  const n = list.length ? `${list.length} waiting for your answer` : ''; if ($('vneedsn').textContent !== n) $('vneedsn').textContent = n;
+  patch($('vneedsl'), first ? [['first', `<li class="vfirst"><b>Do you have an invite from a friend, or do you want to make one?</b>
       <div class="acts"><button onclick="$('vjoin').scrollIntoView({block: 'center'}); $('vjoin').focus()">I have an invite</button>
         <button onclick="verseInvite()">Make an invite</button></div><div id="vinv2" style="max-width:560px"></div>
-      <div class="vsub">No friend with a swarm yet? Meet others in the <a style="color:var(--link)" href="#vplaza" onclick="$('vplaza').scrollIntoView();$('pbtn').focus({preventScroll:true});return false">plaza</a>, where everyone can read along.</div></div>`
-    : !list.length ? '<div class="vsub">Nothing is waiting for you.</div>'
-    : `<ul>${list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [], id = x.kind + ':' + x.id;
-        return `<li class="hreq" data-need="${id}"><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
-          <span class="meta">${ago(x.at)} ago${x.online === false ? ' · offline now' : ''}</span></div>
+      <div class="vsub">No friend with a swarm yet? Meet others in the <a style="color:var(--link)" href="#vplaza" onclick="$('vplaza').scrollIntoView();$('pbtn').focus({preventScroll:true});return false">plaza</a>, where everyone can read along.</div></li>`]]
+    : !list.length ? [['none', '<li class="vsub">Nothing is waiting for you.</li>']]
+    : list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [];
+        return [x.kind + x.id, `<li class="hreq" data-need><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
+          <span class="meta">${vsince(x.at)}${x.online === false ? ' · offline now' : ''}</span></div>
         ${x.brief ? `<div class="brief">${esc(x.brief)}</div>` : ''}
         ${x.kind === 'help' && files.length ? `<div class="vsub">Files they sent: ${esc(files.join(', '))}</div>` : ''}
         ${x.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(x.summary)}</div>` : ''}
-        ${x.kind !== 'result' ? '' : files.length ? `<details class="hfile" ${openResults.has(x.id) ? 'open' : ''} ontoggle="openResults[this.open ? 'add' : 'delete']('${x.id}'); if (this.open) verseAskFiles('${x.id}', this)"><summary>See the changes: ${esc(files.join(', '))}</summary><div>loading…</div></details>` : '<div class="vsub">No changed files came back.</div>'}
-        <div class="acts" role="group" aria-label="${escA(x.name)}: your answer">${acts}</div></li>`; }).join('')}</ul>`;
-  if (!had) return;                                              // keep the keyboard's place; if it is gone, go to the top
-  const row = [...box.querySelectorAll('[data-need]')].find(e => e.dataset.need === at[0]);
-  (row?.querySelectorAll('button, summary')[at[1]] || $('vneedsh')).focus();
+        ${x.kind === 'result' ? `<div class="vsub">${files.length ? 'Changed: ' + esc(files.join(', ')) : 'No changed files came back.'}</div>` : ''}
+        <div class="acts" role="group" aria-label="${escA(x.name)}: your answer">${acts}</div></li>`]; }), $('vneedsh'));
 }
-let coopKey = '', roomsKey = '', helpKey = '';
-const openRooms = new Set(), askFiles = {};
-const HST = {sent: '📨 sent', working: '⚙ working on it', declined: '✕ declined', done: '✓ done',
-             failed: "⚠ couldn't finish", withheld: '🛡 withheld (secret found)', applied: '✓ applied'};
-function renderCoop(v) {
-  const f = v.friends || [];
-  $('vcoop').style.display = f.length ? '' : 'none';
-  const fk = JSON.stringify(f.map(x => [x.id, x.name]));
-  if (fk !== coopKey) {
-    coopKey = fk;
-    const opts = f.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-    for (const id of ['vroomf', 'vhelpf']) { const cur = $(id).value; $(id).innerHTML = opts; if (cur) $(id).value = cur; }
-  }
-  const hk = JSON.stringify([v.help, v.asks]);
-  if (hk !== helpKey && !$('vhelp').contains(document.activeElement)) {
-    helpKey = hk;
-    const inc = (v.help || []).filter(h => h.status !== 'new').map(h => `<div class="hreq"><div class="top"><span class="dir">📥 for you</span>
-        ${sdot(h.from_name, h.from_color, undefined, true)}<b>${esc(h.from_name)}</b> asks your swarm <span class="hst ${h.status}">${h.status === 'done' ? '✓ done: sent back' : HST[h.status] || h.status}</span>
-        <span class="meta">${ago(h.at)} ago${h.files.length ? ' · files: ' + esc(h.files.join(', ')) : ''}</span></div>
-        <div class="brief">${esc(h.brief)}</div>
-        <div class="acts">${h.tid ? `<button class="mini sec" onclick="openTask('${h.tid}')">Open task</button>` : ''}
-          ${h.status !== 'working' ? `<button class="mini sec" onclick="verseDismiss('help', '${h.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
-    const out = (v.asks || []).filter(a => a.status !== 'done').map(a => `<div class="hreq"><div class="top"><span class="dir">📤 you asked</span>
-        ${sdot(a.friend_name, a.friend_color, undefined, true)}<b>${esc(a.friend_name)}</b> <span class="hst ${a.status}">${HST[a.status] || a.status}</span>
-        <span class="meta">${ago(a.at)} ago${a.files.length ? ' · sent ' + a.files.length + ' file(s)' : ''}</span></div>
-        <div class="brief">${esc(a.brief)}</div>
-        ${a.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(a.summary)}</div>` : ''}
-        ${a.result_files.length ? `<details class="hfile" ontoggle="if(this.open)verseAskFiles('${a.req}', this)"><summary class="meta" style="cursor:pointer">📄 ${a.result_files.length} file(s) back: ${esc(a.result_files.join(', '))} (show)</summary><div>loading…</div></details>` : ''}
-        <div class="acts" style="margin-top:6px">${!['sent', 'working'].includes(a.status) ? `<button class="mini sec" onclick="verseDismiss('asks', '${a.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
-    $('vhelp').innerHTML = (inc || out) ? `<div class="vbox"><h4>🤝 Help requests</h4>${inc}${out}</div>` : '';
-  }
-  const rk = JSON.stringify(v.rooms);
-  if (rk !== roomsKey && !$('vrooms').contains(document.activeElement)) {
-    roomsKey = rk;
-    $('vrooms').innerHTML = (v.rooms || []).length ? `<div class="vbox"><h4>💬 Conversations</h4>${v.rooms.map(r => `<details class="room" ${openRooms.has(r.id) ? 'open' : ''}
-        ontoggle="this.open ? openRooms.add('${r.id}') : openRooms.delete('${r.id}'); if (this.open) { const m = this.querySelector('.rmsgs'); m.scrollTop = m.scrollHeight; }">
-        <summary><b>${esc(r.topic)}</b> <span class="meta">with ${esc(r.friend_name)} · ${r.msgs.length} messages · ${ago(r.at)} ago${r.writing ? ' · ✍ one of your Goobers is writing' : ''}</span></summary>
-        <div class="rmsgs">${r.msgs.map(m => `<div class="rmsg ${m.side}"><b>${esc(m.who)}${m.side === 'them' ? ' · ' + esc(r.friend_name) : ''}</b>${esc(m.text)}</div>`).join('')}</div>
-        <div class="row"><input id="say-${r.id}" aria-label="Reply in this conversation" placeholder="Say something (a new round: Goobers on both sides may answer again)" onkeydown="if(event.key==='Enter')verseSay('${r.id}')">
-          <button class="mini" onclick="verseSay('${r.id}')">Send</button>
-          <button class="mini sec" onclick="verseCloseRoom('${r.id}')" title="Remove it here (not on their side)">Remove</button></div></details>`).join('')}</div>` : '';
-    document.querySelectorAll('#vrooms details[open] .rmsgs').forEach(m => m.scrollTop = m.scrollHeight);
-  }
+/** People, and the friend or conversation that is open. */
+function renderView(v) {
+  const f = v.friends || [], rooms = v.rooms || [], gone = new Map(rooms.filter(r => !f.some(x => x.id === r.friend)).map(r => [r.friend, r.friend_name]));
+  const here = vview.k === 'room' ? rooms.find(r => r.id === vview.id)?.friend : vview.id;
+  const row = (id, name, dot, sub) => [id, `<button class="prow" onclick="verseGo('friend', '${id}')" ${here === id ? 'aria-current="true"' : ''}>${dot}<span class="who"><b>${esc(name)}</b><small>${sub}</small></span></button>`];
+  const how = id => { const n = rooms.filter(r => r.friend === id).length; return n ? ` · ${n} conversation${n > 1 ? 's' : ''}` : ''; };
+  patch($('vfriends'), [...f.map(x => row(x.id, x.name, sdot(x.name, x.color, !!x.online), (x.online ? '<span class="online">online</span>' : 'offline') + how(x.id))),
+    ...[...gone].map(([id, name]) => row(id, name, sdot(name), 'not connected anymore' + how(id))),
+    ...(v.joining || []).map(j => ['j' + j.id, `<div class="swarm"><div class="who vsub">Waiting for a swarm to accept your request, sent ${vsince(j.at)}</div><button class="mini sec" onclick="verseCancelJoin('${j.id}')">Cancel</button></div>`]),
+    ...(f.length || gone.size || (v.joining || []).length ? [] : [['none', '<div class="vsub">Nobody yet. Your friends show up here once you\'re connected.</div>']])], $('vpeopleh'));
+  $('pane-verse').firstElementChild.classList.toggle('inside', vview.k !== 'home');
+  $('vhome').hidden = vview.k !== 'home' || !f.length; $('vfriend').hidden = vview.k !== 'friend'; $('vroom').hidden = vview.k !== 'room';
+  if (vview.k === 'friend') renderFriend(v, f.find(x => x.id === vview.id), rooms.filter(r => r.friend === vview.id), gone.get(vview.id));
+  if (vview.k === 'room') renderRoom(v, f, rooms.find(r => r.id === vview.id));
+  ages();
 }
+const vsaid = m => !m ? 'Nothing said yet' : `${m.side === 'us' && m.who.startsWith('🧑') ? 'You' : m.who.replace(/^🧑 ?/, '')}: ${m.text.slice(0, 120)}`;
+const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+function renderFriend(v, f, rooms, was) {
+  const open = new Set((v.needs || []).map(x => x.room)), t = (v.talk || {})[vview.id] || {};
+  text('vfname', f ? f.name : was || 'This friend is gone'); text('vfstate', f ? (f.online ? 'Online' : 'Offline. What you send waits for them.') : 'You\'re not connected anymore. You can still read what was said.');
+  patch($('vfrooms'), rooms.length ? rooms.map(r => [r.id, `<li><button class="prow" onclick="verseGo('room', '${r.id}')"><span class="who"><b>${esc(r.topic)}</b><small>${esc(vsaid(r.last))}</small></span><small>${open.has(r.id) ? '<span class="hst new">needs you</span> ' : ''}${vsince(r.at)}</small></button></li>`])
+    : [['none', `<li class="vsub">No conversations yet.${f ? ' Start one with a topic.' : ''}</li>`]], $('vfname'));
+  $('vfacts').hidden = !f; if (!f) return;
+  $('vftalk').checked = !!t.on; text('vftalkl', `My Goobers may talk with them: at most ${t.per_hour || 20} messages an hour, and ${t.rounds || 4} in a row`);
+  const d = [f.online ? `Connected ${f.path.startsWith('direct') ? 'directly' : 'through a relay'}, ${f.rtt_ms} ms there and back` : f.seen ? `Last online ${ago(f.seen)} ago` : 'Not seen since your swarm started',
+    f.cx ? 'Messages wait for them for up to 7 days' : 'Messages can\'t wait for them: they need v2.7.0', 'ID ' + f.id.slice(0, 8)].join('. ');
+  text('vfdet', d);
+}
+const clock = at => { const d = new Date(at * 1000), day = d.toDateString() === new Date().toDateString() ? {} : {day:'numeric', month:'short'}; return `<time datetime="${d.toISOString()}">${d.toLocaleString([], {...day, hour:'2-digit', minute:'2-digit'})}</time>`; };
+/** Whether what we sent got there. */
+const arrived = (e, name) => e.state === 'waits' ? `<div class="vsub">Waits for ${esc(name)}, who is offline</div>` : e.state === 'failed' ? `<div class="vsub undel">Not delivered${e.why ? ': ' + esc(e.why) : ''}</div>` : '';
+const STEP = {
+  us:{working:n => 'You said yes. Your swarm is on it.', declined:n => 'You said no.', done:n => 'Your swarm finished, and the result went back.', failed:n => 'Your swarm couldn\'t finish it.',
+      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.'},
+  them:{working:n => `${n} said yes. Their swarm is on it.`, declined:n => `${n} said no.`, done:n => `${n}'s swarm finished.`, failed:n => `${n}'s swarm couldn't finish it.`,
+      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`},
+};
+/** Who said it: a person, or a Goober and whose it is. */
+function speaker(e, name) {
+  const person = e.who.startsWith('🧑'), n = e.who.replace(/^🧑 ?/, '');
+  if (['🔒', '⚠'].includes(e.who)) return 'Not sent';
+  return e.side === 'us' ? (person ? '🧑 You' : `🤖 ${esc(n)}, your Goober`) : person ? `🧑 ${esc(n)}` : `🤖 ${esc(n)}, a Goober of ${esc(name)}`;
+}
+function entry(e, name) {
+  if (e.k === 'say') return `<div class="rmsg ${e.side}"><b>${speaker(e, name)}${clock(e.at)}</b>${esc(e.text)}${arrived(e, name)}</div>`;
+  if (e.k === 'help') return `<div class="rmsg ev"><b>🤝 ${e.side === 'us' ? `You asked ${esc(name)} for help` : `${esc(name)} asks your swarm for help`}${clock(e.at)}</b><div class="txt">${esc(e.brief)}</div>
+    ${e.files.length ? `<div class="vsub">Files: ${esc(e.files.join(', '))}</div>` : ''}${arrived(e, name)}
+    ${e.side === 'them' && e.status === 'new' ? `<div class="acts">${YESNO(e.req)}</div>` : ''}${e.tid ? `<div class="acts"><button class="mini sec" onclick="openTask('${e.tid}')">Open the task</button></div>` : ''}</div>`;
+  const what = esc((STEP[e.side][e.status] || (() => e.status))(name)), files = e.files || [];
+  if (!e.summary && !files.length && !(e.mine && e.last && e.status === 'done')) return `<div class="step">${what}${clock(e.at)}${arrived(e, name)}</div>`;
+  return `<div class="rmsg ev" ${e.last ? `id="res-${e.req}"` : ''}><b>${what}${clock(e.at)}</b><div class="txt">${esc(e.summary || '')}</div>
+    ${!files.length ? (e.status === 'done' ? '<div class="vsub">No changed files.</div>' : '') : e.mine && e.last ? `<details class="hfile" ontoggle="if(this.open)verseAskFiles('${e.req}', this)"><summary>See the changes: ${esc(files.join(', '))}</summary><div>loading…</div></details>` : `<div class="vsub">Files: ${esc(files.join(', '))}</div>`}
+    ${e.deleted?.length ? `<div class="vsub">${e.mine ? `They deleted ${esc(e.deleted.join(', '))}. Applying doesn't delete it on your side.` : `Your swarm deleted ${esc(e.deleted.join(', '))}.`}</div>` : ''}${arrived(e, name)}
+    ${e.mine && e.last && ['done', 'failed'].includes(e.status) ? `<div class="acts">${e.status === 'done' && files.length ? `<button onclick="verseApply('${e.req}')">Apply to my repo</button>` : ''}<button class="sec" onclick="verseDismiss('asks', '${e.req}')">Dismiss</button></div>` : ''}</div>`;
+}
+function renderRoom(v, friends, r) {
+  const f = r && friends.find(x => x.id === r.friend), name = r ? r.friend_name : '';
+  text('vrtopic', r ? r.topic : 'This conversation is gone'); text('vrback', r ? '← ' + name : '← People');
+  text('vrstate', !r ? '' : (f ? `With ${name}, ${f.online ? 'online' : 'offline'}` : `With ${name}. You're not connected anymore.`) + (r.writing ? '. One of your Goobers is writing…' : ''));
+  $('vrwrite').hidden = !r; $('vsay').disabled = !f; $('vaskbtn').disabled = !f; $('vsay').placeholder = f ? `Write to ${name}. Goobers on both sides may answer.` : ''; text('vasktopic', r ? r.topic : '');
+  if (!r) { patch($('vlog'), []); return; }
+  if (vthread?.id !== r.id || vthread.n !== r.n) loadVerseThread(r.id);
+}
+async function loadVerseThread(rid) {
+  if (vfetching) return;
+  vfetching = true;
+  const d = await fetch(`/api/verse/rooms/${rid}`).then(x => x.ok ? x.json() : null).catch(() => null);
+  vfetching = false;
+  if (vview.k !== 'room' || vview.id !== rid || !d) return;
+  const box = $('vlog'), low = !vthread || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  vthread = d;
+  patch(box, d.entries.map((e, i) => [e.k === 'say' ? 's' + e.at : e.k + e.req + (e.k === 'step' ? e.status + e.at : ''), entry(e, d.friend_name)]), $('vrtopic'));
+  if (vwant) { const w = $('res-' + vwant); vwant = ''; const det = w?.querySelector('details'); if (det) det.open = true; if (w) { w.scrollIntoView({block: 'nearest'}); w.querySelector('summary, button')?.focus(); return; } }
+  if (low) box.scrollTop = box.scrollHeight;
+}
+let vwant = '';
+function verseShowResult(req) { vwant = req; if (vthread) { vthread.n = -1; loadVerseThread(vview.id); } }
 let plazaKey = '', plazaSetKey = '';
 function renderPlaza(p) {
   if (!p) return;
@@ -1196,32 +1249,46 @@ async function plazaInvite(id) { const d = await api(`/api/verse/plaza/invite/${
 async function plazaAnswer(id, accept) { const d = await api(`/api/verse/plaza/invites/${id}`, {accept}); if (d) toast(d.output); plazaKey = ''; }
 async function plazaMute(id, mute) { await api(`/api/verse/plaza/mute/${id}`, {mute}); plazaKey = ''; }
 async function verseTalk(fid, on) { await api(`/api/verse/friends/${fid}/talk`, {on}); verseKey = ''; }
+const vpoke = () => { if (vthread) vthread.n = -1; };
 async function verseRoom() {
   const topic = v('vtopic'); if (!topic) return toast('Give the conversation a topic');
-  const d = await api('/api/verse/rooms', {friend:$('vroomf').value, topic});
-  if (d) { $('vtopic').value = ''; openRooms.add(d.room); roomsKey = ''; }
+  const d = await api('/api/verse/rooms', {friend:vview.id, topic});
+  if (d) { $('vtopic').value = ''; verseGo('room', d.room, false); $('vsay').focus(); }
 }
-async function verseSay(rid) {
-  const el = $(`say-${rid}`), text = el.value.trim(); if (!text) return;
-  el.value = ''; el.blur();
-  await api(`/api/verse/rooms/${rid}/say`, {text}); roomsKey = '';
+async function verseSay() {
+  const el = $('vsay'), rid = vview.id, text = el.value.trim(); if (!text) return;
+  el.value = '';
+  if (!await api(`/api/verse/rooms/${rid}/say`, {text}) && vview.id === rid && !el.value) el.value = text;      // not taken: it's still yours to change
 }
-async function verseCloseRoom(rid) { if (await ask({title: 'Remove this conversation?', text: 'It disappears from your Gooberverse page.', ok: 'Remove', danger: true})) { await api(`/api/verse/rooms/${rid}`, {}, null, 'DELETE'); roomsKey = ''; } }
+async function verseCloseRoom() {
+  if (!await ask({title: 'Remove this conversation?', text: 'What was said and the help requests in it disappear here. Your friend keeps theirs.', ok: 'Remove', danger: true})) return;
+  const back = [...vnow.friends.map(f => f.id), ...vnow.rooms.filter(r => r.id !== vview.id).map(r => r.friend)].find(x => x === vthread?.friend); if (await api(`/api/verse/rooms/${vview.id}`, {}, null, 'DELETE')) verseGo(back ? 'friend' : 'home', back);
+}
+function verseAskOpen(on) { $('vask').hidden = !on; $('vaskbtn').setAttribute('aria-expanded', on); if (on) $('vhbrief').focus(); else { $('vhbrief').value = $('vhfiles').value = ''; $('vhwhole').checked = $('vhfiles').disabled = false; verseUnsee(); } }
+function verseUnsee() { vlooked = null; $('vseen').innerHTML = ''; }
+const vrequest = () => ({brief:$('vhbrief').value.trim(), files:v('vhfiles').split(/[,\s]+/).filter(Boolean), whole:$('vhwhole').checked});
+async function verseLook() {
+  const q = vrequest(); if (!q.brief) return toast('Say what you need help with');
+  const d = await api('/api/verse/help-preview', q); if (!d) return;
+  vlooked = {...q, room:vview.id, seen:d.seen};
+  const files = Object.entries(d.files);
+  $('vseen').innerHTML = `<div class="brief txt" style="margin-top:8px;white-space:pre-wrap">${esc(d.brief)}</div>
+    <div class="vsub">${d.hidden ? `Hidden before it is sent: ${esc(d.hidden)}. Your friend sees a name like ‹SECRET_1› instead.` : 'No secrets, email addresses or user names were found to hide.'} ${files.length ? '' : 'No files are sent.'}</div>
+    ${files.map(([k, t]) => `<details class="hfile"><summary>${esc(k)}</summary><pre>${esc(t)}</pre></details>`).join('')}
+    <div class="row" style="margin-top:8px"><button onclick="verseAsk()">Send to ${esc(vname(vthread?.friend))}</button></div>`;
+}
 async function verseAsk() {
-  const brief = $('vhbrief').value.trim(); if (!brief) return toast('Say what you need help with');
-  const files = v('vhfiles').split(/[,\s]+/).filter(Boolean);
-  const d = await api(`/api/verse/friends/${$('vhelpf').value}/help`, {brief, files, whole:$('vhwhole').checked});
-  if (d) { $('vhbrief').value = ''; $('vhfiles').value = ''; $('vhwhole').checked = false; $('vhfiles').disabled = false; helpKey = ''; }
+  if (!vlooked) return;
+  if (await api(`/api/verse/friends/${vthread.friend}/help`, vlooked)) { verseAskOpen(false); $('vsay').focus(); }
 }
-async function verseHelp(req, accept) { await api(`/api/verse/help/${req}`, {accept}); helpKey = ''; }
-async function verseApply(req) { if (await ask({title: 'Apply their work?', text: 'The files they sent back are written into your repo.', ok: 'Apply'})) { await api(`/api/verse/asks/${req}/apply`, {}); helpKey = ''; } }
-async function verseDismiss(kind, req) { await api(`/api/verse/list/${kind}/${req}`, {}, null, 'DELETE'); helpKey = ''; }
+async function verseHelp(req, accept) { await api(`/api/verse/help/${req}`, {accept}); vpoke(); }
+async function verseApply(req) { if (await ask({title: 'Apply their work?', text: 'The files they sent back are written into your repo.', ok: 'Apply'})) { await api(`/api/verse/asks/${req}/apply`, {}); vpoke(); } }
+async function verseDismiss(kind, req) { await api(`/api/verse/list/${kind}/${req}`, {}, null, 'DELETE'); vpoke(); }
+const diffHtml = t => `<pre class="df">${t.split('\n').map(l => `<i class="${l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : l[0] === '@' ? 'h' : ''}">${esc(l)}</i>`).join('')}</pre>`;
 async function verseAskFiles(req, el) {
-  const d = askFiles[req] || await fetch(`/api/verse/asks/${req}`).then(r => r.json()).catch(() => null);
-  if (!d || !d.result) { el.querySelector('div').textContent = 'The files didn\'t load. Close this and open it again.'; return; }
-  askFiles[req] = d;
-  el.querySelector('div').innerHTML = Object.entries(d.result.files).map(([k, t]) => `<div class="meta" style="margin-top:6px">${esc(k)}</div><pre>${esc(t)}</pre>`).join('')
-    + (d.result.deleted.length ? `<div class="meta">They deleted: ${esc(d.result.deleted.join(', '))} (not deleted here when you apply)</div>` : '');
+  const d = await fetch(`/api/verse/asks/${req}`).then(r => r.json()).catch(() => null), box = el.querySelector('div');
+  if (!d || !d.changes) { box.textContent = 'The changes didn\'t load. Close this and open it again.'; return; }
+  box.innerHTML = Object.entries(d.changes).map(([k, t]) => `<div class="meta" style="margin-top:6px">${esc(k)}</div>${t ? diffHtml(t) : '<div class="vsub">The same as what you have now.</div>'}`).join('');
 }
 async function verseMe() { await api('/api/verse/me', {name:v('vname'), color:$('vcolor').value}, 'Saved'); verseMeKey = ''; }
 async function verseInvite() {
@@ -1242,7 +1309,7 @@ async function verseJoin(link) {
 }
 async function verseCancelJoin(id) { await api(`/api/verse/joining/${id}`, {}, null, 'DELETE'); verseKey = ''; }
 async function verseDecide(id, accept) { await api(`/api/verse/requests/${id}`, {accept}); verseKey = ''; }
-async function verseRemove(id, name) { if (await ask({title: `Disconnect from ${name}?`, text: 'You stop being friends; connecting again needs a new invite.', ok: 'Disconnect', danger: true})) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseKey = ''; } }
+async function verseRemove(id) { const name = vname(id); if (await ask({title: `Disconnect from ${name}?`, text: 'You stop being friends; connecting again needs a new invite.', ok: 'Disconnect', danger: true})) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseGo('home'); } }
 
 // ---------- Goober-dex ----------
 let dexFilt = 'all';
@@ -1610,6 +1677,8 @@ const TAB_HASH = {'#tasks':'tasks', '#chat':'chat', '#terms':'terms', '#goobers'
 function route(h = location.hash) {
   if (h.startsWith('#task=')) { selTask = decodeURIComponent(h.slice(6)); return showTab('chat', true); }
   if (h === '#chat') selTask = null;
+  const verse = h.match(/^#(friend|room)=([a-z0-9]+)$/);
+  if (verse || h === '#verse') { verseGo(verse ? verse[1] : 'home', verse ? verse[2] : '', false); return; }
   showTab(TAB_HASH[h] || 'tasks', true);
 }
 window.addEventListener('popstate', () => route());
@@ -1617,7 +1686,7 @@ function showTab(t, fromRoute) {
   const navTab = t === 'chat' && selTask ? 'tasks' : t;   // #73: an open task is a page of Tasks; Activity is the feed
   ['tasks', 'chat', 'terms', 'scout', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === navTab);
     $(`tab-${x}`).setAttribute('aria-current', x === navTab ? 'page' : 'false'); });
-  const want = t === 'chat' && selTask ? '#task=' + encodeURIComponent(selTask) : '#' + t;
+  const want = t === 'chat' && selTask ? '#task=' + encodeURIComponent(selTask) : t === 'verse' && vview.k !== 'home' ? `#${vview.k}=${vview.id}` : '#' + t;
   if (location.hash !== want) history[fromRoute ? 'replaceState' : 'pushState'](null, '', want);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
