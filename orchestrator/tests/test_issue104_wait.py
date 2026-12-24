@@ -81,6 +81,17 @@ class LeadRateWaitTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("rate_wait_for", t)
             self.assertEqual([m.target for m in h.queued("SPLAT")], ["SPLAT"])
 
+    async def test_a_rate_limit_handoff_is_not_counted_against_the_lead_budget(self):
+        async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+            sw = h.swarm
+            tid, t = self._task(h, steps=1)
+            t["leads"] = ["BLOOP"]
+            await sw._reroute(P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), t, "returned RATE")
+            self.assertEqual(t["leads"], ["BLOOP", "SPLAT"])
+            self.assertEqual(t["rate_handoffs"], 1)
+            await sw._reroute(P.Msg(tid, "ORCHESTRATOR", "SPLAT", "goal", "go on"), t, "returned TIMEOUT")
+            self.assertEqual(t["rate_handoffs"], 1)   # a silent lead still counts
+
     async def test_without_a_known_cooldown_the_turn_is_rerouted(self):
         async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
             sw = h.swarm
