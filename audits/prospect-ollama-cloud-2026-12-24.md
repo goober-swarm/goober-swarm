@@ -27,40 +27,42 @@ No universal permanent free allowance for all cloud models was found in the offi
 
 ## Model evidence
 
-The official cloud model library is dynamic at `https://ollama.com/search?c=cloud`; the fetched index did not enumerate a static list. The official pricing page publishes exact model identifiers and per-million-token rates. Cloud model context lengths and maximum output limits were not published in the pricing/API pages checked; those per-model fields are **Unknown** here and must be read from each model page if needed.
+The official cloud model library is dynamic at `https://ollama.com/search?c=cloud`; the fetched index did not enumerate a static list. A few model IDs also appear in the official cloud models docs (e.g., `gemma4`, `clef`); the full library list is **Unknown**. Cloud model IDs can also be listed via the tags endpoint: `curl https://ollama.com/api/tags` (local: `curl http://localhost:11434/api/tags`). The official pricing page publishes exact model identifiers and per-million-token rates (input, cached input, and output). Cloud model context lengths and maximum output limits were not published in the pricing/API pages checked; those per-model fields are **Unknown** here and must be read from each model page if needed.
 
-| Exact model ID (pricing page) | Input USD / 1M tokens | Output USD / 1M tokens |
-|---|---:|---:|
-| `beam` | $0.125 | $0.40 |
-| `clef` | $0.24 | not listed separately |
-| `clef-2` | $0.24 | not listed separately |
-| `deepseek-v4.1-flash` | $0.30 | $1.20 |
-| `deepseek-v4.1-flash` (Off-Peak) | $0.15 | $0.60 |
-| `deepseek-v4-pro` | $1.32 | $3.96 |
-| `deepseek-v4-pro` (Off-Peak) | $0.66 | $1.98 |
-| `ergo` | $1.10 | $3.30 |
-| `gemma4` | $0.14 | $0.40 |
-| `glm-5.4` | $1.40 | $4.40 |
-| `glm-5.3` | $1.40 | $4.40 |
-| `glm-5.3-flash` | $0.15 | $0.50 |
-| `glm-5.2` | $1.40 | $4.40 |
-| `gpt-oss:120b` | $0.15 | $0.60 |
-| `gpt-oss:20b` | $0.07 | $0.30 |
-| `hy4` | $0.834 | $2.501 |
-| `inkling-2-small` | $0.30 | $1.00 |
-| `kimi-k3.1-pro` | $2.00 | $10.00 |
-| `kimi-k3` | $3.00 | $15.00 |
-| `kimi-k2.7-code` | $0.95 | $4.00 |
-| `kimi-k2.6` | $0.95 | $4.00 |
-| `mimo-v2.6-flash` | $0.14 | $0.28 |
-| `mimo-v2.6-pro` | $0.435 | $0.87 |
-| `minimax-m3.1-flash` | $0.15 | $0.60 |
-| `minimax-m3` | $0.60 | $2.40 |
-| `mistral-large-4` | $0.70 | $2.10 |
-| `muse-spark-open` | $1.25 | $4.25 |
-| `nemotron-3.5-super` | $0.19 | $0.63 |
-| `nemotron-3-super` | $0.015 | $0.60 |
-| `nemotron-3-ultra` | $0.10 | $3.00 |
+| Exact model ID (pricing page) | Input USD / 1M tokens | Cached input USD / 1M tokens | Output USD / 1M tokens |
+|---|---:|---:|---:|
+| `beam` | $0.125 | $0.015 | $0.40 |
+| `clef` | $0.24 | - | - |
+| `clef-2` | $0.24 | - | - |
+| `deepseek-v4.1-flash` | $0.30 | $0.006 | $1.20 |
+| `deepseek-v4.1-flash` (Off-Peak) | $0.15 | $0.003 | $0.60 |
+| `deepseek-v4-pro` | $1.32 | $0.044 | $3.96 |
+| `deepseek-v4-pro` (Off-Peak) | $0.66 | $0.022 | $1.98 |
+| `ergo` | $1.10 | $0.033 | $3.30 |
+| `gemma4` | $0.14 | $0.05 | $0.40 |
+| `glm-5.4` | $1.40 | $0.26 | $4.40 |
+| `glm-5.3` | $1.40 | $0.26 | $4.40 |
+| `glm-5.3-flash` | $0.15 | $0.03 | $0.50 |
+| `glm-5.2` | $1.40 | $0.26 | $4.40 |
+| `gpt-oss:120b` | $0.15 | $0.014 | $0.60 |
+| `gpt-oss:20b` | $0.07 | $0.035 | $0.30 |
+| `hy4` | $0.834 | $0.042 | $2.501 |
+| `inkling-2-small` | $0.30 | $0.03 | $1.00 |
+| `kimi-k3.1-pro` | $2.00 | $0.20 | $10.00 |
+| `kimi-k3` | $3.00 | $0.30 | $15.00 |
+| `kimi-k2.7-code` | $0.95 | $0.19 | $4.00 |
+| `kimi-k2.6` | $0.95 | $0.16 | $4.00 |
+| `mimo-v2.6-flash` | $0.14 | $0.0028 | $0.28 |
+| `mimo-v2.6-pro` | $0.435 | $0.0036 | $0.87 |
+| `minimax-m3.1-flash` | $0.15 | $0.015 | $0.60 |
+| `minimax-m3` | $0.60 | $0.12 | $2.40 |
+| `mistral-large-4` | $0.70 | $0.07 | $2.10 |
+| `muse-spark-open` | $1.25 | $0.15 | $4.25 |
+| `nemotron-3.5-super` | $0.19 | $0.025 | $0.63 |
+| `nemotron-3-super` | $0.015 | $0.015 | $0.60 |
+| `nemotron-3-ultra` | $0.10 | $0.10 | $3.00 |
+
+A `-` in the cached input or output column means the pricing page does not list a separate rate for that column.
 
 - **"Cloud starter models" lead:** Exact starter model IDs and any starter allowance are **Unknown**; no official starter-model tier appears in pricing, cloud docs, or FAQ checked.
 - **Capabilities:** Pricing FAQ says cloud models trained to support tools are tested for tool calling and real agent workflows. The OpenAI-compatibility page mentions web search tool support for `/v1/responses` when available to the account. Per-model vision/reasoning/capability support is **Unknown** here.
@@ -111,6 +113,7 @@ All sources checked on 2026-12-24.
 - Cloud FAQ (ZDR, hosting, accounts): https://docs.ollama.com/cloud/faq
 - Pricing, plans, model rates and concurrency: https://ollama.com/pricing
 - Cloud model library: https://ollama.com/search?c=cloud
+- Cloud models docs (model names, tags endpoint): https://docs.ollama.com/cloud/models
 - Terms of Service (Aug 2026): https://ollama.com/terms
 - Privacy Policy (Mar 2026): https://ollama.com/privacy
 
