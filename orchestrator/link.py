@@ -7,9 +7,9 @@ us is untrusted: it's from another swarm. This module decides:
   - a "knock" with a valid secret becomes a friend request the user accepts or declines;
   - friends: their ID, name and colour; online state and path come from the daemon's presence pings;
   - cooperating, never lending: every swarm's Goobers only ever work for their own owner, on their own accounts.
-    * conversations: two swarms in one chat. Our Goobers take part only if we turned that on for this friend, within
+    * conversations ("room" in the code and in the messages): two swarms in one thread, about one topic. Our Goobers take part only if we turned that on for this friend, within
       an hourly budget and a few replies per round; our swarm writes our Goobers' prompts.
-    * help requests: a friend asks for help (a brief plus files). We accept or decline by hand. Accepted, it is a
+    * help requests: a friend asks for help (a brief plus files), always inside a conversation ("room" in the request). We accept or decline by hand. Accepted, it is a
       normal task of ours in its own folder; the result (files + summary) goes back, and they apply it if they like.
     What leaves us is scrubbed (scrub.Scrubber: secrets, emails, user names become placeholders and come back real)
     and checked for our own secrets (scrub.Guard). Keys and logins never leave a swarm.
@@ -25,9 +25,9 @@ when the address turns up, everything of theirs moves to it at once (`_sid`). Th
 detail ("iroh"): it is what the daemon connects to. The plaza does the same; older swarms there have only an iroh ID.
 
 Messages between swarms: knock / accepted / bye / hi (connecting); say {room, topic, who, text} (conversations);
-help {req, brief, files} (a request) and help_status {req, status, summary?, files?, deleted?} (its progress).
+help {req, room, topic, brief, files} (a request; friends before v2.13 send no room) and help_status {req, status, summary?, files?, deleted?} (its progress).
 """
-import asyncio, json, os, random, re, secrets, shutil, subprocess, time
+import asyncio, difflib, hashlib, json, os, random, re, secrets, shutil, subprocess, time
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -43,6 +43,7 @@ NAME_RE = re.compile(r"[^\w '’.!-]")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 TALK_DEFAULT = {"on": False, "per_hour": 20, "rounds": 4}
 MAX_ROOMS, MAX_MSGS = 30, 200
+FRIEND_ROOMS = 10                          # conversations one friend can make here
 MAX_FILES, MAX_BYTES = 30, 150_000        # per help request / result (a message is at most 256 KiB)
 HELP_PER_DAY = 10                          # requests a friend may send us a day
 # Never sent with "whole repo": key, env and credential files, and generated lockfiles (big, and rebuilt anyway).
@@ -59,6 +60,15 @@ def clean_name(s: str) -> str:
 
 def clean_color(s: str) -> str:
     return s if isinstance(s, str) and COLOR_RE.match(s) else "#58a6ff"
+
+
+def clean_topic(s) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()[:200]
+
+
+def topic_of(brief: str) -> str:
+    """A name for a conversation that begins with a help request."""
+    return clean_topic(next((x for x in brief.splitlines() if x.strip()), ""))[:80] or "Help"
 
 
 CX_ADDR = re.compile(r"[ybndrfg8ejkmcpqxot1uwisza345h769]{52}")
@@ -97,11 +107,31 @@ class Verse:
         except (OSError, ValueError): self.s = {}
         self.s.setdefault("name", "my goober swarm")
         self.s.setdefault("color", "#bc8cff")
-        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said", "muted", "muted_iroh", "pinv", "joining"): self.s.setdefault(k, {})
+        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said", "muted", "muted_iroh", "pinv", "joining", "helped"): self.s.setdefault(k, {})
         self.s.setdefault("plaza_msgs", [])
         self.s["plaza"] = {**PLAZA_DEFAULT, **self.s.get("plaza", {})}
         for box in ("friends", "requests", "joining"):        # before v2.12 the iroh ID was the only ID
             for sid, rec in self.s.setdefault(box, {}).items(): rec.setdefault("iroh", sid)
+        self._adopt()
+
+    def _adopt(self):
+        """Before v2.13 help requests stood outside the conversations. Each gets one of its own, with the request's ID:
+        so it is the same one on both sides, and on every start until it is saved."""
+        for box, who in (("asks", "friend"), ("help", "from")):
+            for req, rec in self.s[box].items():
+                if "log" not in rec:
+                    done = rec["status"] if rec["status"] != "applied" else "done"
+                    res = rec.get("result") or {}
+                    rec["log"] = [{"k": k, "at": rec["at"], **({"summary": res.get("summary", ""), "files": list(res.get("files", {})),
+                                   "deleted": res.get("deleted", [])} if res and k == done else {})}
+                                  for k in dict.fromkeys((done, rec["status"])) if k not in ("sent", "new")]
+                if rec.get("room") not in self.s["rooms"]:
+                    rec["room"] = req
+                    self.s["rooms"].setdefault(req, {"name": rec.get("name", ""), "color": rec.get("color", ""), "friend": rec[who],
+                        "topic": topic_of(Scrubber().scrub(rec["brief"])), "msgs": [], "ours": 0, "at": rec["at"]})
+                if box == "help" and "counted" not in rec:
+                    rec["counted"] = True
+                    self.s["helped"].setdefault(rec[who], []).append(rec["at"])
 
     def _save(self):
         """Whole or not at all: a crash halfway leaves the old file."""
@@ -136,7 +166,7 @@ class Verse:
         """Everything of the swarm `old` is under the ID `new` from now on."""
         keep = self.path.with_name(self.path.name + ".before-corvax-ids")
         if not keep.exists() and self.path.exists(): shutil.copy2(self.path, keep)      # as it was before the first move
-        for box in ("friends", "requests", "joining", "said"):
+        for box in ("friends", "requests", "joining", "said", "helped"):
             if old in self.s[box]:
                 rec = self.s[box].pop(old)
                 self.s[box].setdefault(new, rec)             # never twice: what is there already stays
@@ -236,6 +266,7 @@ class Verse:
                         self.peers[pid] = {"online": bool(m.get("online")), "path": str(m.get("path", ""))[:40],
                                            "rtt_ms": int(m.get("rtt_ms") or 0), "seen": time.time() if m.get("online") else
                                            self.peers.get(pid, {}).get("seen", 0)}
+                        if m.get("online"): self._arrived(pid)
                 elif t == "msg":
                     reply = await self._on_msg(str(m.get("from", "")), m.get("body") or {}, str(m.get("a") or ""))
                     if m.get("ref") is not None:
@@ -366,8 +397,9 @@ class Verse:
     async def start_room(self, fid: str, topic: str, wait: bool = True) -> str:
         """A new conversation. `wait`: until the friend's swarm got the first message, or didn't."""
         if fid not in self.s["friends"]: raise ValueError("No such friend.")
-        topic = re.sub(r"\s+", " ", str(topic)).strip()[:200]
+        topic = clean_topic(topic)
         if not topic: raise ValueError("Give the conversation a topic.")
+        if self._guard().check(topic)[1]: raise ValueError("Not sent: that topic contains one of your secrets.")
         rid = secrets.token_hex(5)
         self._new_room(rid, fid, topic)
         first = self.say(rid, f"Let's talk about: {topic}")
@@ -375,12 +407,82 @@ class Verse:
         else: asyncio.create_task(first)
         return rid
 
-    def _new_room(self, rid: str, fid: str, topic: str):
+    def _requests_in(self, rid: str) -> List[tuple]:
+        """The help requests in a conversation: (box, ID, record)."""
+        return [(box, k, x) for box in ("asks", "help") for k, x in self.s[box].items() if x.get("room") == rid]
+
+    def _is_open(self, box: str, x: dict) -> bool:
+        """Somebody still has to do something about this request."""
+        if box == "help": return x["status"] in ("new", "working")
+        return x["status"] in ("done", "failed") or x["status"] in ("sent", "working") and x["friend"] in self.s["friends"]
+
+    def _new_room(self, rid: str, fid: str, topic: str, theirs: bool = False):
+        """Make room for a conversation by dropping the oldest, with its finished requests. Never one with an open
+        request. `theirs`: a friend's request makes it, so it pushes out that friend's own conversations first."""
         rooms = self.s["rooms"]
-        while len(rooms) >= MAX_ROOMS:
-            rooms.pop(min(rooms, key=lambda k: rooms[k].get("at", 0)))
+        while True:
+            own = [k for k, x in rooms.items() if x["friend"] == fid]
+            full = theirs and len(own) >= FRIEND_ROOMS
+            if not full and len(rooms) < MAX_ROOMS: break
+            idle = [k for k in (own if full else rooms) if not any(self._is_open(box, x) for box, _, x in self._requests_in(k))]
+            if not idle: raise ValueError("Too many conversations with open help requests. Finish one first.")
+            self._drop_room(min(idle, key=lambda k: rooms[k].get("at", 0)))
         rooms[rid] = {**self._who(fid), "friend": fid, "topic": topic, "msgs": [], "ours": 0, "at": time.time()}
         self._save()
+
+    def _drop_room(self, rid: str):
+        for box, req, _ in self._requests_in(rid): self.s[box].pop(req)
+        self.s["rooms"].pop(rid)
+
+    def _touch(self, rid: str, new: bool = True):
+        """Something in this conversation changed: `n` tells the page to fetch it. `new`: something was added."""
+        if r := self.s["rooms"].get(rid):
+            r["n"] = r.get("n", 0) + 1
+            if new: r["at"] = time.time()
+        self._save()
+
+    async def _deliver(self, to: str, body: dict, entry: dict, rid: str):
+        """Send what `entry` in a conversation stands for, and note there when it waits for them or didn't get through."""
+        try:
+            res = await self.send(to, body)
+            if res.get("t") == "refused": raise RuntimeError(res.get("why"))
+            if not res.get("posted"): return
+            entry["state"] = "waits"
+        except Exception as e: entry.update(state="failed", why=str(e)[:200] or "no answer")
+        self._touch(rid, new=False)
+
+    def _arrived(self, fid: str):
+        """A friend is online, so what waited in their post box is with them."""
+        for rid, r in self.s["rooms"].items():
+            if r["friend"] != fid: continue
+            waits = [m for m in r["msgs"] if m.get("state") == "waits"]
+            for _, _, x in self._requests_in(rid): waits += [e for e in (x, *x["log"]) if e.get("state") == "waits"]
+            for e in waits: e.pop("state")
+            if waits: self._touch(rid, new=False)
+
+    def _event(self, x: dict, status: str, **more) -> dict:
+        """A help request goes a step further: note it in its conversation."""
+        x["status"] = status
+        e = {"k": status, "at": time.time(), **more}
+        x.setdefault("log", []).append(e)
+        self._touch(x.get("room", ""))
+        return e
+
+    def thread(self, rid: str) -> dict:
+        """A whole conversation: what was said, and the help requests with every step they took, oldest first."""
+        r = self.s["rooms"].get(rid)
+        if not r: raise ValueError("No such conversation.")
+        out = [{"k": "say", **{k: m[k] for k in ("who", "side", "text", "at", "state", "why") if m.get(k)}} for m in r["msgs"]]
+        for box, req, x in self._requests_in(rid):
+            mine = box == "asks"
+            out.append({"k": "help", "req": req, "side": "us" if mine else "them", "brief": x["brief"], "files": list(x["files"]), "at": x["at"],
+                        "status": x["status"], **({"tid": x["tid"]} if x.get("tid") else {}), **({"state": x["state"]} if x.get("state") else {})})
+            for i, e in enumerate(x["log"]):       # an answer is theirs when the request is ours; applying it is always ours
+                by_us = not mine or e["k"] in ("applied", "dismissed")
+                out.append({**e, "k": "step", "status": e["k"], "req": req, "side": "us" if by_us else "them", "mine": mine,
+                            "last": i == len(x["log"]) - 1})
+        return {"id": rid, "topic": r["topic"], "friend": r["friend"], "friend_name": self._fname(r["friend"], r), "n": r.get("n", 0),
+                "entries": sorted(out, key=lambda e: e["at"])}
 
     async def say(self, rid: str, text: str):
         """A person on our side writes in a conversation: a new round, so both swarms' Goobers may answer again."""
@@ -398,28 +500,24 @@ class Verse:
         if blocked:
             r["msgs"].append({"who": "🔒", "side": "us", "text": f"A message from {who} was not sent: it contained one of "
                               "your secrets (disguised).", "at": time.time()})
-            self._save()
+            self._touch(rid)
             if person: raise ValueError("Not sent: that message contains one of your secrets.")
             return
-        mid = secrets.token_hex(8)
-        r["msgs"] = (r["msgs"] + [{"id": mid, "who": who, "side": "us", "text": clean, "at": time.time()}])[-MAX_MSGS:]
-        r["at"] = time.time()
-        self._save()
-        try:
-            res = await self.send(r["friend"], {"t": "say", "id": mid, "room": rid, "topic": r["topic"], "who": who, "text": clean})
-            if res.get("t") == "refused": raise RuntimeError(res.get("why"))
-        except Exception as e:
-            r["msgs"].append({"who": "⚠", "side": "us", "text": f"Not delivered: {e}", "at": time.time()}); self._save()
+        m = {"id": secrets.token_hex(8), "who": who, "side": "us", "text": clean, "at": time.time()}
+        r["msgs"] = (r["msgs"] + [m])[-MAX_MSGS:]
+        self._touch(rid)
+        await self._deliver(r["friend"], {"t": "say", "id": m["id"], "room": rid, "topic": r["topic"], "who": who, "text": clean}, m, rid)
 
     def _on_say(self, frm: str, body: dict) -> dict:
         rid = str(body.get("room", ""))
         if not re.fullmatch(r"[0-9a-f]{10}", rid): return {"t": "refused", "why": "bad room"}
         r = self.s["rooms"].get(rid)
         if r is None:
-            if sum(1 for x in self.s["rooms"].values() if x["friend"] == frm) >= 10:
+            if sum(1 for k, x in self.s["rooms"].items() if x["friend"] == frm and k not in self.s["asks"] and k not in self.s["help"]) >= FRIEND_ROOMS:
                 return {"t": "refused", "why": "too many open conversations"}
-            topic = re.sub(r"\s+", " ", str(body.get("topic", ""))).strip()[:200] or "a chat"
-            self._new_room(rid, frm, topic)
+            topic = clean_topic(body.get("topic")) or "a chat"
+            try: self._new_room(rid, frm, topic)
+            except ValueError: return {"t": "refused", "why": "too many open conversations"}
             self.log(f"🌌 {self._fname(frm)} started a conversation: {topic}")
             r = self.s["rooms"][rid]
         elif r["friend"] != frm:
@@ -434,8 +532,7 @@ class Verse:
         r["msgs"] = (r["msgs"] + [{"id": mid or None, "who": who, "side": "them", "text": str(body.get("text", ""))[:4000],
                                    "at": time.time()}])[-MAX_MSGS:]
         if mid: r["seen"] = (seen + [mid])[-(MAX_MSGS * 2):]
-        r["at"] = time.time()
-        self._save()
+        self._touch(rid)
         asyncio.create_task(self._maybe_reply(rid))
         return {"t": "ok"}
 
@@ -488,8 +585,10 @@ class Verse:
             self._replying.discard(rid)
 
     def close_room(self, rid: str) -> str:
-        if not self.s["rooms"].pop(rid, None): raise ValueError("No such conversation.")
-        self._save()
+        if rid not in self.s["rooms"]: raise ValueError("No such conversation.")
+        if any(box == "help" and self._is_open(box, x) for box, _, x in self._requests_in(rid)):
+            raise ValueError("Your friend's help request in it is still open: answer it, or let your swarm finish it.")
+        self._drop_room(rid); self._save()
         return "Conversation removed (here only)."
 
     # ---------- help requests ----------
@@ -518,9 +617,8 @@ class Verse:
         if not keep: raise ValueError("No text files in the active repo to send.")
         return keep
 
-    async def ask_help(self, fid: str, brief: str, paths: List[str], whole: bool = False) -> str:
-        """Ask a friend's swarm for help: the brief plus files from our active repo (named, or the whole repo), scrubbed."""
-        if fid not in self.s["friends"]: raise ValueError("No such friend.")
+    def _pack_help(self, brief: str, paths: List[str], whole: bool) -> tuple:
+        """What a help request would send: (scrubber, brief, files). From our active repo: named files, or all of it."""
         brief = str(brief).strip()[:8000]
         if not brief: raise ValueError("Say what you need help with.")
         ws, sc, files, total = self.swarm.ws_main, self._scrubber(), {}, 0
@@ -534,13 +632,33 @@ class Verse:
             total += len(txt.encode())
             if total > MAX_BYTES: raise ValueError(f"Too much: at most {MAX_BYTES // 1000} KB of files.")
             files[sc.scrub(str(f.relative_to(ws.active_repo)))] = sc.scrub(txt)
+        return sc, sc.scrub(brief), files
+
+    @staticmethod
+    def _seen(brief: str, files: dict) -> str: return hashlib.sha256(json.dumps([brief, files]).encode()).hexdigest()
+
+    def help_preview(self, brief: str, paths: List[str], whole: bool = False) -> dict:
+        """Exactly what would leave us, for the owner to look at. `seen` goes back with the request."""
+        sc, brief, files = self._pack_help(brief, paths, whole)
+        return {"brief": brief, "files": files, "hidden": sc.summary(), "seen": self._seen(brief, files)}
+
+    async def ask_help(self, fid: str, brief: str, paths: List[str], whole: bool = False, room: str = "", seen: str = "") -> str:
+        """Ask a friend's swarm for help: the brief plus files from our active repo (named, or the whole repo), scrubbed.
+        `room`: the conversation it belongs to; without one it gets its own. `seen`: what the owner looked at."""
+        if fid not in self.s["friends"]: raise ValueError("No such friend.")
+        if room and self.s["rooms"].get(room, {}).get("friend") != fid: raise ValueError("No such conversation.")
+        sc, clean, files = self._pack_help(brief, paths, whole)
+        if seen and seen != self._seen(clean, files): raise ValueError("The files changed since you looked at them. Look again before you send.")
         req = secrets.token_hex(5)
-        res = await self.send(fid, {"t": "help", "req": req, "brief": sc.scrub(brief), "files": files})
+        topic = self.s["rooms"][room]["topic"] if room else topic_of(clean)
+        res = await self.send(fid, {"t": "help", "req": req, "room": room or req, "topic": topic, "brief": clean, "files": files})
         if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take the request.")
         fid = self._moved.get(fid, fid)         # their address may have turned up meanwhile
-        self.s["asks"][req] = {**self._who(fid), "friend": fid, "brief": brief, "files": list(files), "status": "sent", "at": time.time(),
-                               "map": sc.ph, "repo": str(ws.active_repo)}
-        self._save()
+        if room not in self.s["rooms"]:
+            room = req; self._new_room(room, fid, topic)
+        self.s["asks"][req] = {**self._who(fid), "friend": fid, "room": room, "brief": str(brief).strip()[:8000], "files": list(files), "status": "sent",
+                               "at": time.time(), "log": [], "map": sc.ph, "repo": str(self.swarm.ws_main.active_repo), **({"state": "waits"} if res.get("posted") else {})}
+        self._touch(room)
         hidden = sc.summary()
         return (f"Sent to {self._fname(fid)}" + (" (their swarm is offline: it waits in its post box)" if res.get("posted") else "")
                 + ". They decide whether their swarm takes it on."
@@ -553,16 +671,25 @@ class Verse:
         if existing:
             return ({"t": "ok", "note": "already received"} if existing.get("from") == frm
                     else {"t": "refused", "why": "bad request"})
-        day = [h for h in self.s["help"].values() if h["from"] == frm and time.time() - h["at"] < 86400]
+        day = [x for x in self.s["helped"].get(frm, []) if time.time() - x < 86400]
         if len(day) >= HELP_PER_DAY: return {"t": "refused", "why": f"at most {HELP_PER_DAY} requests a day"}
         files = body.get("files") if isinstance(body.get("files"), dict) else {}
         ok = {}
         for k, v in list(files.items())[:MAX_FILES]:
             k = str(k).replace("\\", "/").lstrip("/")
             if isinstance(v, str) and k and ".." not in k.split("/") and not k.startswith(".git"): ok[k[:200]] = v[:MAX_BYTES]
-        self.s["help"][req] = {**self._who(frm), "from": frm, "brief": str(body.get("brief", ""))[:8000], "files": ok, "status": "new",
-                               "at": time.time()}
-        self._save()
+        brief, room = str(body.get("brief", ""))[:8000], body.get("room")
+        if room is None: room = req                    # a friend on an older version: a conversation of its own
+        if not isinstance(room, str) or not re.fullmatch(r"[0-9a-f]{10}", room): return {"t": "refused", "why": "bad room"}
+        if room in self.s["rooms"]:
+            if self.s["rooms"][room]["friend"] != frm: return {"t": "refused", "why": "not your conversation"}
+        else:
+            try: self._new_room(room, frm, clean_topic(body.get("topic")) or topic_of(brief), theirs=True)
+            except ValueError: return {"t": "refused", "why": "too many open help requests"}
+        self.s["helped"][frm] = day + [time.time()]
+        self.s["help"][req] = {**self._who(frm), "from": frm, "room": room, "brief": brief, "files": ok, "status": "new",
+                               "at": time.time(), "log": [], "counted": True}
+        self._touch(room)
         self.log(f"🌌 {self._fname(frm)} asks your swarm for help: {str(body.get('brief', ''))[:140]} "
                  "(accept or decline in the Gooberverse tab)")
         return {"t": "ok"}
@@ -572,8 +699,7 @@ class Verse:
         if not h or h["status"] != "new": raise ValueError("No such open request.")
         fid = h["from"]
         if not accept:
-            h["status"] = "declined"; self._save()
-            await self._quiet_send(fid, {"t": "help_status", "req": req, "status": "declined"})
+            await self._deliver(fid, {"t": "help_status", "req": req, "status": "declined"}, self._event(h, "declined"), h["room"])
             return "Declined."
         folder = self.swarm.ws_main.root / ".verse" / f"{re.sub(r'[^a-z0-9]', '', self._fname(fid).lower())[:16] or 'friend'}-{req}"
         ws = WorkspaceManager(str(folder))
@@ -588,8 +714,8 @@ class Verse:
                 f"keys or settings, or contact anyone.\n\nTHEIR REQUEST:\n{h['brief']}")
         tid = await self.swarm.submit_task(goal, None, kind="help", root=str(folder), verse_req=req,
                                          verse_from=self._fname(fid))
-        h.update(status="working", tid=tid, folder=str(folder)); self._save()
-        await self._quiet_send(h["from"], {"t": "help_status", "req": req, "status": "working"})
+        h.update(tid=tid, folder=str(folder))
+        await self._deliver(h["from"], {"t": "help_status", "req": req, "status": "working"}, self._event(h, "working"), h["room"])
         return f"Accepted: your swarm is on it (task {tid})."
 
     def _task_done(self, t: dict):
@@ -624,8 +750,8 @@ class Verse:
             body = {"t": "help_status", "req": req, "status": status,
                     "summary": "The result was withheld: it contained something that looks like one of our secrets."}
             self.log(f"🌌 Withheld the result for {self._fname(h['from'])}: it contained one of your secrets (disguised).")
-        h["status"] = status; self._save()
-        await self._quiet_send(h["from"], body)
+        e = self._event(h, status, summary=body["summary"], files=list(body.get("files", {})), deleted=body.get("deleted", []))
+        await self._deliver(h["from"], body, e, h["room"])
 
     def _on_help_status(self, frm: str, body: dict):
         req = str(body.get("req", ""))
@@ -633,7 +759,8 @@ class Verse:
         if not a or a["friend"] != frm: return
         st = str(body.get("status", ""))
         if st not in ("working", "declined", "done", "failed", "withheld"): return
-        a["status"] = st
+        if a["status"] not in ("sent", "working") or a["status"] == st: return      # an old one, or the same one twice
+        more = {}
         if st in ("done", "failed", "withheld"):
             sc = Scrubber(); sc.ph = a.get("map", {})
             files = body.get("files") if isinstance(body.get("files"), dict) else {}
@@ -642,7 +769,8 @@ class Verse:
                                      if isinstance(v, str)},
                            "deleted": [str(x)[:200] for x in (body.get("deleted") or [])[:MAX_FILES]],
                            "skipped": [str(x)[:200] for x in (body.get("skipped") or [])[:MAX_FILES]]}
-        self._save()
+            more = {"summary": a["result"]["summary"], "files": list(a["result"]["files"]), "deleted": a["result"]["deleted"]}
+        self._event(a, st, **more)
         words = {"working": "is working on", "declined": "declined", "done": "finished", "failed": "couldn't finish",
                  "withheld": "couldn't send back"}
         self.log(f"🌌 {self._fname(frm)} {words[st]} your help request: {a['brief'][:100]}"
@@ -651,27 +779,46 @@ class Verse:
     def ask_detail(self, req: str) -> dict:
         a = self.s["asks"].get(req)
         if not a: raise ValueError("No such request.")
-        return {"req": req, **{k: v for k, v in a.items() if k != "map"}}
+        return {"req": req, **{k: v for k, v in a.items() if k != "map"}, "changes": self._changes(a)}
+
+    def _target(self, a: dict) -> WorkspaceManager:
+        """The repo a request came from."""
+        ws = WorkspaceManager(str(self.swarm.ws_main.root))
+        repo = Path(a.get("repo") or ws.active_repo)
+        ws.active_repo = repo if repo.is_dir() and repo.is_relative_to(ws.root) else ws.root
+        return ws
+
+    def _changes(self, a: dict) -> Dict[str, str]:
+        """What applying a result would do to each file, as a diff against what is there now."""
+        ws, out = self._target(a), {}
+        for rel, txt in (a.get("result") or {}).get("files", {}).items():
+            try: f = ws._safe_path(rel); now = f.read_text(encoding="utf-8") if f.is_file() else ""
+            except (OSError, UnicodeDecodeError): now = ""
+            lines = difflib.unified_diff(now.splitlines(), txt.splitlines(), "now", "theirs", n=3, lineterm="")
+            out[rel] = "\n".join(list(lines)[2:])
+        return out
 
     def apply_help(self, req: str) -> str:
         """Write the files a friend's swarm sent back into the repo the request came from (the user clicked Apply)."""
         a = self.s["asks"].get(req)
         if not a or not a.get("result") or a["status"] != "done": raise ValueError("Nothing to apply.")
-        ws = WorkspaceManager(str(self.swarm.ws_main.root))
-        repo = Path(a.get("repo") or ws.active_repo)
-        ws.active_repo = repo if repo.is_dir() and repo.is_relative_to(ws.root) else ws.root
+        ws = self._target(a)
         out = [ws.write_file(rel, txt if txt.endswith("\n") else txt + "\n") for rel, txt in a["result"]["files"].items()]
-        a["status"] = "applied"; a.pop("map", None); self._save()
+        a.pop("map", None); self._event(a, "applied")
         gone = a["result"]["deleted"]
         return (f"Applied {len(out)} file{'s' if len(out) != 1 else ''} to {ws.active_repo.name}."
                 + (f" They also deleted {', '.join(gone)}: not deleted here, do that yourself if you agree." if gone else ""))
 
     def dismiss(self, kind: str, req: str) -> str:
+        """Our own request: we don't use the result, and it stays in its conversation. Anything else is removed."""
         box = self.s["asks" if kind == "asks" else "help"]
         h = box.get(req)
         if not h: raise ValueError("No such request.")
         if kind == "help" and h["status"] == "working": raise ValueError("Your swarm is still working on it.")
-        box.pop(req); self._save()
+        if kind == "asks" and h["status"] in ("done", "failed"):
+            h.pop("map", None); self._event(h, "dismissed")
+            return "Dismissed."
+        box.pop(req); self._touch(h["room"])
         return "Removed."
 
     # ---------- the plaza ----------
@@ -816,9 +963,9 @@ class Verse:
         def item(kind, i, name, color, at, **more): return {"kind": kind, "id": i, "name": name, "color": color, "at": at, **more}
         out = [item("connect", r["id"], r["name"], r["color"], r["at"]) for r in v["requests"]]
         out += [item("plaza", r["id"], r["name"], r["color"], r["at"]) for r in v["plaza"]["invites"]]
-        out += [item("help", h["req"], h["from_name"], h["from_color"], h["at"], online=h["from"] in online, brief=h["brief"],
+        out += [item("help", h["req"], h["from_name"], h["from_color"], h["at"], online=h["from"] in online, room=h["room"], brief=h["brief"],
                      files=h["files"]) for h in v["help"] if h["status"] == "new"]
-        out += [item("result", a["req"], a["friend_name"], a["friend_color"], a["at"], online=a["friend"] in online, brief=a["brief"],
+        out += [item("result", a["req"], a["friend_name"], a["friend_color"], a["at"], online=a["friend"] in online, room=a["room"], brief=a["brief"],
                      files=a["result_files"], summary=a["summary"]) for a in v["asks"] if a["status"] == "done"]
         return sorted(out, key=lambda x: -x["at"])
 
@@ -839,13 +986,14 @@ class Verse:
                 "talk": {k: self.talk_of(k) for k in self.s["friends"]},
                 "plaza": self.plaza_view(),
                 "rooms": sorted([{"id": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "topic": v["topic"],
-                                  "msgs": v["msgs"][-60:], "at": v.get("at", 0), "writing": k in self._replying}
+                                  "count": len(v["msgs"]), "last": v["msgs"][-1] if v["msgs"] else None, "n": v.get("n", 0),
+                                  "at": v.get("at", 0), "writing": k in self._replying}
                                  for k, v in self.s["rooms"].items()], key=lambda x: -x["at"]),
                 "help": sorted([{"req": k, "from": v["from"], "from_name": self._fname(v["from"], v), "from_color": self._fcolor(v["from"], v),
-                                 "friend": v["from"] in self.s["friends"], "brief": v["brief"],
+                                 "friend": v["from"] in self.s["friends"], "room": v.get("room", ""), "brief": v["brief"],
                                  "files": list(v["files"]), "status": v["status"], "tid": v.get("tid"), "at": v["at"]}
                                 for k, v in self.s["help"].items()], key=lambda x: -x["at"]),
-                "asks": sorted([{"req": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "friend_color": self._fcolor(v["friend"], v),
+                "asks": sorted([{"req": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "friend_color": self._fcolor(v["friend"], v), "room": v.get("room", ""),
                                  "brief": v["brief"],
                                  "files": v["files"], "status": v["status"], "at": v["at"],
                                  "result_files": list((v.get("result") or {}).get("files", {})),

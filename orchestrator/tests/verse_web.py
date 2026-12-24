@@ -10,10 +10,21 @@ from urllib.parse import unquote, urlsplit
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 
+async def _room(v, b): return {"room": await v.start_room(b["friend"], b["topic"])}
+
+
 #: The Gooberverse part of main.py: (method, path) -> what it calls on the Verse.
 ROUTES = [
     ("POST", r"/api/verse/invite", lambda v, b: {"link": v.invite()}),
     ("POST", r"/api/verse/join", lambda v, b: v.join(b["link"])),
+    ("GET", r"/api/verse/rooms/([^/]+)", lambda v, b, i: v.thread(i)),
+    ("DELETE", r"/api/verse/rooms/([^/]+)", lambda v, b, i: v.close_room(i)),
+    ("POST", r"/api/verse/rooms", lambda v, b: _room(v, b)),
+    ("POST", r"/api/verse/rooms/([^/]+)/say", lambda v, b, i: v.say(i, b["text"])),
+    ("POST", r"/api/verse/friends/([^/]+)/talk", lambda v, b, i: v.set_talk(i, b["on"], b.get("per_hour", 20), b.get("rounds", 4))),
+    ("DELETE", r"/api/verse/friends/([^/]+)", lambda v, b, i: v.remove(i)),
+    ("POST", r"/api/verse/help-preview", lambda v, b: v.help_preview(b["brief"], b["files"], b["whole"])),
+    ("POST", r"/api/verse/friends/([^/]+)/help", lambda v, b, i: v.ask_help(i, b["brief"], b["files"], b["whole"], b.get("room", ""), b.get("seen", ""))),
     ("POST", r"/api/verse/requests/([^/]+)", lambda v, b, i: v.decide(i, b["accept"])),
     ("POST", r"/api/verse/help/([^/]+)", lambda v, b, i: v.decide_help(i, b["accept"])),
     ("GET", r"/api/verse/asks/([^/]+)", lambda v, b, i: v.ask_detail(i)),
@@ -46,7 +57,7 @@ class Web:
                 self.calls.append((method, path))
                 out = call(self.side.verse, body, *map(unquote, m.groups()))
                 if asyncio.iscoroutine(out): out = await out
-                return {"output": out} if isinstance(out, str) else out
+                return {"output": out} if isinstance(out, str) else out or {}
         return None
 
     async def _one(self, reader, writer):

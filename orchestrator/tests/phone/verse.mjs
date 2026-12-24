@@ -8,7 +8,7 @@ const step = what => fetch(`${base}/test/${what}`, {method:'POST'}).then(r => as
 async function open(path = '/#verse', size = {width:360, height:740}) {
   const page = await (await browser.newContext({viewport:size, reducedMotion:'reduce'})).newPage();
   page.setDefaultTimeout(8000); page.bad = [];
-  page.on('pageerror', e => page.bad.push(e.stack));
+  page.on('pageerror', e => { page.bad.push(e.stack); console.error('PAGE', e.stack); });
   await page.goto(base + path); return page;
 }
 const see = (page, text) => page.getByText(text).first().waitFor();
@@ -34,15 +34,41 @@ const tests = {
     await step('everything'); await waiting(page, 4); await fits(page, 'needs-you');
     const wide = await open('/#verse', {width:1200, height:900}); await waiting(wide, 4); await fits(wide, 'needs-you-wide'); await wide.close();
     assert.equal(await page.getByRole('region', {name:/^Needs you/}).getByRole('listitem').count(), 4);
-    assert.equal(await page.getByText('Fix the typo').count(), 1, 'a result is in one place');
-    assert.equal(await page.getByText('Look at my parser').count(), 1, 'a request is in one place');
-    await page.getByText('See the changes').press('Enter'); await see(page, 'print(\'boat\')'); await fits(page, 'changes');
+    assert.equal(await page.locator('#vneeds').getByText('Fix the typo').count(), 1);
     await button(page, 'Yes, my swarm does it').press('Enter'); await waiting(page, 3);
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'vneedsh', 'the keyboard goes to the list, not to the top of the page');
-    await see(page, 'print(\'boat\')');                                 // what was open stays open
-    await button(page, 'Apply to my repo').click(); await button(page, 'Apply').click(); await waiting(page, 2); await see(page, '✓ applied');
+    assert.ok(await page.evaluate(() => document.getElementById('vneeds').contains(document.activeElement)), 'the keyboard stays in the list');
+    await button(page, 'See the changes').press('Enter'); await see(page, '+print(\'boat\')'); await see(page, '-print(\'bota\')'); await fits(page, 'changes');
+    await button(page, 'Apply to my repo').click(); await button(page, 'Apply').click(); await waiting(page, 2); await see(page, 'You applied the changes');
     await button(page, 'Decline').click(); await waiting(page, 1); await button(page, 'Decline').click(); await waiting(page, 0);
     await see(page, 'Nothing is waiting for you.'); assert.deepEqual(page.bad, []);
+  },
+  async conversation() {
+    const page = await open(); await button(page, /^b ?bob/i).click(); await see(page, 'No conversations yet'); await page.locator('#vfstate').getByText('Online').waitFor(); await fits(page, 'friend');
+    await page.getByLabel('Topic of a new conversation').fill('Boats'); await button(page, 'Start a conversation').click();
+    await see(page, 'Let\'s talk about: Boats'); assert.match(await page.evaluate(() => location.hash), /^#room=[0-9a-f]{10}$/);
+    await page.locator('#vsay').fill('Do you like boats?'); await page.keyboard.press('Enter');
+    await step('bob_says'); await see(page, 'I do'); await see(page, '🧑 You'); await see(page, '🧑 bob'); await see(page, '🤖 Goose, a Goober of bob');
+    // asking for help, with a look at what leaves
+    await button(page, '🤝 Ask for help').click(); await see(page, 'Ask for help about “Boats”');
+    await page.getByLabel('What you need help with').fill('Fix the typo, or mail ann@example.org'); await page.getByLabel('Files to send').fill('boat.py');
+    await button(page, 'See what will be sent').click(); await see(page, 'Hidden before it is sent: 1 email'); await see(page, 'or mail ‹EMAIL_1›'); await fits(page, 'ask');
+    assert.equal(await page.getByText('asked bob for help').count(), 0, 'nothing is sent yet');
+    await button(page, 'Send to bob').click(); await see(page, 'You asked bob for help');
+    await step('bob_works'); await see(page, 'bob said yes'); await step('bob_finishes'); await see(page, 'bob\'s swarm finished');
+    await page.getByText('See the changes: boat.py').click(); await see(page, '+print(\'boat\')'); await fits(page, 'conversation-desktop');
+    await button(page, 'Apply to my repo').click(); await button(page, 'Apply').click(); await see(page, 'You applied the changes');
+    // offline, and not delivered
+    await step('bob_leaves'); await page.locator('#vsay').fill('Are you there?'); await page.keyboard.press('Enter'); await see(page, 'Waits for bob, who is offline');
+    await step('bob_returns'); await gone(page, 'Waits for bob, who is offline');
+    await step('nobody'); await page.locator('#vsay').fill('Hello?'); await page.keyboard.press('Enter'); await see(page, 'Not delivered');
+    await step('bob_is_back'); await step('bob_asks'); await see(page, 'bob asks your swarm for help'); await fits(page, 'asked');
+    await page.locator('#vlog').getByRole('button', {name:'No'}).click(); await see(page, 'You said no.');
+    await page.goBack(); await see(page, 'Start a conversation'); await page.goForward(); await see(page, 'You said no.');
+    await page.reload(); await see(page, 'You said no.');
+    const wide = await open('/' + await page.evaluate(() => location.hash), {width:1200, height:900}); await see(wide, 'You said no.'); await fits(wide, 'conversation-wide'); await wide.close();
+    await page.locator('#vrback').click(); await button(page, 'Disconnect').click(); await page.locator('#askyes').click(); await see(page, 'not connected anymore');
+    await button(page, /not connected anymore/).click(); await button(page, /^Boats/).click(); await see(page, 'I do'); assert.equal(await page.locator('#vsay').isDisabled(), true);
+    await button(page, 'Remove conversation').click(); await button(page, 'Remove').click(); await see(page, 'Nobody yet'); assert.deepEqual(page.bad, []);
   },
 };
 try { await tests[name](); } catch (e) { console.error(e); process.exitCode = 1; }

@@ -224,9 +224,9 @@ class Devices:
                 "asks": {a["req"]: {**_some(a, "friend", "friend_name", "friend_color", "status", "at"), "brief": str(a["brief"])[:4000],
                                     "summary": str(a.get("summary") or "")[:2000], "result_files": list(a["result_files"])[:50]}
                          for a in v["asks"][:20]},
-                "rooms": {r["id"]: {**_some(r, "friend", "friend_name", "topic"), "at": r["at"] or now, "count": len(r["msgs"]),
+                "rooms": {r["id"]: {**_some(r, "friend", "friend_name", "topic"), "at": r["at"] or now, "count": r["count"],
                                     "writing": bool(r["writing"]),
-                                    **({"last": self._line({**r["msgs"][-1], "text": r["msgs"][-1]["text"][:200]})} if r["msgs"] else {})}
+                                    **({"last": self._line({**r["last"], "text": r["last"]["text"][:200]})} if r["last"] else {})}
                           for r in v["rooms"][:40]},
             }}
 

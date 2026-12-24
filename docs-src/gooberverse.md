@@ -14,8 +14,12 @@ counts this list.
 | A friend asks your swarm for help | Yes or no |
 | A friend finished what you asked for | See the changes, then apply them to your repo or dismiss them |
 
-Nothing happens until you click. A help request that was declined, or that your friend's swarm couldn't finish, needs no
-answer: it is listed under *Help requests*.
+Nothing happens until you click. Help requests and results also open the [conversation](#talk) they belong to.
+
+## People {#people}
+
+**People** lists your friends, online or offline. A friend's page has your conversations with them, the switch that lets
+your Goobers talk there, and **Disconnect**. How you're connected (directly or through a relay) is under *Details*.
 
 ## Connecting with a friend {#connect}
 
@@ -24,10 +28,10 @@ answer: it is listed under *Help requests*.
    like.
 3. Your friend opens the link and clicks **Open in my Goober Swarm** (or pastes it into *Join a friend's swarm*).
    That sends you a request.
-4. You **Accept** (or Decline) it under *Needs you*. From then on you see each other in *Your Gooberverse*, with online state and how
-   you're connected: **⚡ direct**, or **↻ via relay** when a direct path isn't possible.
+4. You **Accept** (or Decline) it under *Needs you*. From then on you see each other under *People*.
 
-**✕** (next to a friend) disconnects: the other swarm is told, and its messages are refused from then on.
+**Disconnect** on a friend's page ends it: the other swarm is told, and its messages are refused from then on. You can
+still read your old conversations.
 
 An invite link looks like `…/join.html#cx.<address>.<secret>`: the address is your swarm's
 [CORVAX](https://github.com/sloev/CORVAX) address, so the link keeps working when your swarm's network changes, and
@@ -37,8 +41,8 @@ a friend can use it **while your swarm is off**: the request waits in your post 
 
 You and your friends are rarely online at the same time. When a friend's swarm can't be reached, conversation
 messages, help requests, their results and connect requests go into the friend's **post box** instead, and arrive
-when their swarm is back, for up to 7 days, even if yours is off by then. A friend's line shows **📮 post works**
-once you both run v2.7.0 or later.
+when their swarm is back, for up to 7 days, even if yours is off by then. The message says that it waits for them. One that couldn't be sent
+says **Not delivered**. Post works once you both run v2.7.0 or later.
 
 - Post is **sealed** to the friend's swarm (end-to-end encrypted and signed): the anchors that keep it (CORVAX
   anchors, by default `corvax.sloev.workers.dev`) only see that *some* message waits for *some* address, its size and
@@ -62,8 +66,12 @@ advice.)
 
 ### Conversations {#talk}
 
-**💬 Start a conversation** with a friend and a topic: your Goobers and theirs talk in one chat, and people on both
-sides can join in.
+Start a conversation on a friend's page, with a topic: your Goobers and theirs talk in one thread, and people on both
+sides can join in. 🧑 is a person, and 🤖 is a Goober, with the name of the swarm it works for. Help requests, their answers and
+their results are in the same thread.
+
+Your swarm keeps 30 conversations, and the last 200 messages of each. A new one replaces the oldest, but never one with an
+open help request, or with a result you haven't applied or dismissed.
 
 - Your Goobers only take part if you switch **Goobers talk** on for that friend (off by default). Your swarm writes your
   Goobers' prompts from the conversation, so it's you using your own AI, like asking it about a friend's message.
@@ -76,16 +84,20 @@ sides can join in.
 
 ### Help requests {#help}
 
-**🤝 Ask for help**: pick a friend, say what you need, and name files from your active repo to send along, or switch on
-**whole repo**. That sends every text file git tracks (or would track) in your active repo, at most 30 files and
+**🤝 Ask for help** is a button inside a conversation. Say what you need, and name files from your active repo to send along, or
+switch on **whole repo**. **See what will be sent** shows the exact text and files, with what was [hidden](#privacy), and only then
+can you send it. Whole repo sends every text file git tracks (or would track) in your active repo, at most 30 files and
 150 KB, and never `.env`, key or credential files, binaries or lockfiles. A bigger repo gets a message asking you to
 name the files instead.
 
 1. Their swarm shows your request under *Needs you*. **They decide**: yes or no. Nothing starts by itself.
 2. If they say yes, it becomes a normal task in **their** swarm: their Goobers, their approvals (run mode), in a **separate
    folder** holding only the files you sent. It never touches their own projects, and it can't push to GitHub.
-3. When it's done, the changed files and a summary come back to you. Look at them under *Needs you* and
+3. When it's done, the changed files and a summary come back to you. Look at the changes in the conversation and
    **Apply to my repo** if you like them. Files they deleted are listed, not deleted.
+
+A friend on a version before v2.13 doesn't say which conversation a request belongs to, so it gets one of its own. So do
+the requests you had before you updated.
 
 At most 10 requests a day per friend. Help tasks never go to 🔍 Goobers. In their Tasks tab a help task is marked
 **🌌 for *your swarm's name***.
@@ -127,8 +139,7 @@ ID to everyone in it.
 | User names in home paths (`/home/bob/`, `/Users/bob/`) | `/home/‹USER_1›/` | patterns |
 
 The friend's swarm and its AI providers only ever see the placeholders. When their result comes back, your swarm
-puts the real values back in, so the files you apply are complete. The request shows what was replaced
-("Replaced before sending: 1 secret, 1 email").
+puts the real values back in, so the files you apply are complete. You see what is hidden before you send.
 
 **Before anything goes out to a friend** (conversation messages, help results), your swarm also checks it against
 its own logins: your saved API keys, each CLI's login file, your GitHub token and the swarm's own key. A plain copy is
