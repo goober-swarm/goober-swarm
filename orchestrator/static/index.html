@@ -373,7 +373,7 @@
   <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong class="brandname"><img src="/brand/logo-dark-mark.png" width="28" height="28" alt="" />GOOBER SWARM // UCP-1</strong>
     <a class="credit hide-sm" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-    <a class="docs" href="https://goober-swarm.github.io/docs/" target="_blank" title="Documentation">📖 Docs</a>
+    <a class="docs" href="https://supernihil.party/sites/goober/docs/" target="_blank" title="Documentation">📖 Docs</a>
     <a class="docs" href="/m" title="Simple view for phones: you and the swarm in one conversation">📱 Simple</a>
     <button class="sec" id="ghbtn" onclick="openGit()" title="GitHub sign-in and the repo the swarm works in">🐙 GitHub</button>
     <button class="sec" onclick="openSettings()" title="Who works, review, running commands, remote access, AI clients, password" aria-label="Settings">⚙<span class="hide-sm"> Settings</span></button>
@@ -470,7 +470,7 @@
         <div class="row"><button onclick="verseInvite()">🔗 New invite link</button></div>
         <div id="vinv"></div>
         <div class="vsub" style="margin-top:10px">Got a link from a friend? Paste it here:</div>
-        <div class="row"><input id="vjoin" aria-label="Invite link from a friend" placeholder="https://goober-swarm.github.io/join.html#cx.…" onkeydown="if(event.key==='Enter')verseJoin()" />
+        <div class="row"><input id="vjoin" aria-label="Invite link from a friend" placeholder="https://supernihil.party/sites/goober/join.html#cx.…" onkeydown="if(event.key==='Enter')verseJoin()" />
           <button onclick="verseJoin()">Join</button></div></section>
       <div class="vbox"><h4>Your swarm</h4><div class="vme" id="vme"></div></div>
     </div>
@@ -696,7 +696,7 @@ const v = id => $(id).value.trim();
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const escA = s => esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');  // for values inside attributes
 const terms = {};
-const DOCS = 'https://goober-swarm.github.io/docs/';
+const DOCS = 'https://supernihil.party/sites/goober/docs/';
 const q = (doc, title) => `<a class="q" href="${DOCS}${doc}" target="_blank" rel="noopener" title="${title || 'Open the docs'}" aria-label="Help: ${title || 'open the docs'}" onclick="event.stopPropagation()">?</a>`;
 document.querySelectorAll('a.q[data-doc]').forEach(a => {
   a.href = DOCS + a.dataset.doc; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '?'; a.title = 'Open the docs'; a.setAttribute('aria-label', 'Help: open the docs');
@@ -2705,8 +2705,8 @@ async function tick() {
   }
 }
 const startHash = location.hash;
-if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join.html: someone's invite
-  showTab('verse', true); $('vjoin').value = 'https://goober-swarm.github.io/join.html#' + decodeURIComponent(startHash.slice(6));
+if (startHash.startsWith('#join=')) {   // from supernihil.party/sites/goober/join.html: someone's invite
+  showTab('verse', true); $('vjoin').value = 'https://supernihil.party/sites/goober/join.html#' + decodeURIComponent(startHash.slice(6));
   history.replaceState(null, '', '#verse');
   setTimeout(async () => { if (await ask({title: 'Join this swarm\'s Gooberverse?', text: 'They get a request, and you\'re connected once they accept.', ok: 'Ask to join'})) verseJoin(); }, 600);
 }

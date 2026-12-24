@@ -21,6 +21,7 @@ import ast, html, json, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+HOME = "https://supernihil.party/sites/goober/"          # where people see it; GitHub Pages only publishes it
 SITE = Path(os.environ.get("GOOBER_SITE") or ROOT.parent / "goober-swarm.github.io" / "docs").resolve()
 ORCH, SRC, OUT = ROOT / "orchestrator", ROOT / "docs-src", SITE / "docs"
 REPO = "https://github.com/goober-swarm/goober-swarm"
@@ -415,6 +416,8 @@ def page_html(stem, title, body, tocs, search_json):
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} · Goober Swarm docs</title>
+<link rel="canonical" href="{HOME}docs/{stem}.html">
+<script>if (location.hostname === 'goober-swarm.github.io') location.replace('{HOME}docs/{stem}.html' + location.search + location.hash);</script>
 <link rel="icon" href="../favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="../icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png"><style>{CSS}</style></head>
 <body><div class="layout">
