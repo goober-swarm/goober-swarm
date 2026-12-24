@@ -282,19 +282,21 @@ class Telegram:
                 for i in self._new("requests", reqs):
                     await self.send(f"👋 {reqs[i]['name']} wants to join your Gooberverse (they used one of your invites).",
                                     buttons=[[("Accept", "connect", (i, True)), ("Decline", "connect", (i, False))]])
-                helps = {h["req"]: h for h in v.get("help", []) if h["status"] == "new"}
+                nth = lambda x, n: x["req"] + (f".{n}" if n > 1 else "")      # another round is news too
+                helps = {nth(h, h.get("round", 0) + 1): h for h in v.get("help", []) if h["status"] == "new"}
                 for i in self._new("help", helps):
                     h = helps[i]
                     files = f"\n· files: {', '.join(h['files'][:8])}" if h["files"] else ""
-                    await self.send(f"🤝 {h['from_name']} asks your swarm for help{files}\n\n{_cut(h['brief'], 1500)}",
-                                    buttons=[[("Accept: my swarm does it", "help", (i, True)), ("Decline", "help", (i, False))]])
-                done = {a["req"]: a for a in v.get("asks", []) if a["status"] == "done"}
+                    await self.send(f"🤝 {h['from_name']} {'sent the result back with a comment. Does your swarm go on?' if h.get('comment') else 'asks your swarm for help' + files}"
+                                    f"\n\n{_cut(h.get('comment') or h['brief'], 1500)}",
+                                    buttons=[[("Accept: my swarm does it", "help", (h["req"], True)), ("Decline", "help", (h["req"], False))]])
+                done = {nth(a, a.get("results", 1)): a for a in v.get("asks", []) if a["status"] == "done"}
                 for i in self._new("asks", done):
                     a = done[i]
                     files = a["result_files"]
                     await self.send(f"📬 {a['friend_name']} finished your help request: {_cut(a['brief'], 200)}\n\n{_cut(a.get('summary') or '', 1500)}"
                                     + (f"\n\n{len(files)} file(s) back: {', '.join(files[:8])}" if files else ""),
-                                    buttons=[[("Apply to my repo", "apply", (i,))]] if files else None)
+                                    buttons=[[("Apply to my repo", "apply", (a["req"],))]] if files else None)
                 inv = {i["id"]: i for i in (v.get("plaza") or {}).get("invites", [])}
                 for i in self._new("plaza", inv):
                     await self.send(f"🌍 {inv[i]['name']} invites you into their Gooberverse, from the plaza.",

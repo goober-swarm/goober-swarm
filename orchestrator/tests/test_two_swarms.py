@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -219,9 +220,7 @@ class TestHelp(TwoSwarms):
         self.assertEqual(list(self.bob.s["help"]), list(self.ann.s["asks"]))
 
 
-class TestHelpInConversations(TwoSwarms):
-    """A help request belongs to a conversation, on both sides (#196)."""
-
+class HelpInRooms(TwoSwarms):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         await self.befriend()
@@ -243,6 +242,10 @@ class TestHelpInConversations(TwoSwarms):
 
     def steps(self, side, room=None):
         return [(e["k"], e["side"], e.get("status", e.get("text"))) for e in side.verse.thread(room or self.room)["entries"]]
+
+
+class TestHelpInConversations(HelpInRooms):
+    """A help request belongs to a conversation, on both sides (#196)."""
 
     async def test_ask_accept_result_apply_in_one_thread(self):
         req = await self.ask()
@@ -383,6 +386,115 @@ class TestHelpInConversations(TwoSwarms):
         self.assertEqual(self.steps(self.ann, req), [("help", "us", "done"), ("step", "them", "done")])
         self.ann.verse.apply_help(req)
         self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
+
+
+class TestSendBack(HelpInRooms):
+    """A result goes back with a comment, for another round in the same folder (#259)."""
+
+    async def round(self, req, text, status="DONE"):
+        await until(lambda: self.bob.s["help"][req]["status"] == "new")
+        await self.finish(req, status, text)
+
+    def answers(self, side): return [x[1:] for x in self.steps(side) if x[0] == "step"]
+
+    async def test_two_rounds_then_apply(self):
+        await self.finish(req := await self.ask(brief="Mail ann@example.org"))
+        folder = self.bob.s["help"][req]["folder"]
+        self.assertIn("Sent back to bob", await self.ann.verse.send_back(req, "Use a capital, ann@example.org, and mail eve@example.org"))
+        (need,) = self.bob.verse.state()["needs"]
+        self.assertEqual((need["kind"], need["comment"]), ("help", "Use a capital, ‹EMAIL_1›, and mail ‹EMAIL_2›"))     # the same names as before
+        self.assertEqual(self.ann.verse.state()["needs"], [])
+        with self.assertRaises(ValueError): self.ann.verse.apply_help(req)
+        await self.round(req, "print('Boat')  # ‹EMAIL_2›\n")
+        h = self.bob.s["help"][req]
+        self.assertEqual((h["folder"], h["round"], len(self.bob.s["helped"][self.a])), (folder, 1, 2))
+        goal = self.bob.swarm.tasks[h["tid"]]["goal"]
+        self.assertTrue("Use a capital" in goal and "Mail ‹EMAIL_1›" in goal and "Did it" in goal)
+        self.ann.verse.apply_help(req)
+        self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('Boat')  # eve@example.org\n")
+        self.assertEqual(self.answers(self.ann), [("them", "working"), ("them", "done"), ("us", "back"), ("them", "working"), ("them", "done"), ("us", "applied")])
+        self.assertEqual(self.answers(self.bob), [("us", "working"), ("us", "done"), ("them", "back"), ("us", "working"), ("us", "done")])
+        with self.assertRaises(ValueError): await self.ann.verse.send_back(req, "Once more")
+
+    async def test_nothing_better_keeps_the_last_result(self):
+        self.bob.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        for how in ("no", "FAILED", "withheld"):
+            with self.subTest(how):
+                (self.ann.repo / "boat.py").write_text("print('bota')\n")
+                await self.finish(req := await self.ask())
+                await self.ann.verse.send_back(req, "Hm")
+                if how == "no": await self.bob.verse.decide_help(req, False)
+                else: await self.round(req, "9876543210jihgfedcba-ks\n" if how == "withheld" else "worse", "FAILED" if how == "FAILED" else "DONE")
+                await until(lambda: self.ann.s["asks"][req]["status"] == "done")
+                last = [e for e in self.ann.verse.thread(self.room)["entries"] if e.get("req") == req and e.get("last")]
+                self.assertEqual([(e["status"], e["again"]) for e in last], [("done", True)])
+                await self.ann.verse.send_back(req, "Try once more")                # and the next round still works
+                self.assertEqual(self.bob.s["help"][req]["round"], 2)
+                await self.bob.verse.decide_help(req, False)
+                self.ann.verse.apply_help(req)
+                self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
+
+    async def test_a_failed_one_gets_better(self):
+        await self.finish(req := await self.ask(), "FAILED")
+        await self.ann.verse.send_back(req, "Try the other file")
+        await self.round(req, "print('ok')\n")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+
+    async def test_offline_and_twice(self):
+        await self.finish(req := await self.ask())
+        await self.bob.offline()
+        self.net.duplicate_post = True
+        self.assertIn("post box", await self.ann.verse.send_back(req, "Hm"))
+        self.assertEqual(self.ann.verse.thread(self.room)["entries"][-1]["state"], "waits")
+        await self.bob.connect()
+        await until(lambda: self.bob.s["help"][req]["status"] == "new")
+        await asyncio.sleep(0.05)
+        self.assertEqual([x[1] for x in self.answers(self.bob)].count("back"), 1)
+        self.assertEqual(len(self.bob.s["helped"][self.a]), 2)
+        await self.round(req, "print('Boat')\n")
+        self.assertEqual(self.bob.verse._on_help_again(self.a, {"req": req, "round": 1, "comment": "Hm"})["t"], "ok")
+        self.assertEqual(self.bob.s["help"][req]["status"], "done")
+
+    async def test_a_secret_in_the_comment(self):
+        await self.finish(req := await self.ask())
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        with self.assertRaisesRegex(ValueError, "one of your secrets"): await self.ann.verse.send_back(req, "Use 9876543210jihgfedcba-ks")
+        self.assertEqual((self.ann.s["asks"][req]["status"], self.bob.s["help"][req]["status"]), ("done", "done"))
+        self.ann.verse.apply_help(req)
+
+    async def test_the_folder_is_gone(self):
+        gone = lambda: shutil.rmtree(self.bob.s["help"][req]["folder"])
+        await self.finish(req := await self.ask())
+        await self.ann.verse.send_back(req, "Hm")
+        gone()                                                                     # after the comment came
+        self.assertIn("gone", await self.bob.verse.decide_help(req, True))
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+        self.assertIn("files of this request are gone", self.ann.verse.thread(self.room)["entries"][-1]["why"])
+        with self.assertRaisesRegex(RuntimeError, "gone"): await self.ann.verse.send_back(req, "Hm")      # before it came
+        await self.bob.offline()                                                   # and when it came by post
+        await self.ann.verse.send_back(req, "Hm")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "sent")
+        await self.bob.connect()
+        await until(lambda: self.ann.s["asks"][req]["status"] == "done")
+
+    async def test_an_older_friend(self):
+        await self.finish(req := await self.ask())
+        self.assertTrue(self.ann.verse.state()["asks"][0]["again"])
+        await self.ann.verse._on_msg(self.bob.daemon.id, {"t": "hi", "name": "bob"}, self.bob.daemon.a)
+        ask = self.ann.verse.state()["asks"][0]
+        self.assertEqual((ask["again"], "needs an update" in ask["no_again"]), (False, True))
+        with self.assertRaisesRegex(ValueError, "needs an update"): await self.ann.verse.send_back(req, "Hm")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+
+    async def test_the_daily_limit_and_strangers(self):
+        await self.finish(req := await self.ask())
+        with mock.patch("link.HELP_PER_DAY", 1), self.assertRaisesRegex(RuntimeError, "at most 1"): await self.ann.verse.send_back(req, "Hm")
+        cy, v = "c" * 64, self.bob.verse
+        self.bob.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456"}
+        self.assertEqual(v._on_help_again(cy, {"req": req, "round": 1, "comment": "Hm"})["t"], "refused")
+        for bad in ({"round": 0}, {"round": "1"}, {"round": True}, {"comment": " "}, {"req": "../x"}):
+            self.assertEqual(v._on_help_again(self.a, {"req": req, "round": 1, "comment": "Hm", **bad})["t"], "refused")
+        self.assertEqual(self.bob.s["help"][req]["status"], "done")
 
 
 class TestRestart(TwoSwarms):

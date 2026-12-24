@@ -21,7 +21,7 @@ const ACTIONS = {
   'verse.accept': a => send(`/api/verse/requests/${id(a.id)}`, {accept:true}), 'verse.decline': a => send(`/api/verse/requests/${id(a.id)}`, {accept:false}),
   'invite.accept': a => send(`/api/verse/plaza/invites/${id(a.id)}`, {accept:true}), 'invite.decline': a => send(`/api/verse/plaza/invites/${id(a.id)}`, {accept:false}),
   'help.accept': a => send(`/api/verse/help/${id(a.req)}`, {accept:true}), 'help.decline': a => send(`/api/verse/help/${id(a.req)}`, {accept:false}),
-  'ask.apply': a => send(`/api/verse/asks/${id(a.req)}/apply`, {}), 'ask.dismiss': a => call(`/api/verse/list/asks/${id(a.req)}`, '{}', undefined, 'DELETE'),
+  'ask.apply': a => send(`/api/verse/asks/${id(a.req)}/apply`, {}), 'ask.back': a => send(`/api/verse/asks/${id(a.req)}/back`, {comment:a.comment}), 'ask.dismiss': a => call(`/api/verse/list/asks/${id(a.req)}`, '{}', undefined, 'DELETE'),
   'room.start': a => send('/api/verse/rooms', {friend:a.friend, topic:a.topic}), 'room.say': a => send(`/api/verse/rooms/${id(a.id)}/say`, {text:a.text}),
   'run.allow': a => send(`/api/runs/${id(a.rid)}`, {decision:'allow', pattern:''}),
   'run.deny': a => send(`/api/runs/${id(a.rid)}`, {decision:'deny', pattern:''}),

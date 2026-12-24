@@ -425,6 +425,7 @@ class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = 
 
 
 class VerseDecideReq(BaseModel): accept: bool
+class VerseBackReq(BaseModel): comment: str
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
 
 
@@ -1390,6 +1391,12 @@ async def api_verse_ask_detail(req_id: str):
 async def api_verse_ask_apply(req_id: str):
     """Write the files a friend's swarm sent back into your repo."""
     return {"output": _verse_call(lambda: verse.apply_help(req_id))}
+
+
+@app.post("/api/verse/asks/{req_id}/back")
+async def api_verse_ask_back(req_id: str, req: VerseBackReq):
+    """Send a result back with a comment: the friend says yes or no again, and their swarm goes on in the same folder."""
+    return {"output": await _verse_await(verse.send_back(req_id, req.comment))}
 
 
 @app.delete("/api/verse/list/{kind}/{req_id}")

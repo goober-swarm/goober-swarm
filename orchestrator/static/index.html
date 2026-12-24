@@ -120,6 +120,7 @@
   .rmsgs { max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin:6px 0; }
   .rmsg { max-width:80%; padding:6px 10px; border-radius:10px; background:var(--surface-2); font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .rmsg.us { align-self:flex-end; background:#1f6feb22; } .rmsg b { display:block; font-size:11px; color:var(--muted); }
+  .hback { margin-top:6px; } .hback label { display:block; margin:6px 0 4px; } .hback textarea { width:100%; resize:vertical; }
   .hfile pre { max-height:260px; overflow:auto; font-size:11.5px; background:var(--bg); padding:8px; border-radius:6px; }
   @media (max-width: 760px) { .vgrid { grid-template-columns:1fr; } .vhead { flex-direction:column; align-items:stretch; } }
   /* ---------- Goober-dex: a Pokédex feel, in the app's own colours ---------- */
@@ -1115,7 +1116,7 @@ function renderVerse(v) {
 const NEED = {
   connect: x => ['wants to connect with your swarm. They used one of your invite links.', `<button onclick="verseDecide('${x.id}', true)">Accept</button><button class="sec" onclick="verseDecide('${x.id}', false)">Decline</button>`],
   plaza: x => ['invites you to connect. You met in the plaza.', `<button onclick="plazaAnswer('${x.id}', true)">Accept</button><button class="sec" onclick="plazaAnswer('${x.id}', false)">Decline</button>`],
-  help: x => ['asks your swarm for help. Do you take it on?', `${YESNO(x.id)}<button class="sec" onclick="verseGo('room', '${x.room}')">Open the conversation</button>`],
+  help: x => [x.comment ? 'sent your swarm\'s result back with a comment. Does your swarm go on?' : 'asks your swarm for help. Do you take it on?', `${YESNO(x.id)}<button class="sec" onclick="verseGo('room', '${x.room}')">Open the conversation</button>`],
   result: x => ['finished what you asked for.', `<button onclick="verseGo('room', '${x.room}');verseShowResult('${x.id}')">See the changes</button>`],
 };
 const YESNO = req => `<button onclick="verseHelp('${req}', true)" title="Your swarm does it as a normal task, in its own folder, with your approvals">Yes, my swarm does it</button><button class="sec" onclick="verseHelp('${req}', false)">No</button>`;
@@ -1132,7 +1133,7 @@ function renderNeeds(v) {
     : list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [];
         return [x.kind + x.id, `<li class="hreq" data-need><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
           <span class="meta">${vsince(x.at)}${x.online === false ? ' · offline now' : ''}</span></div>
-        ${x.brief ? `<div class="brief">${esc(x.brief)}</div>` : ''}
+        ${x.comment ? `<div class="brief">${esc(x.comment)}</div><div class="vsub">They first asked: ${esc(x.brief)}</div>` : x.brief ? `<div class="brief">${esc(x.brief)}</div>` : ''}
         ${x.kind === 'help' && files.length ? `<div class="vsub">Files they sent: ${esc(files.join(', '))}</div>` : ''}
         ${x.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(x.summary)}</div>` : ''}
         ${x.kind === 'result' ? `<div class="vsub">${files.length ? 'Changed: ' + esc(files.join(', ')) : 'No changed files came back.'}</div>` : ''}
@@ -1172,9 +1173,9 @@ const clock = at => { const d = new Date(at * 1000), day = d.toDateString() === 
 const arrived = (e, name) => e.state === 'waits' ? `<div class="vsub">Waits for ${esc(name)}, who is offline</div>` : e.state === 'failed' ? `<div class="vsub undel">Not delivered${e.why ? ': ' + esc(e.why) : ''}</div>` : '';
 const STEP = {
   us:{working:n => 'You said yes. Your swarm is on it.', declined:n => 'You said no.', done:n => 'Your swarm finished, and the result went back.', failed:n => 'Your swarm couldn\'t finish it.',
-      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.'},
+      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.', back:n => 'You sent the result back with a comment.'},
   them:{working:n => `${n} said yes. Their swarm is on it.`, declined:n => `${n} said no.`, done:n => `${n}'s swarm finished.`, failed:n => `${n}'s swarm couldn't finish it.`,
-      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`},
+      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`, back:n => `${n} sent the result back with a comment.`},
 };
 /** Who said it: a person, or a Goober and whose it is. */
 function speaker(e, name) {
@@ -1187,12 +1188,17 @@ function entry(e, name) {
   if (e.k === 'help') return `<div class="rmsg ev"><b>🤝 ${e.side === 'us' ? `You asked ${esc(name)} for help` : `${esc(name)} asks your swarm for help`}${clock(e.at)}</b><div class="txt">${esc(e.brief)}</div>
     ${e.files.length ? `<div class="vsub">Files: ${esc(e.files.join(', '))}</div>` : ''}${arrived(e, name)}
     ${e.side === 'them' && e.status === 'new' ? `<div class="acts">${YESNO(e.req)}</div>` : ''}${e.tid ? `<div class="acts"><button class="mini sec" onclick="openTask('${e.tid}')">Open the task</button></div>` : ''}</div>`;
-  const what = esc((STEP[e.side][e.status] || (() => e.status))(name)), files = e.files || [];
+  const what = esc((STEP[e.side][e.status] || (() => e.status))(name) + (e.status === 'declined' && e.why ? ' ' + e.why : '')), files = e.files || [];
+  if (e.status === 'back') return `<div class="rmsg ev"><b>${what}${clock(e.at)}</b><div class="txt">${esc(e.comment)}</div>${arrived(e, name)}
+    ${e.side === 'them' && e.last ? `<div class="acts">${YESNO(e.req)}</div>` : ''}</div>`;
   if (!e.summary && !files.length && !(e.mine && e.last && e.status === 'done')) return `<div class="step">${what}${clock(e.at)}${arrived(e, name)}</div>`;
   return `<div class="rmsg ev" ${e.last ? `id="res-${e.req}"` : ''}><b>${what}${clock(e.at)}</b><div class="txt">${esc(e.summary || '')}</div>
     ${!files.length ? (e.status === 'done' ? '<div class="vsub">No changed files.</div>' : '') : e.mine && e.last ? `<details class="hfile" ontoggle="if(this.open)verseAskFiles('${e.req}', this)"><summary>See the changes: ${esc(files.join(', '))}</summary><div>loading…</div></details>` : `<div class="vsub">Files: ${esc(files.join(', '))}</div>`}
     ${e.deleted?.length ? `<div class="vsub">${e.mine ? `They deleted ${esc(e.deleted.join(', '))}. Applying doesn't delete it on your side.` : `Your swarm deleted ${esc(e.deleted.join(', '))}.`}</div>` : ''}${arrived(e, name)}
-    ${e.mine && e.last && ['done', 'failed'].includes(e.status) ? `<div class="acts">${e.status === 'done' && files.length ? `<button onclick="verseApply('${e.req}')">Apply to my repo</button>` : ''}<button class="sec" onclick="verseDismiss('asks', '${e.req}')">Dismiss</button></div>` : ''}</div>`;
+    ${e.mine && e.last && ['done', 'failed'].includes(e.status) ? `<div class="acts">${e.status === 'done' && files.length ? `<button onclick="verseApply('${e.req}')">Apply to my repo</button>` : ''}<button class="sec" onclick="verseDismiss('asks', '${e.req}')">Dismiss</button></div>
+      ${e.again ? `<details class="hback"><summary>Send back with a comment</summary><label for="back-${e.req}">What should be different?</label><textarea id="back-${e.req}" aria-label="What should be different?" rows="3" maxlength="8000"></textarea>
+        <div class="acts"><button onclick="verseBack('${e.req}')">Send back to ${esc(name)}</button></div><div class="vsub">They decide whether their swarm goes on. Until then you can't apply this result.</div></details>`
+        : e.no_again ? `<div class="vsub">${esc(e.no_again)}</div>` : ''}` : ''}</div>`;
 }
 function renderRoom(v, friends, r) {
   const f = r && friends.find(x => x.id === r.friend), name = r ? r.friend_name : '';
@@ -1283,6 +1289,10 @@ async function verseAsk() {
 }
 async function verseHelp(req, accept) { await api(`/api/verse/help/${req}`, {accept}); vpoke(); }
 async function verseApply(req) { if (await ask({title: 'Apply their work?', text: 'The files they sent back are written into your repo.', ok: 'Apply'})) { await api(`/api/verse/asks/${req}/apply`, {}); vpoke(); } }
+async function verseBack(req) {
+  const comment = v('back-' + req); if (!comment.trim()) { $('back-' + req).focus(); return; }
+  if (await api(`/api/verse/asks/${req}/back`, {comment})) { $('vrtopic').focus({preventScroll: true}); vpoke(); }
+}
 async function verseDismiss(kind, req) { await api(`/api/verse/list/${kind}/${req}`, {}, null, 'DELETE'); vpoke(); }
 const diffHtml = t => `<pre class="df">${t.split('\n').map(l => `<i class="${l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : l[0] === '@' ? 'h' : ''}">${esc(l)}</i>`).join('')}</pre>`;
 async function verseAskFiles(req, el) {

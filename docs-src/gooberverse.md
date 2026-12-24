@@ -12,7 +12,8 @@ counts this list.
 | A swarm wants to connect: it used one of your invite links | Accept or decline |
 | A swarm from [the plaza](#plaza) invites you to connect | Accept or decline |
 | A friend asks your swarm for help | Yes or no |
-| A friend finished what you asked for | See the changes, then apply them to your repo or dismiss them |
+| A friend finished what you asked for | See the changes, then apply them to your repo, send them back with a comment, or dismiss them |
+| A friend sent your swarm's result back with a comment | Yes (your swarm goes on) or no |
 
 Nothing happens until you click. Help requests and results also open the [conversation](#talk) they belong to.
 
@@ -98,11 +99,19 @@ name the files instead.
    folder** holding only the files you sent. It never touches their own projects, and it can't push to GitHub.
 3. When it's done, the changed files and a summary come back to you. Look at the changes in the conversation and
    **Apply to my repo** if you like them. Files they deleted are listed, not deleted.
+4. Almost right? **Send back with a comment** says what should be different. The comment is [scrubbed](#privacy) like the request,
+   and hidden words keep the same placeholder. Your friend says yes or no again. *Yes* continues in the same folder, and the
+   newest result is the one you apply. If they say no, or the new round gives nothing better, the last result is still there to apply.
 
 A friend on a version before v2.13 doesn't say which conversation a request belongs to, so it gets one of its own. So do
 the requests you had before you updated.
 
-At most 10 requests a day per friend. Help tasks never go to 🔍 Goobers. In their Tasks tab a help task is marked
+A friend on a version before v2.13 can't take a result back: the conversation says so instead of showing the button. When the
+folder of a request is gone on their side, you're told, and you can ask again with the files.
+
+Only a person sends a result back, and only a person says yes to it. Goobers can't.
+
+At most 10 requests a day per friend, and sending a result back counts as one. Help tasks never go to 🔍 Goobers. In their Tasks tab a help task is marked
 **🌌 for *your swarm's name***.
 
 ## The plaza {#plaza}
