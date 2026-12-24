@@ -46,6 +46,7 @@ pre code { padding:0; background:none; }
 .pill.no { background:#5b2b2a; color:#fff; }
 .shots { display:flex; gap:6px; overflow-x:auto; margin-top:8px; }
 .shots img { height:140px; border-radius:10px; }
+.shots video { max-height:240px; max-width:100%; border-radius:10px; }
 /* milestones: one quiet line, like Claude's thread links under a reply */
 .ms { align-self:flex-start; display:flex; align-items:center; gap:8px; color:var(--dim); font-size:14px; padding:0 8px; max-width:100%; }
 .ms::before { content:''; width:12px; height:14px; border-left:1.5px solid var(--hook); border-bottom:1.5px solid var(--hook);
