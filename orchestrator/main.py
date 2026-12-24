@@ -260,6 +260,21 @@ async def gt_blocked(reason: str, ctx: Context) -> str:
     return await _gcall(ctx, "blocked", reason=reason)
 
 
+@gtools.tool(name="swarm_status", description="Return running tasks, lead, age, last activity, stall count, last failure verdict.")
+async def gt_swarm_status(ctx: Context, aim_at_target=None) -> str:
+    return await _gcall(ctx, "swarm_status", aim_at_target=aim_at_target)
+
+
+@gtools.tool(name="roster", description="Return each Goober's status, answer rate, rate-limit state and paid/free.")
+async def gt_roster(ctx: Context, aim_at_target=None) -> str:
+    return await _gcall(ctx, "roster", aim_at_target=aim_at_target)
+
+
+@gtools.tool(name="propose", description="Record a proposal (reassign_lead|cancel|split_hint|pick_issue) in the task feed and DB; nothing is applied.")
+async def gt_propose(ctx: Context, action: str, task: str, target: str, reason: str) -> str:
+    return await _gcall(ctx, "propose", action=action, task=task, target=target, reason=reason)
+
+
 _tools_server: Optional[uvicorn.Server] = None
 
 
