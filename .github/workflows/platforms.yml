@@ -2,11 +2,11 @@ name: platforms
 
 # Apple silicon (#274). GitHub's macOS runners can't nest hardware virtualization, so this checks the Mac version in two
 # parts: `arm64-image` installs everything the VM holds, natively on an arm64 Ubuntu 24.04 runner, and starts the swarm;
-# `macos` runs the real host scripts on macOS and builds and boots the VM with software emulation (GOOBER_ACCEL=tcg).
+# `macos` lets the real app build and boot the VM on macOS, with software emulation (GOOBER_ACCEL=tcg).
 # Not covered: the hvf path itself, which needs a real Mac. `linux` builds and boots the x86_64 VM with KVM.
 on:
   pull_request:
-    paths: ["vm.sh", "packer/**", "scripts/**", "link/**", ".github/workflows/platforms.yml"]
+    paths: ["vm.sh", "packer/**", "scripts/**", "link/**", "brand/**", ".github/workflows/platforms.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -109,8 +109,44 @@ jobs:
         if: failure()
         run: tail -n 100 images/build.log
 
-  macos:   # takes hours in software emulation, so by hand: Actions -> platforms -> Run workflow
+  macos-app:   # the app people install: built, installed with its installer, opened
+    runs-on: macos-15
+    timeout-minutes: 30
+    concurrency: {group: "macos-app-${{ github.ref }}", cancel-in-progress: true}
+    env: {HOMEBREW_NO_AUTO_UPDATE: 1, HOMEBREW_NO_INSTALL_CLEANUP: 1}
+    steps:
+      - uses: actions/checkout@v4
+      - run: for f in vm.sh scripts/macos/install.sh; do /bin/bash -n "$f"; done
+      - run: brew install qemu
+      - run: scripts/build_macos_app.sh v0.0.1-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: dist/GooberSwarm-macos-arm64.tar.gz
+          if-no-files-found: error
+      - name: Install and open it, without Homebrew
+        run: |
+          sudo mv /opt/homebrew /opt/homebrew-away
+          GOOBER_NO_OPEN=1 GOOBER_APP_URL="file://$PWD/dist/GooberSwarm-macos-arm64.tar.gz" /bin/bash < scripts/macos/install.sh
+          app="/Applications/Goober Swarm.app"
+          plutil -lint "$app/Contents/Info.plist"
+          "$app/Contents/Resources/tools/bin/qemu-system-aarch64" --version
+          "$app/Contents/Resources/tools/bin/qemu-img" --version
+          codesign -d --entitlements - "$app/Contents/Resources/tools/bin/qemu-system-aarch64" | grep hypervisor
+          cat "$app/Contents/Resources/tools/licenses/NOTICE.txt"
+          mkdir -p shots
+          GOOBER_ACCEL=tcg "$app/Contents/MacOS/goober-swarm" & pid=$!
+          sleep 12; screencapture -x shots/welcome.png || true
+          test -x "$HOME/.local/share/goober-swarm/vm.sh"
+          kill -0 $pid
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: macos-app-shots, path: shots}
+
+  macos:   # slow in software emulation, so by hand: Actions -> platforms -> Run workflow
     if: github.event_name == 'workflow_dispatch'
+    needs: macos-app
     runs-on: macos-15
     timeout-minutes: 350
     concurrency: {group: "macos-${{ github.ref }}", cancel-in-progress: false}   # slow: let a running one finish
@@ -118,44 +154,51 @@ jobs:
       GOOBER_ACCEL: tcg
       GOOBER_VM_MEMORY: 4096
       GOOBER_VM_CPUS: 3
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      GOOBER_UNATTENDED: 1
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: macos-app, path: dist}
       - name: This machine
         run: |
           sw_vers; uname -m; /bin/bash --version | head -n1; sysctl hw.memsize hw.ncpu; sysctl kern.hv_support || true; df -h /
-      - name: The app and its installer
+          sudo mv /opt/homebrew /opt/homebrew-away     # as on a Mac that never had it
+      - name: The app sets up the VM, starts it and shows the web app
         run: |
-          for f in vm.sh scripts/macos/launcher scripts/macos/install.sh; do /bin/bash -n "$f"; done
-          scripts/build_macos_app.sh v0.0.1-test
           GOOBER_NO_OPEN=1 GOOBER_APP_URL="file://$PWD/dist/GooberSwarm-macos-arm64.tar.gz" /bin/bash < scripts/macos/install.sh
-          app="/Applications/Goober Swarm.app"
-          plutil -lint "$app/Contents/Info.plist"
-          sips -g pixelWidth "$app/Contents/Resources/GooberSwarm.icns"
-          "$app/Contents/MacOS/goober-swarm" --help
-          test -x "$HOME/.local/share/goober-swarm/vm.sh"
-      - name: Host tools
-        run: |
-          /bin/bash ./vm.sh deps
-          /bin/bash ./vm.sh check
-          qemu-system-aarch64 --version | head -n1; packer version
-      - name: Build the VM (software emulation)
-        run: |
-          cd "$HOME/.local/share/goober-swarm"
-          /bin/bash ./vm.sh build
-          ls -lh images/os images/base; df -h /
-      - name: Start it, open the app's page, stop it
+          mkdir -p shots
+          "/Applications/Goober Swarm.app/Contents/MacOS/goober-swarm" > app.log 2>&1 & echo $! > app.pid
+          for i in $(seq 1 1200); do
+            sleep 10
+            (( i % 30 == 6 )) && screencapture -x "shots/build-$(printf %04d "$i").png"
+            grep -q '^PAGE: ' app.log && break
+            grep -q '^FAILED: ' app.log && break
+            kill -0 "$(cat app.pid)" || break
+          done
+          sleep 15; screencapture -x shots/end.png || true
+          tail -n 5 app.log
+          grep '^PAGE: ' app.log
+      - name: The VM works
         run: |
           cd "$HOME/.local/share/goober-swarm"
-          /bin/bash ./vm.sh up
-          for _ in $(seq 1 240); do curl -fs -m 5 http://127.0.0.1:5700/ >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
           /bin/bash ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task && findmnt /home/aiuser && findmnt /mnt/orchestrator'
-          /bin/bash ./vm.sh down
-          ! /bin/bash ./vm.sh status
+      - name: Quitting the app stops the VM
+        run: |
+          osascript -e 'tell application "Goober Swarm" to quit' &
+          for _ in $(seq 1 120); do kill -0 "$(cat app.pid)" 2>/dev/null || break; sleep 2; done
+          ! kill -0 "$(cat app.pid)" 2>/dev/null
+          ! /bin/bash "$HOME/.local/share/goober-swarm/vm.sh" status
+          tail -n 4 app.log
       - name: Logs
         if: always()
         run: |
-          cd "$HOME/.local/share/goober-swarm" || exit 0
-          tail -n 60 images/build.log images/vm.log 2>/dev/null || true
+          tail -n 80 app.log || true
+          tail -n 60 "$HOME/.local/share/goober-swarm/images/vm.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-shots
+          path: |
+            shots
+            app.log

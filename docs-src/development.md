@@ -13,7 +13,7 @@
 | `scripts/provision.sh` | the image's CLI layer: agent CLIs, services, the swarm's root-owned files (rebuilt every build) |
 | `packer/` | Packer templates (`os.pkr.hcl` for the OS layer, `ai-vm.pkr.hcl` on top of it) and cloud-init |
 | `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
-| `scripts/macos/`, `scripts/build_macos_app.sh` | the Mac app's launcher, its installer and its build |
+| `scripts/macos/`, `scripts/build_macos_app.sh` | the Mac app, its installer and its build |
 | `.github/workflows/appimage.yml` | builds the AppImage, the Mac app and `goober-link`, and publishes them as the only release |
 | `.github/workflows/platforms.yml` | tests the arm64 image contents and the macOS host scripts |
 | `docs-src/` | prose for these docs (hand-written; the reference parts are read from the code) |
@@ -56,13 +56,20 @@ builds the AppImage and the Mac app, publishes them, and **deletes every older r
 
 ## The Mac app {#macos}
 
-`scripts/build_macos_app.sh` packs the same scripts into `Goober Swarm.app` (`dist/GooberSwarm-macos-arm64.tar.gz`), with
-`scripts/macos/launcher` in the AppImage launcher's role. `scripts/macos/install.sh` is published as `install-macos.sh`.
+`scripts/build_macos_app.sh` makes `Goober Swarm.app` (`dist/GooberSwarm-macos-arm64.tar.gz`). It runs on an Apple silicon
+Mac with macOS 15, Apple's command line tools and `brew install qemu`; the Release workflow has one.
+
+- `scripts/macos/app/main.swift` is the app: the setup screen (`setup.html`), the window with the web app, and starting and
+  stopping the VM. It copies the scripts to `~/.local/share/goober-swarm` and does all VM work through `vm.sh`.
+- `scripts/macos/bundle_qemu.py` copies QEMU and its libraries out of Homebrew into the app, with their licences and links
+  to their source, and signs QEMU for Hypervisor.framework. `vm.sh deps` downloads Packer, pinned by checksum.
+- `scripts/macos/install.sh` is published as `install-macos.sh`.
 
 The VM always has the host's architecture: `vm.sh` picks arm64, UEFI and `hvf` on Apple silicon. Host scripts must run
 under macOS's bash 3.2, so no `mapfile` or `declare -A`. `GOOBER_ACCEL=tcg` emulates the processor for tests on machines
 without virtualization, such as GitHub's Macs, and is far too slow for anything else. So CI does not cover `hvf`: after
-changing how the VM starts, try it on a real Mac.
+changing how the VM starts, try it on a real Mac. The `platforms` workflow, run by hand, lets the app do a whole first start
+in emulation and keeps screenshots.
 
 ## Regenerating these docs {#docs}
 

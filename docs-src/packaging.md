@@ -78,7 +78,7 @@ for Route 4 — say so honestly instead of shipping an emulator-slow experience.
 ## Route 3: macOS on Apple silicon {#macos}
 
 Available as an experimental version since #274: [install it](install.html#macos). QEMU runs an arm64 build of the VM through
-Hypervisor.framework (`-accel hvf`), Homebrew provides the host tools, and `Goober Swarm.app` does what the AppImage does.
+Hypervisor.framework (`-accel hvf`), and `Goober Swarm.app` brings QEMU along and has its own window.
 How it is built and tested: [development](development.html#macos).
 
 Still open: a first full run on a real Mac, because GitHub's Macs can't nest VMs, and an app notarized by Apple, which

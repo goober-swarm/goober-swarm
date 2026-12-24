@@ -11,11 +11,11 @@ chmod +x GooberSwarm-x86_64.AppImage
 curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
 ```
 
-Both are small launchers. On first run they:
+On first run they:
 
-1. install the host tools they need (QEMU, Packer, xorriso; may ask for your password in a terminal),
+1. get the tools they need (Linux: QEMU, Packer and xorriso, asks for your password; the Mac app brings its own),
 2. build the Goober Swarm VM on your computer (20-60 min, about 25 GB of disk; no VM images are downloaded from here),
-3. start the VM and open the web app. Closing the window (Mac: Cmd-Q) shuts the VM down.
+3. start the VM and open the web app. Closing the window shuts the VM down.
 
 After that it starts in about a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
 

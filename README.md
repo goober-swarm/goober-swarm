@@ -65,7 +65,7 @@ For M1 and newer. Paste this in Terminal; it puts **Goober Swarm** in Applicatio
 curl -fsSL https://github.com/goober-swarm/goober-swarm/releases/latest/download/install-macos.sh | bash
 ```
 
-Quit it with Cmd-Q to shut the VM down. The Mac version is experimental: nobody has done a full run on a real Mac yet.
+It needs macOS 15 or newer and brings everything else along. Closing it shuts the VM down. The Mac version is experimental: nobody has done a full run on a real Mac yet.
 [Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues/274).
 
 ### From source (both)

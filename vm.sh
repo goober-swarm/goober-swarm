@@ -32,8 +32,10 @@ case "$(uname -m)" in
 esac
 if [[ "$HOST_OS" == "Darwin" ]]; then
   ACCEL="${GOOBER_ACCEL:-hvf}"
-  # The app starts this script with a minimal PATH; Homebrew lives here on Apple silicon.
-  export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+  # Goober Swarm.app brings its own QEMU and writes where it is to .app-tools, so this script also finds it when it is
+  # run by hand. Without the app (from source), QEMU comes from Homebrew. Packer is downloaded into .host-tools.
+  MAC_TOOLS="${GOOBER_TOOLS:-$(cat "$ROOT_DIR/.app-tools" 2>/dev/null || true)}"
+  export PATH="${MAC_TOOLS:+$MAC_TOOLS/bin:}$ROOT_DIR/.host-tools/bin:$PATH:/opt/homebrew/bin"
 else
   ACCEL="${GOOBER_ACCEL:-kvm}"
 fi
@@ -43,7 +45,7 @@ if [[ "$ACCEL" == "tcg" ]]; then CPU_MODEL=max; else CPU_MODEL=host; fi
 find_firmware() {  # prints the UEFI firmware an arm64 VM boots with (amd64 uses QEMU's own BIOS: prints nothing)
   [[ "$GUEST_ARCH" == "arm64" ]] || return 0
   local f
-  for f in "${GOOBER_FIRMWARE:-}" /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/share/AAVMF/AAVMF_CODE.fd \
+  for f in "${GOOBER_FIRMWARE:-}" "${MAC_TOOLS:-}/share/qemu/edk2-aarch64-code.fd" /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/share/AAVMF/AAVMF_CODE.fd \
            /usr/share/qemu-efi-aarch64/QEMU_EFI.fd; do
     if [[ -n "$f" && -f "$f" ]]; then echo "$f"; return 0; fi
   done
@@ -56,6 +58,10 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum 
 # apt packages providing what this script needs on the host (packer comes from HashiCorp's apt repo).
 if [[ "$GUEST_ARCH" == "arm64" ]]; then QEMU_PKGS=(qemu-system-arm qemu-efi-aarch64); else QEMU_PKGS=(qemu-system-x86); fi
 HOST_PKGS=("${QEMU_PKGS[@]}" qemu-utils xorriso python3 curl gpg wmctrl tigervnc-viewer)
+
+# What each command needs. A Mac makes the cloud-init disk with its own hdiutil, and may have no python3.
+if [[ "$HOST_OS" == "Darwin" ]]; then RUN_TOOLS=("$QEMU" qemu-img); BUILD_TOOLS=("${RUN_TOOLS[@]}" packer ssh-keygen)
+else RUN_TOOLS=("$QEMU" qemu-img python3); BUILD_TOOLS=("${RUN_TOOLS[@]}" packer xorriso ssh-keygen); fi
 
 check_deps() {  # usage: check_deps cmd...   -> exit with a hint if any is missing
   local missing=()
@@ -86,19 +92,30 @@ require_supported_mac() {
   fi
 }
 
+# The only tool a Mac with the app still downloads. Pinned, and checked before it is used.
+PACKER_VERSION=1.16.3
+PACKER_SHA256_DARWIN_ARM64=ff6184d8c9c633c177d6b6e96965cf735fdfb797d9401d14ab0d7644850a2e08
+
 cmd_deps_macos() {
-  if ! command -v brew >/dev/null 2>&1; then
-    echo "[*] Goober Swarm gets QEMU, Packer and xorriso from Homebrew, which this Mac doesn't have yet."
-    echo "    Starting Homebrew's own installer (https://brew.sh). It asks before it changes anything."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  if ! command -v packer >/dev/null 2>&1; then
+    echo "[*] Downloading Packer $PACKER_VERSION from HashiCorp..."
+    local bin="$ROOT_DIR/.host-tools/bin" zip="$ROOT_DIR/.host-tools/packer.zip"
+    mkdir -p "$bin"
+    curl -fsSL --retry 3 -o "$zip" "https://releases.hashicorp.com/packer/$PACKER_VERSION/packer_${PACKER_VERSION}_darwin_arm64.zip"
+    if [[ "$(sha256 < "$zip" | cut -d' ' -f1)" != "$PACKER_SHA256_DARWIN_ARM64" ]]; then
+      rm -f "$zip"; echo "[!] The Packer download is damaged (wrong checksum). Try again."; exit 1
+    fi
+    unzip -qo "$zip" packer -d "$bin"
+    rm -f "$zip"
   fi
-  local pkgs=()
-  command -v qemu-system-aarch64 >/dev/null 2>&1 || pkgs+=(qemu)
-  command -v xorriso >/dev/null 2>&1 || pkgs+=(xorriso)
-  command -v packer >/dev/null 2>&1 || pkgs+=(hashicorp/tap/packer)
-  if (( ${#pkgs[@]} )); then
-    echo "[*] Installing with Homebrew: ${pkgs[*]}"
-    brew install "${pkgs[@]}"
+  if ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
+    if ! command -v brew >/dev/null 2>&1; then
+      echo "[!] QEMU is missing. The easy way is the app, which brings it along: https://goober-swarm.github.io/docs/install.html#macos"
+      echo "    To run from source, install Homebrew (https://brew.sh) and run './vm.sh deps' again."
+      exit 1
+    fi
+    echo "[*] Installing QEMU with Homebrew..."
+    brew install qemu
   fi
   (cd "$ROOT_DIR/packer" && packer init ai-vm.pkr.hcl)
   echo "[+] Host dependencies installed. Next: ./vm.sh build && ./vm.sh up"
@@ -138,8 +155,18 @@ os_layer_hash() {
   echo "-dev_admin=$PKR_VAR_dev_admin"
 }
 
+run_packer() {  # usage: run_packer <build_progress.py> <template> <image name>
+  # The Mac app draws its own progress from Packer's plain output. So does a Mac without Apple's command line tools,
+  # where /usr/bin/python3 only opens a dialog that offers to install them.
+  if [[ "$HOST_OS" == "Darwin" ]] && { [[ "${GOOBER_APP:-0}" == "1" ]] || ! xcode-select -p >/dev/null 2>&1; }; then
+    packer build -color=false -force "$2" 2>&1 | tee "$ROOT_DIR/images/build.log"
+  else
+    python3 "$@"
+  fi
+}
+
 cmd_build() {
-  check_deps "$QEMU" qemu-img packer xorriso python3 ssh-keygen
+  check_deps "${BUILD_TOOLS[@]}"
   ensure_key
   export PKR_VAR_ssh_public_key; PKR_VAR_ssh_public_key="$(cat "$SSH_KEY.pub")"
   export PKR_VAR_ssh_private_key_file="$SSH_KEY"
@@ -170,14 +197,14 @@ cmd_build() {
   if [[ -n "$reason" ]]; then
     echo "[*] Building the OS layer ($reason)..."
     rm -f "$OS_STAMP"
-    python3 "$ROOT_DIR/scripts/build_progress.py" os.pkr.hcl os-ai.qcow2
+    run_packer "$ROOT_DIR/scripts/build_progress.py" os.pkr.hcl os-ai.qcow2
     echo "$os_hash" > "$OS_STAMP"
   else
     echo "[*] Reusing the OS layer at $OS_IMG (GOOBER_REBUILD_OS=1 rebuilds it)."
   fi
   echo "[*] Building the base image on the OS layer..."
   export PKR_VAR_os_image="$OS_IMG"
-  python3 "$ROOT_DIR/scripts/build_progress.py" ai-vm.pkr.hcl base-ai.qcow2
+  run_packer "$ROOT_DIR/scripts/build_progress.py" ai-vm.pkr.hcl base-ai.qcow2
   # A new image has a new SSH host key.
   [[ -f "$KNOWN_HOSTS" ]] && ssh-keygen -q -R "[127.0.0.1]:2222" -f "$KNOWN_HOSTS" >/dev/null 2>&1 || true
   echo "[+] Base image ready at $BASE_IMG"
@@ -230,7 +257,7 @@ cmd_up() {
     exit 0
   fi
 
-  check_deps "$QEMU" qemu-img python3
+  check_deps "${RUN_TOOLS[@]}"
   cmd_init_state
   # No VM console window by default: everything happens in the web app. With a GTK window, a switched-off or locked
   # screen can stall QEMU's main loop, which also serves the VM's disks and shared folder, so the app stops answering
@@ -294,6 +321,11 @@ cmd_up() {
 
 # Send a QMP command over the monitor socket (no SSH / password needed).
 qmp() {
+  if [[ "$HOST_OS" == "Darwin" ]]; then   # no python3 on a Mac without Apple's command line tools
+    local answers
+    answers="$({ printf '{"execute":"qmp_capabilities"}\n'; sleep 0.5; printf '{"execute":"%s"}\n' "$1"; sleep 0.5; } | nc -U -w 2 "$QMP_SOCK" || true)"
+    [[ "$(grep -c '"return"' <<<"$answers")" -ge 2 ]]; return
+  fi
   python3 - "$QMP_SOCK" "$1" <<'PY'
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
@@ -467,7 +499,7 @@ cmd_vnc() {
 require_supported_mac
 case "${1:-}" in
   deps)        cmd_deps ;;
-  check)       check_deps "$QEMU" qemu-img packer xorriso python3; echo "[+] Host dependencies OK" ;;
+  check)       check_deps "${BUILD_TOOLS[@]}"; echo "[+] Host dependencies OK" ;;
   status)      if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then echo "running"; else echo "stopped"; exit 1; fi ;;
   vnc)         cmd_vnc ;;
   build)       cmd_build ;;
@@ -481,7 +513,7 @@ case "${1:-}" in
   clean)       cmd_clean ;;
   *)
     echo "Usage: $0 {deps|check|build|up|down|status|rebuild|backup|reset-state|clean|ssh|searxng|vnc}"
-    echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access (macOS: with Homebrew)"
+    echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
     echo "  check        only check that the host tools and hardware virtualization are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI), reusing the OS layer (GOOBER_REBUILD_OS=1: not)"
     echo "  up / down    start / gracefully stop the VM (no window; GOOBER_WINDOW=1 up: with a console window)"
