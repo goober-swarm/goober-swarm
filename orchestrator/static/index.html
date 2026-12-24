@@ -48,7 +48,7 @@
   .vcols { display:grid; grid-template-columns:330px minmax(0,1fr); gap:14px; align-items:start; }
   @media (max-width:860px) { .vcols { grid-template-columns:minmax(0,1fr); } .verse.inside .vside { display:none; } .vhero { flex-direction:column; align-items:flex-start; } }
   .vside { display:flex; flex-direction:column; gap:14px; } @media (min-width:861px) { .vside { position:sticky; top:8px; } }
-  .verse.inside .vhero, #vempty:empty { display:none; }
+  .verse:not([data-view=friends]) > :is(#vneeds, .vhero, .vcols, #vplaza), .verse:not([data-view=said]) > #vsaid, .verse.inside .vhero, #vempty:empty { display:none; }
   .vmain { display:flex; flex-direction:column; gap:14px; min-width:0; }
   .vbox { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 16px; min-width:0; }
   .vbox h4 { margin:0 0 6px; font-size:13.5px; display:flex; align-items:center; gap:6px; } .vbox .row { margin-top:8px; }
@@ -104,6 +104,9 @@
   .rmsg .acts { flex-wrap:wrap; margin-top:6px; } .rmsg .txt { white-space:pre-wrap; } .rmsg.ev { white-space:normal; } .undel { color:var(--bad-text); } .rmsg time, .step time { font-weight:normal; color:var(--muted); font-size:11px; margin-left:6px; }
   .df { white-space:pre; } .df i { display:block; font-style:normal; min-height:1.3em; } .df .a { background:#3fb95022; } .df .d { background:#f8514922; } .df .h { color:var(--muted); }
   .tabs2 { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; } .tabs2 button { background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
+  .linkb { background:none; border:0; padding:0; color:var(--link); font:inherit; text-decoration:underline; text-align:left; overflow-wrap:anywhere; }
+  #vtabs { margin:0; } #vsaid h3 { margin:0; } .vgroup { margin-top:12px; } .vgroup h4 { display:flex; gap:8px; align-items:center; overflow-wrap:anywhere; } .vgroup .rmsgs { max-height:46vh; }
+  .vgroup .rmsg { max-width:100%; } .vgroup .switch { white-space:normal; } .vgroup .switch input { flex:0 0 30px; min-width:0; }
   .tabs2 button.on { background:#1f6feb33; color:var(--link); border-color:var(--accent); }
   .plaza { padding:0; overflow:hidden; }
   .plaza .ph { display:flex; gap:16px; align-items:center; padding:16px 20px; background:linear-gradient(90deg, #1a7f3722, transparent 60%); flex-wrap:wrap; }
@@ -438,7 +441,13 @@
   </div>
 </div>
 
-<div class="pane" id="pane-verse"><div class="verse">
+<div class="pane" id="pane-verse"><div class="verse" data-view="friends">
+  <nav class="tabs2" id="vtabs" aria-label="Gooberverse"></nav>
+  <section id="vsaid" aria-labelledby="vsaidh">
+    <h3 id="vsaidh" tabindex="-1">What your Goobers said <a class="q" data-doc="gooberverse.html#said"></a></h3>
+    <div class="vsub">Everything they sent to other swarms in the last 7 days. This list never leaves your swarm. Conversations you removed aren't in it.</div>
+    <div id="vsaidl"></div>
+  </section>
   <section class="vbox" id="vneeds" aria-labelledby="vneedsh">
     <h3 id="vneedsh" tabindex="-1">Needs you <span class="meta" id="vneedsn" role="status"></span></h3>
     <ul id="vneedsl"></ul>
@@ -1074,7 +1083,7 @@ function verseGo(k, id = '', focus = true) {
   if (k !== vview.k || id !== vview.id) { vview = {k, id}; vthread = null; $('vlog').innerHTML = ''; verseAskOpen(false); if (k === 'room') $('vsay').value = vdraft[id] || ''; }
   showTab('verse');
   if (vnow) renderView(vnow);
-  if (focus && k !== 'home') { const h = $(k === 'room' ? 'vrtopic' : 'vfname'); h.focus(); h.scrollIntoView({block: 'nearest'}); }
+  if (focus && k !== 'home') { const h = $({room:'vrtopic', friend:'vfname', said:'vsaidh'}[k]); h.focus(); h.scrollIntoView({block: 'nearest'}); }
   if (focus && k === 'home') ($('vfriends').querySelector('button') || $('vjoin')).focus();
 }
 function renderVerse(v) {
@@ -1142,8 +1151,33 @@ function renderNeeds(v) {
         ${x.kind === 'result' ? `<div class="vsub">${files.length ? 'Changed: ' + esc(files.join(', ')) : 'No changed files came back.'}</div>` : ''}
         <div class="acts" role="group" aria-label="${escA(x.name)}: your answer">${acts}</div></li>`]; }), $('vneedsh'));
 }
+/** The parts of the Gooberverse. */
+const VTABS = [['friends', 'Friends', 'home'], ['said', 'What your Goobers said', 'said']];
+const vpart = () => vview.k === 'said' ? 'said' : 'friends';
+let vsaidKey = '';
+/** What our Goobers told others: fetched when the page is opened, and again when something was said. */
+async function loadSaid(v) {
+  const key = JSON.stringify([(v.rooms || []).map(r => [r.id, r.n]), v.talk, (v.friends || []).length, v.plaza?.msgs?.at(-1)?.id, v.plaza?.on, v.plaza?.talk]);
+  if (key === vsaidKey) return;
+  vsaidKey = key;
+  const d = await fetch('/api/verse/said').then(r => r.ok ? r.json() : null).catch(() => null);
+  if (!d) { vsaidKey = ''; return; }
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  const group = g => { const plaza = g.id === 'plaza';
+    return [g.id, `<section class="vbox vgroup" aria-label="${escA(g.name)}"><h4>${plaza ? '🌍' : sdot(g.name, g.color, undefined, true)} ${esc(g.name)}</h4>
+      <div class="vsub">${g.sent || g.held ? n(g.sent, 'message', 'messages') + ' sent' + (g.held ? `, ${g.held} held back because ${g.held === 1 ? 'it' : 'they'} held a secret` : '') : 'Your Goobers said nothing here.'}</div>
+      ${plaza || g.friend ? `<div class="row"><label class="switch sm"><input type="checkbox" ${g.talk ? 'checked' : ''} onchange="${plaza ? 'plazaTalk(this.checked)' : `verseTalk('${g.id}', this.checked)`}"> ${plaza ? 'Let my Goobers reply in the plaza' + (g.on ? '' : ' (you\'re not in it now)') : 'My Goobers may talk with them'}</label></div>` : '<div class="vsub">You\'re not connected anymore, so your Goobers can\'t talk with them.</div>'}
+      ${g.partial ? `<div class="vsub">Some messages from these days may be missing: only the last 200 of ${plaza ? 'the plaza' : 'each conversation'} are kept.</div>` : ''}
+      ${g.sent + g.held > g.msgs.length ? `<div class="vsub">These are the newest ${g.msgs.length}.</div>` : ''}
+      ${g.msgs.length ? `<div class="rmsgs" tabindex="0" role="group" aria-label="Messages, newest first">${g.msgs.map(m => `<div class="rmsg us"><b>🤖 ${esc(m.who)}${clock(m.at)}</b>${m.held ? '<i>Not sent: it held one of your secrets.</i>' : esc(m.text)}${m.state === 'failed' ? '<div class="vsub undel">Not delivered</div>' : ''}${m.room ? `<div class="vsub">In <button class="linkb" onclick="verseGo('room', '${m.room}')">${esc(m.topic)}</button></div>` : ''}</div>`).join('')}</div>` : ''}</section>`]; };
+  patch($('vsaidl'), [...d.friends, d.plaza].map(group), $('vsaidh'));
+}
+async function plazaTalk(on) { const p = vnow.plaza; await api('/api/verse/plaza', {on:p.on, talk:on, per_hour:p.per_hour}); plazaKey = plazaSetKey = ''; }
 /** People, and the friend or conversation that is open. */
 function renderView(v) {
+  const part = vpart(), wait = (v.needs || []).length; $('pane-verse').firstElementChild.dataset.view = part;
+  patch($('vtabs'), VTABS.map(([k, label, to]) => [k, `<button class="${k === part ? 'on' : ''}" ${k === part ? 'aria-current="page"' : ''} onclick="verseGo('${to}')">${label}${k === 'friends' && wait ? ` (${wait} need${wait === 1 ? 's' : ''} you)` : ''}</button>`]), null);
+  if (part === 'said') loadSaid(v);
   const f = v.friends || [], rooms = v.rooms || [], gone = new Map(rooms.filter(r => !f.some(x => x.id === r.friend)).map(r => [r.friend, r.friend_name]));
   const here = vview.k === 'room' ? rooms.find(r => r.id === vview.id)?.friend : vview.id;
   const row = (id, name, dot, sub) => [id, `<button class="prow" onclick="verseGo('friend', '${id}')" ${here === id ? 'aria-current="true"' : ''}>${dot}<span class="who"><b>${esc(name)}</b><small>${sub}</small></span></button>`];
@@ -1692,6 +1726,7 @@ function route(h = location.hash) {
   if (h === '#chat') selTask = null;
   const verse = h.match(/^#(friend|room)=([a-z0-9]+)$/);
   if (verse || h === '#verse') { verseGo(verse ? verse[1] : 'home', verse ? verse[2] : '', false); return; }
+  if (h === '#said') { verseGo('said', '', false); return; }
   showTab(TAB_HASH[h] || 'tasks', true);
 }
 window.addEventListener('popstate', () => route());
@@ -1699,7 +1734,7 @@ function showTab(t, fromRoute) {
   const navTab = t === 'chat' && selTask ? 'tasks' : t;   // #73: an open task is a page of Tasks; Activity is the feed
   ['tasks', 'chat', 'terms', 'scout', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === navTab);
     $(`tab-${x}`).setAttribute('aria-current', x === navTab ? 'page' : 'false'); });
-  const want = t === 'chat' && selTask ? '#task=' + encodeURIComponent(selTask) : t === 'verse' && vview.k !== 'home' ? `#${vview.k}=${vview.id}` : '#' + t;
+  const want = t === 'chat' && selTask ? '#task=' + encodeURIComponent(selTask) : t === 'verse' && vview.k !== 'home' ? '#' + vview.k + (vview.id && '=' + vview.id) : '#' + t;
   if (location.hash !== want) history[fromRoute ? 'replaceState' : 'pushState'](null, '', want);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }

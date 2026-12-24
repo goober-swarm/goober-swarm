@@ -18,6 +18,8 @@ ROUTES = [
     ("POST", r"/api/verse/me", lambda v, b: v.set_me(b["name"], b["color"], b["line"])),
     ("POST", r"/api/verse/invite", lambda v, b: {"link": v.invite()}),
     ("POST", r"/api/verse/join", lambda v, b: v.join(b["link"])),
+    ("GET", r"/api/verse/said", lambda v, b: v.goobers_said()),
+    ("POST", r"/api/verse/plaza", lambda v, b: v.set_plaza(b["on"], b["talk"], b["per_hour"])),
     ("GET", r"/api/verse/rooms/([^/]+)", lambda v, b, i: v.thread(i)),
     ("DELETE", r"/api/verse/rooms/([^/]+)", lambda v, b, i: v.close_room(i)),
     ("POST", r"/api/verse/rooms", lambda v, b: _room(v, b)),

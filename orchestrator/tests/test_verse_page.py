@@ -142,6 +142,10 @@ class InABrowser(Waiting):
             (h,) = self.bob.s["help"].values()
             (Path(h["folder"]) / "boat.py").write_text("print('boat')\n")
             self.bob.swarm.finish(h["tid"], "DONE", "Fixed it. " + "a_very_long_name_" * 12)
+        async def ann_goose():
+            env, self.ann.swarm.agents.read_env_file = self.ann.swarm.agents.read_env_file, lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+            for text in ("9876543210jihgfedcba-ks", "Boats sink too"): await self.ann.verse._post_room(room(), "Goose", text)
+            self.ann.swarm.agents.read_env_file = env
         async def bob_is_old():
             d = self.bob.daemon
             await self.ann.verse._on_msg(d.id, {"t": "hi", "name": "bob"}, d.a)
@@ -165,7 +169,7 @@ class InABrowser(Waiting):
             await bob_returns()
         async def bob_asks(): await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Paint my boat", [], room=room())
         return dict(bob_says=bob_says, bob_works=bob_works, bob_finishes=bob_finishes, bob_leaves=bob_leaves, bob_returns=bob_returns,
-                    nobody=nobody, bob_says_no=bob_says_no, bob_is_old=bob_is_old, bob_sends_back=bob_sends_back, ann_finishes=ann_finishes, bob_is_back=bob_is_back, bob_asks=bob_asks)
+                    nobody=nobody, ann_goose=ann_goose, bob_says_no=bob_says_no, bob_is_old=bob_is_old, bob_sends_back=bob_sends_back, ann_finishes=ann_finishes, bob_is_back=bob_is_back, bob_asks=bob_asks)
 
     def friend(self): return self.ann.s["friends"][self.ann.id_of(self.bob)]
 

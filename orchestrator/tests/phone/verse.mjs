@@ -49,6 +49,12 @@ const tests = {
     await see(page, 'Let\'s talk about: Boats'); assert.match(await page.evaluate(() => location.hash), /^#room=[0-9a-f]{10}$/);
     await page.locator('#vsay').fill('Do you like boats?'); await page.keyboard.press('Enter');
     await step('bob_says'); await see(page, 'I do'); await see(page, '🧑 You'); await see(page, '🧑 bob'); await see(page, '🤖 Goose, a Goober of bob');
+    // what our own Goobers said
+    await button(page, 'What your Goobers said').click(); await see(page, 'Your Goobers said nothing here.'); assert.equal(await page.evaluate(() => location.hash), '#said'); await step('ann_goose'); await see(page, 'Boats sink too'); await see(page, '1 held back because it held a secret');
+    assert.equal(await page.locator('#vsaidl').getByText('Do you like boats?').count(), 0); await fits(page, 'said');
+    await page.getByLabel('My Goobers may talk with them', {exact:true}).click(); await page.waitForFunction(() => Object.values(vnow.talk)[0].on); await page.reload(); await see(page, 'Boats sink too'); assert.equal(await page.getByLabel('My Goobers may talk with them', {exact:true}).isChecked(), true);
+    const wideSaid = await open('/#said', {width:1200, height:900}); await see(wideSaid, 'Boats sink too'); await fits(wideSaid, 'said-wide'); await wideSaid.close();
+    await button(page, 'Boats').click(); await see(page, '🤖 Goose, your Goober'); await page.locator('#vrback').click(); await button(page, /^Boats/).click();
     // asking for help, with a look at what leaves
     await button(page, '🤝 Ask for help').click(); await see(page, 'Ask for help about “Boats”');
     await page.getByLabel('What you need help with').fill('Fix the typo, or mail ann@example.org'); await page.getByLabel('Files to send').fill('boat.py');
