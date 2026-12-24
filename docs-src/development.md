@@ -75,7 +75,7 @@ in emulation and keeps screenshots.
 
 The website lives in its own repo,
 [goober-swarm.github.io](https://github.com/goober-swarm/goober-swarm.github.io), published from its `docs/` folder and
-seen at [supernihil.party/sites/goober](https://supernihil.party/sites/goober/): the
+seen at [goober.supernihil.party](https://goober.supernihil.party/): the
 landing page (`docs/index.html`) is written by hand there; these docs (`docs/docs/`) and the landing page's Goober
 gallery are generated from this repo's code and `docs-src/`. The site repo regenerates them by itself every 30
 minutes and on demand (its `.github/workflows/docs.yml`: Actions → docs → Run workflow). To do it by hand:

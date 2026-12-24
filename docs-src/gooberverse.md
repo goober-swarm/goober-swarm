@@ -51,7 +51,7 @@ when their swarm is back, for up to 7 days, even if yours is off by then. The me
 says **Not delivered**. Post works once you both run v2.7.0 or later.
 
 - Post is **sealed** to the friend's swarm (end-to-end encrypted and signed): the anchors that keep it (CORVAX
-  anchors, by default `corvax.sloev.workers.dev`) only see that *some* message waits for *some* address, its size and
+  anchors, by default `corvax.supernihil.party`) only see that *some* message waits for *some* address, its size and
   when it was left. Big messages (a help result) are split into parts and put back together on arrival.
 - Your swarm's ID is its CORVAX address, and everything from it is signed with that address's key. Post from a swarm is
   accepted exactly like a direct message from it: only from friends, plus connect requests with a valid invite.
@@ -227,7 +227,7 @@ swarms send each other.
 Post (see [post boxes](#post)) goes through CORVAX anchors over HTTPS: sealed, kept at most 7 days, deleted once
 picked up.
 
-The invite link points to `supernihil.party/sites/goober/join.html`. The invite itself is the part after `#`, which
+The invite link points to `goober.supernihil.party/join.html`. The invite itself is the part after `#`, which
 browsers never send to a server. That page only opens your own Goober Swarm at `127.0.0.1:5700` with the invite
 filled in.
 

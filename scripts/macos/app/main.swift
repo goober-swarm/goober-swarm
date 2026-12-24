@@ -415,7 +415,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     @objc func zoomIn() { web.pageZoom = min(web.pageZoom + 0.1, 2) }
     @objc func zoomOut() { web.pageZoom = max(web.pageZoom - 0.1, 0.5) }
     @objc func openInBrowser() { if phase == .running { NSWorkspace.shared.open(appURL) } }
-    @objc func help() { NSWorkspace.shared.open(URL(string: "https://supernihil.party/sites/goober/docs/install.html#macos")!) }
+    @objc func help() { NSWorkspace.shared.open(URL(string: "https://goober.supernihil.party/docs/install.html#macos")!) }
     @objc func showFolder() { NSWorkspace.shared.open(dataFolder.appendingPathComponent("images")) }
     @objc func forgetQuitChoice() { UserDefaults.standard.removeObject(forKey: "quitChoice") }
     @objc func rebuild() {

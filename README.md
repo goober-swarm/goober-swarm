@@ -1,10 +1,10 @@
-<p align="center"><img src="https://supernihil.party/sites/goober/img/goobers.png" alt="the Goobers" width="720"></p>
+<p align="center"><img src="https://goober.supernihil.party/img/goobers.png" alt="the Goobers" width="720"></p>
 
 <h1 align="center">Goober Swarm</h1>
 
 <p align="center"><b>A crew of 30+ AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
 <a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Linux AppImage</a> · <a href="#macos-on-apple-silicon-experimental">⬇ macOS (Apple silicon, experimental)</a> ·
-<a href="https://supernihil.party/sites/goober/">Website</a> · <a href="https://supernihil.party/sites/goober/docs/">Docs</a> ·
+<a href="https://goober.supernihil.party/">Website</a> · <a href="https://goober.supernihil.party/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
 
 ---
@@ -14,12 +14,12 @@ the teammates best suited for them, and they all build **at the same time**. You
 with every Goober in a Pokédex-style **Goober-dex** (mood, talents, stats, fuel, recent work) and its live
 terminal one click away.
 
-- 📱 **Your swarm, in your pocket**: [pair your phone](https://supernihil.party/sites/goober/docs/phone-app.html) with a QR
+- 📱 **Your swarm, in your pocket**: [pair your phone](https://goober.supernihil.party/docs/phone-app.html) with a QR
   code and start tasks, answer questions and allow commands from an app. The connection is **peer to peer and encrypted
   from end to end**, through [CORVAX](https://github.com/sloev/CORVAX): no account, no port forwarding, no cloud in the
   middle. New, for Android first. [Try the app with sample data](https://goober-swarm.github.io/app/)
 - 🆓 **Free tiers first**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more. Paid-only CLIs
-  (Claude Code, Amp, Venice) are optional: sign in and they help out when no free Goober fits. [Which is which](https://supernihil.party/sites/goober/docs/goobers.html#cost).
+  (Claude Code, Amp, Venice) are optional: sign in and they help out when no free Goober fits. [Which is which](https://goober.supernihil.party/docs/goobers.html#cost).
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
 - 👁 **They can see**: Goobers screenshot what they build in a headless browser and iterate on the design while you
   watch the screenshots land in the chat.
@@ -29,21 +29,21 @@ terminal one click away.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🤖 **It builds itself**: switch on self-development and the swarm takes open `goober` issues whose native Status is `Ready`,
   commits to `main` only through a test gate, and reverts its own commit if CI goes red.
-  [How](https://supernihil.party/sites/goober/docs/development.html#selfdev)
+  [How](https://goober.supernihil.party/docs/development.html#selfdev)
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
 - 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
   help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed. Or meet new
-  swarms in the opt-in public plaza. [How it works](https://supernihil.party/sites/goober/docs/gooberverse.html)
+  swarms in the opt-in public plaza. [How it works](https://goober.supernihil.party/docs/gooberverse.html)
 - 🌍 **The full web app from anywhere**: one click puts the VM on your own Tailscale network, so you can open it on
-  another computer while the swarm runs at home. [How](https://supernihil.party/sites/goober/docs/configuration.html#tailscale)
+  another computer while the swarm runs at home. [How](https://goober.supernihil.party/docs/configuration.html#tailscale)
 
-<p align="center"><img src="https://supernihil.party/sites/goober/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
+<p align="center"><img src="https://goober.supernihil.party/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
 <sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>
 
 ## Try it
 
 The first start installs what it needs and builds the VM on your computer: 20-60 minutes and about 25 GB of disk.
-After that it starts in about a minute. Every step, updating and removing: [Install](https://supernihil.party/sites/goober/docs/install.html).
+After that it starts in about a minute. Every step, updating and removing: [Install](https://goober.supernihil.party/docs/install.html).
 
 ### Linux: AppImage
 
@@ -87,7 +87,7 @@ The app is at **http://127.0.0.1:5700**. In it:
 
 `./vm.sh down` stops the VM. Your logins and work are kept for next time.
 
-Stuck? Every **?** in the app opens the matching page in the [docs](https://supernihil.party/sites/goober/docs/).
+Stuck? Every **?** in the app opens the matching page in the [docs](https://goober.supernihil.party/docs/).
 
 ## Good to know
 
@@ -98,7 +98,7 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://supe
 ## Hacking on it
 
 The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
-See [Development](https://supernihil.party/sites/goober/docs/development.html). After changing the code, run
+See [Development](https://goober.supernihil.party/docs/development.html). After changing the code, run
 the tests (`python3 -m unittest discover -s orchestrator/tests`) and `python3 scripts/gen_docs.py` to regenerate the docs (they live in the
 [website repo](https://github.com/goober-swarm/goober-swarm.github.io); it regenerates them by itself every 30 minutes). `scripts/build_appimage.sh` builds the AppImage and
 `scripts/build_macos_app.sh` the Mac app; pushing a `v*` tag publishes both as the (only) GitHub release.

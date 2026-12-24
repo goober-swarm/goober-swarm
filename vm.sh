@@ -110,7 +110,7 @@ cmd_deps_macos() {
   fi
   if ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
     if ! command -v brew >/dev/null 2>&1; then
-      echo "[!] QEMU is missing. The easy way is the app, which brings it along: https://supernihil.party/sites/goober/docs/install.html#macos"
+      echo "[!] QEMU is missing. The easy way is the app, which brings it along: https://goober.supernihil.party/docs/install.html#macos"
       echo "    To run from source, install Homebrew (https://brew.sh) and run './vm.sh deps' again."
       exit 1
     fi
