@@ -87,6 +87,7 @@ def load_or_create_secret(path) -> bytes:
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
             raise AuthConfigurationError("credential file must be regular and mode 0600 or stricter")
         with os.fdopen(fd, "rb") as handle:
+            fd = -1   # the handle owns it now: closing it again could close another thread's file (EBADF there)
             raw = handle.read(4097)
         if len(raw) > 4096:
             raise AuthConfigurationError("credential file is too large")
@@ -102,10 +103,8 @@ def load_or_create_secret(path) -> bytes:
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         raise AuthConfigurationError("credential file is malformed") from exc
     finally:
-        try:
+        if fd >= 0:
             os.close(fd)
-        except OSError:
-            pass
 
 
 def format_bearer_token(secret: bytes) -> str:
