@@ -23,6 +23,7 @@ CAN_BROWSE = os.environ.get("PHONE_BROWSER") == "required" or bool(
 
 class Waiting(TwoSwarms):
     """Ann's side is the page. Bob is her friend."""
+    boat = "print('boat')\n"
 
     def needs(self):
         s = self.ann.verse.state()
@@ -44,7 +45,7 @@ class Waiting(TwoSwarms):
         """One of each kind, oldest first: a result, a help request, an invite from the plaza, a connect request."""
         await self.befriend()
         (self.ann.repo / "boat.py").write_text("print('bota')\n")
-        await self.bob_answers(await self.ann_asks())
+        await self.bob_answers(await self.ann_asks(), text=self.boat)
         await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Look at my parser", [])
         self.ann.verse.invite()
         secret = next(k for k, v in self.ann.s["invites"].items() if not v.get("used"))
@@ -119,11 +120,23 @@ class InABrowser(Waiting):
     async def test_conversation(self):
         await self.befriend()
         (self.ann.repo / "boat.py").write_text("print('bota')\n")
-        v, room = self.bob.verse, lambda: next(iter(self.bob.s["rooms"]))
+        await self.browse("conversation", **self.steps())
+
+    async def test_on_the_phone(self):
+        async def everything():
+            self.boat = "print('boat')\n# " + "long " * 60 + "\n"
+            await self.everything()
+        await self.browse("on_the_phone", everything=everything, **self.steps())
+        self.assertEqual((self.ann.repo / "boat.py").read_text(), self.boat)
+
+    def steps(self):
+        """What happens on Bob's side, and to the line between them."""
+        def room(): return max(self.bob.s["rooms"], key=lambda k: self.bob.s["rooms"][k]["at"])
         async def bob_says():
+            v = self.bob.verse
             await v.say(room(), "I do")
             await v._post_room(room(), "Goose", "They float")
-        async def bob_works(): await v.decide_help(next(iter(self.bob.s["help"])), True)
+        async def bob_works(): await self.bob.verse.decide_help(next(iter(self.bob.s["help"])), True)
         async def bob_finishes():
             (h,) = self.bob.s["help"].values()
             (Path(h["folder"]) / "boat.py").write_text("print('boat')\n")
@@ -141,8 +154,8 @@ class InABrowser(Waiting):
             self.friend()["cx"] = self.cx
             await bob_returns()
         async def bob_asks(): await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Paint my boat", [], room=room())
-        await self.browse("conversation", bob_says=bob_says, bob_works=bob_works, bob_finishes=bob_finishes, bob_leaves=bob_leaves,
-                          bob_returns=bob_returns, nobody=nobody, bob_is_back=bob_is_back, bob_asks=bob_asks)
+        return dict(bob_says=bob_says, bob_works=bob_works, bob_finishes=bob_finishes, bob_leaves=bob_leaves, bob_returns=bob_returns,
+                    nobody=nobody, bob_is_back=bob_is_back, bob_asks=bob_asks)
 
     def friend(self): return self.ann.s["friends"][self.ann.id_of(self.bob)]
 

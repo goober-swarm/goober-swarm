@@ -158,3 +158,7 @@ nav button { min-height:44px; }
 .when { margin-left:8px; }
 .logbox { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; }
 a.round { text-decoration:none; color:inherit; }
+.ms.wrap span { white-space:normal; overflow-wrap:anywhere; } .ms.wrap { align-self:center; flex-wrap:wrap; justify-content:center; text-align:center; } .ms.wrap::before { display:none; }
+#vbody .b .hd, #vbody .card .hd { flex-wrap:wrap; } #vbody .hd.flag { color:var(--flag); }
+.df code { display:block; width:max-content; min-width:100%; } .df i { display:block; font-style:normal; white-space:pre; min-height:1.4em; }
+.df .a { background:#3fb95030; } .df .d { background:#f8514930; } .df .h { color:var(--dim); }
