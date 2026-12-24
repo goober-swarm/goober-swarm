@@ -55,6 +55,7 @@ NEVER_SEND = re.compile(r"(^|/)(\.env[^/]*|.*\.(pem|key|p12|pfx|keystore|jks)|id
                         r"[^/]*secret[^/]*|\.netrc|\.npmrc|\.pypirc|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|"
                         r"poetry\.lock|Cargo\.lock|uv\.lock|go\.sum)$", re.I)
 PLAZA_DEFAULT = {"on": False, "talk": False, "per_hour": 6}
+SAID_DAYS, SAID_SHOWN = 7, 200              # "What your Goobers said": how far back, and the most messages per friend
 PLAZA_KEEP = 200                           # messages kept
 
 
@@ -528,12 +529,46 @@ class Verse:
         await self._post_room(rid, "🧑 " + self.s["name"], text, person=True)
         asyncio.create_task(self._maybe_reply(rid, wait=20))  # ours answer too (after theirs had a moment)
 
+    def goobers_said(self) -> dict:
+        """What our Goobers told other swarms in the last SAID_DAYS days, newest first: per friend, and in the plaza.
+        It is read from the saved conversations each time, and goes nowhere but the owner's page."""
+        since = time.time() - SAID_DAYS * 86400
+
+        def ours(msgs, **where):
+            for m in msgs:
+                who = m["who"] if m["who"] != "🔒" else m.get("by") or m["text"].removeprefix("A message from ").split(" was not sent")[0]
+                if m["at"] >= since and not who.startswith(("🧑", "⚠")):
+                    held = m["who"] == "🔒"
+                    yield {"who": who, "at": m["at"], "text": "" if held else m["text"], "held": held, "state": m.get("state", ""), **where}
+
+        def group(gid, name, msgs, partial, talk, **more):
+            msgs.sort(key=lambda m: -m["at"])
+            held = sum(m["held"] for m in msgs)
+            return {"id": gid, "name": name, "talk": talk, "sent": len(msgs) - held, "held": held, "partial": partial, "msgs": msgs[:SAID_SHOWN], **more}
+
+        def full(msgs, most): return len(msgs) >= most and msgs[0]["at"] >= since      # so some of these days are gone
+
+        by_friend = {f: [] for f in self.s["friends"]}
+        for rid, r in self.s["rooms"].items(): by_friend.setdefault(r["friend"], []).append((rid, r))
+        out = []
+        for fid, rooms in by_friend.items():
+            msgs = [m for rid, r in rooms for m in ours([x for x in r["msgs"] if x["side"] == "us"], room=rid, topic=r["topic"])]
+            friend = fid in self.s["friends"]
+            if not friend and not msgs: continue
+            rec = rooms[0][1] if rooms else None
+            out.append(group(fid, self._fname(fid, rec), msgs, any(full(r["msgs"], MAX_MSGS) for _, r in rooms), friend and self.talk_of(fid)["on"],
+                             color=self._fcolor(fid, rec), friend=friend))
+        out.sort(key=lambda g: (-(g["msgs"][0]["at"] if g["msgs"] else 0), g["name"].lower()))
+        p = self.s["plaza_msgs"]
+        return {"days": SAID_DAYS, "friends": out,
+                "plaza": group("plaza", "The plaza", list(ours(x for x in p if x.get("mine"))), full(p, PLAZA_KEEP), self.s["plaza"]["talk"], on=self.s["plaza"]["on"])}
+
     async def _post_room(self, rid: str, who: str, text: str, person: bool = False):
         r = self.s["rooms"][rid]
         clean, blocked = self._guard().check(text)
         if blocked:
-            r["msgs"].append({"who": "🔒", "side": "us", "text": f"A message from {who} was not sent: it contained one of "
-                              "your secrets (disguised).", "at": time.time()})
+            r["msgs"].append({"who": "🔒", "side": "us", "by": who, "at": time.time(),
+                              "text": f"A message from {who} was not sent: it contained one of your secrets (disguised)."})
             self._touch(rid)
             if person: raise ValueError("Not sent: that message contains one of your secrets.")
             return
@@ -978,7 +1013,11 @@ class Verse:
         text = str(text).strip()[:2000]
         if not text: raise ValueError("Empty message.")
         text, blocked = self._guard().check(text)
-        if blocked: raise ValueError("Not sent: that message contains one of your secrets.")
+        if blocked:
+            if who:      # the owner sees that a Goober tried
+                self._plaza_add({"id": secrets.token_hex(5), "from": self.my_id(), "name": self.s["name"], "color": self.s["color"], "who": "🔒", "by": who,
+                                 "text": f"A message from {who} was not sent: it contained one of your secrets (disguised).", "at": time.time(), "mine": True})
+            raise ValueError("Not sent: that message contains one of your secrets.")
         msg = {"id": secrets.token_hex(5), "name": self.s["name"], "color": self.s["color"],
                "who": who or "🧑 " + self.s["name"], "text": text, "re": re_id}
         await self._plaza_send({"t": "say", **msg})
@@ -1020,7 +1059,7 @@ class Verse:
         if sum(1 for x in self.s["plaza_msgs"] if x.get("re") == msg["id"]) >= 2: return   # answered enough
         said = [x for x in self.s["said"].get("plaza", []) if time.time() - x < 3600]
         if len(said) >= cfg["per_hour"]: return
-        recent = self.s["plaza_msgs"][-12:]
+        recent = [x for x in self.s["plaza_msgs"] if x["who"] != "🔒"][-12:]
         name = self._pick_talker({"msgs": [{"who": x["who"], "side": "us" if x.get("mine") else "them"} for x in recent]})
         if not name: return
         self.s["said"]["plaza"] = said + [time.time()]

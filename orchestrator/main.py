@@ -1344,6 +1344,12 @@ async def api_verse_room(req: VerseRoomReq):
     return {"room": await _verse_await(verse.start_room(req.friend, req.topic))}
 
 
+@app.get("/api/verse/said")
+async def api_verse_said():
+    """What your Goobers told friends and the plaza in the last 7 days, from the conversations kept here."""
+    return verse.goobers_said()
+
+
 @app.get("/api/verse/rooms/{rid}")
 async def api_verse_thread(rid: str):
     """A whole conversation: messages, help requests and every step those took, oldest first."""

@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -508,6 +509,71 @@ class TestLoginFiles(HelpInRooms):
             await self.ann.verse.send_back(req, f"{login} is still wrong")
             self.assertEqual(self.bob.s["help"][req]["comment"], "‹SECRET_1› is still wrong")
         self.assertNotIn(login, json.dumps([m["body"] for m in self.ann.daemon.sent]))
+
+
+class TestWhatGoobersSaid(TwoSwarms):
+    """The owner's list of what their Goobers told others (#261)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.befriend()
+        self.b, self.v = self.ann.id_of(self.bob), self.ann.verse
+
+    def said(self): return {g["name"]: [(m["who"], m["text"]) for m in g["msgs"]] for g in self.v.goobers_said()["friends"]}
+
+    async def test_nothing_yet(self):
+        d = self.v.goobers_said()
+        self.assertEqual([(g["name"], g["sent"], g["held"], g["talk"], g["partial"]) for g in d["friends"] + [d["plaza"]]],
+                         [("bob", 0, 0, False, False), ("The plaza", 0, 0, False, False)])
+
+    async def test_only_our_goobers_per_friend(self):
+        cy = "c" * 64
+        self.ann.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456", "talk": {"on": True}}
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v._post_room(room, "Goose", "They float")
+        await self.bob.verse._post_room(room, "Codex", "Not ours")
+        self.v._new_room("0" * 10, cy, "Trains")
+        await self.v._post_room("0" * 10, "Claude", "They roll")
+        self.assertEqual(self.said(), {"Cy": [("Claude", "They roll")], "bob": [("Goose", "They float")]})       # newest first
+        self.assertEqual([g["talk"] for g in self.v.goobers_said()["friends"]], [True, False])
+        self.ann.s["rooms"][room]["msgs"][-2]["at"] -= 8 * 86400
+        self.assertEqual(self.said()["bob"], [])
+
+    async def test_held_back(self):
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v.set_plaza(True, True, 6)
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        bad = "9876543210jihgfedcba-ks"
+        await self.v._post_room(room, "Goose", bad)
+        for who in ("Goose", ""):
+            with self.assertRaises(ValueError): await self.v.plaza_say(bad, who=who)
+        with self.assertRaises(ValueError): await self.v.say(room, bad)            # the owner's own isn't a Goober's
+        self.ann.s["rooms"][room]["msgs"].append({"who": "🔒", "side": "us", "at": time.time(),      # as v2.12 saved it
+                                                  "text": "A message from Claude was not sent: it contained one of your secrets (disguised)."})
+        d = self.v.goobers_said()
+        self.assertEqual([(m["who"], m["held"], m["text"]) for m in d["friends"][0]["msgs"]], [("Claude", True, ""), ("Goose", True, "")])
+        self.assertEqual([(g["sent"], g["held"]) for g in (d["friends"][0], d["plaza"])], [(0, 2), (0, 1)])
+        self.assertNotIn(bad, json.dumps(d))
+        self.assertNotIn(bad, self.v.path.read_text())
+
+    async def test_a_removed_friend_and_the_plaza(self):
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v._post_room(room, "Goose", "They float")
+        await self.v.set_plaza(True, True, 6)
+        await self.v.plaza_say("Hello all")
+        await self.v.plaza_say("Welcome", who="Goose")
+        await self.v.remove(self.b)
+        d = self.v.goobers_said()
+        self.assertEqual([(g["name"], g["friend"], g["talk"], g["sent"]) for g in d["friends"]], [("bob", False, False, 1)])
+        self.assertEqual([m["text"] for m in d["plaza"]["msgs"]], ["Welcome"])
+
+    async def test_when_older_ones_have_dropped_out(self):
+        room = await self.v.start_room(self.b, "Boats")
+        r = self.ann.s["rooms"][room]
+        r["msgs"] = [{"who": "Goose", "side": "us", "text": str(i), "at": time.time() - 200 + i} for i in range(200)]
+        self.assertTrue(self.v.goobers_said()["friends"][0]["partial"])
+        r["msgs"][0]["at"] -= 8 * 86400
+        self.assertFalse(self.v.goobers_said()["friends"][0]["partial"])
 
 
 class TestLine(TwoSwarms):
