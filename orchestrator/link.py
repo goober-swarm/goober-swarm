@@ -40,7 +40,7 @@ from scrub import SECRET_FILES, Guard, Scrubber, secrets_in_file
 
 STATE = Path.home() / ".config" / "goober" / "verse.json"
 INVITE_DAYS = 7
-SITE = "https://supernihil.party/sites/goober/join.html"
+SITE = "https://goober.supernihil.party/join.html"
 NAME_RE = re.compile(r"[^\w '’.!-]")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 TALK_DEFAULT = {"on": False, "per_hour": 20, "rounds": 4}

@@ -21,7 +21,7 @@ import ast, html, json, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HOME = "https://supernihil.party/sites/goober/"          # where people see it; GitHub Pages only publishes it
+HOME = "https://goober.supernihil.party/"          # where people see it; GitHub Pages only publishes it
 SITE = Path(os.environ.get("GOOBER_SITE") or ROOT.parent / "goober-swarm.github.io" / "docs").resolve()
 ORCH, SRC, OUT = ROOT / "orchestrator", ROOT / "docs-src", SITE / "docs"
 REPO = "https://github.com/goober-swarm/goober-swarm"

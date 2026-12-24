@@ -19,4 +19,4 @@ On first run they:
 
 After that it starts in about a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
 
-Install, update and remove, step by step: https://supernihil.party/sites/goober/docs/install.html · Like it? ☕ https://buymeacoffee.com/sloev
+Install, update and remove, step by step: https://goober.supernihil.party/docs/install.html · Like it? ☕ https://buymeacoffee.com/sloev

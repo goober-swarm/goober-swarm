@@ -13,7 +13,7 @@ use iroh::{PublicKey, SecretKey};
 pub fn anchors() -> Vec<String> {
     std::env::var("GOOBER_CORVAX_ANCHORS").ok().filter(|v| !v.trim().is_empty())
         .map(|v| v.split(',').map(|x| x.trim().trim_end_matches('/').to_string()).collect())
-        .unwrap_or_else(|| vec!["https://corvax.sloev.workers.dev".to_string()])
+        .unwrap_or_else(|| vec!["https://corvax.supernihil.party".to_string()])
 }
 pub use corvax::topic::LEASE_MS;
 const T: Duration = Duration::from_secs(10);
