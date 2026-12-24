@@ -111,9 +111,9 @@ const tests = {
     assert.equal(w.swarm.messages.t1.filter(m => m.body === 'Use the phone setting').length, 1); await done(page);
   },
   async 'pictures, videos and sound show by themselves, and play on when a message comes'() {
-    const w = new World(), real = ACTIONS.image, asked = [], CUT = 1000, files = {webm:['video/webm', FILM], ogg:['audio/ogg', TONE]}; w.grant = true;
+    const w = new World(), real = ACTIONS.image, asked = [], CUT = 1000, files = {webm:['video/webm', FILM], ogg:['audio/ogg', TONE], svg:['image/svg+xml', btoa('<svg xmlns="http://www.w3.org/2000/svg" width="77" height="77"><script>parent.ran = true</script><circle cx="38" cy="38" r="30"/></svg>')]}; w.grant = true;
     const show = (name, ...frames) => w.swarm.messages.t1.push({sender:'Claude', target:'USER', kind:'SHOT', ts:Date.now() / 1000, body:JSON.stringify({target:name, media:true, caption:'This is ' + name, frames:frames.map(src => ({src}))})});
-    show('clip.webm', '/shots/t1/m1.webm', '/shots/t1/m1-sheet.webp'); show('tone.ogg', '/shots/t1/m2.ogg'); show('long.webm', '/shots/t1/big.webm'); show('broken.webm', '/shots/t1/broken.webm');
+    show('clip.webm', '/shots/t1/m1.webm', '/shots/t1/m1-sheet.webp'); show('tone.ogg', '/shots/t1/m2.ogg'); show('robot.svg', '/shots/t1/m3.svg'); show('long.webm', '/shots/t1/big.webm'); show('broken.webm', '/shots/t1/broken.webm');
     ACTIONS.image = (_, a) => {
       asked.push(a.src); const ext = a.src.split('.').pop(); if (!files[ext]) return real(_, a);
       const [type, b64] = files[ext], all = a.src.includes('broken') ? 'nonsense' : atob(b64);
@@ -124,6 +124,7 @@ const tests = {
       await page.waitForFunction(() => document.querySelector('#log video')?.videoWidth === 64 && document.querySelector('#log audio')?.duration > 0.4 && document.querySelector('#log .shots img')?.naturalWidth);
       assert.ok(!asked.some(s => s.includes('sheet')), 'the video, without its sheet of frames');
       await see(page, 'can\'t show webm files'); await see(page, 'Show video · 23 MB'); assert.equal(asked.filter(s => s.includes('big')).length, 1);
+      await page.waitForFunction(() => [...document.querySelectorAll('#log .shots img')].some(i => i.naturalWidth === 77)); assert.equal(await page.evaluate(() => window.ran), undefined);
       const n = asked.length;
       await page.evaluate(() => { const v = document.querySelector('#log video'); v.loop = true; v.muted = true; window.film = v; return v.play(); });
       await page.locator('#msg').fill('Nice film'); await tap(page, 'Send'); await see(page, 'Nice film'); await page.getByText('Sending…').waitFor({state:'detached'});

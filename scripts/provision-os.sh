@@ -23,7 +23,7 @@ sudo rm -rf /snap /var/snap /var/lib/snapd /var/cache/snapd /home/*/snap
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg less fonts-liberation \
-  ripgrep fonts-noto-color-emoji ffmpeg imagemagick gifsicle webp bubblewrap libseccomp2   # @SEARCH; emoji in @SHOT; media tools; codex sandbox + syscall policy
+  ripgrep fonts-noto-color-emoji ffmpeg imagemagick librsvg2-bin gifsicle webp bubblewrap libseccomp2   # @SEARCH; emoji in @SHOT; media tools (librsvg2-bin: ImageMagick reads SVG); codex sandbox + syscall policy
 
 # Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
 # AppArmor, so allow them for bwrap only (not system-wide).

@@ -3,7 +3,8 @@
 // messages travel (corvax.js does) or how they look (screens.js does).
 export const VERSION = 1;
 const WAIT = 15000, PIECE = 262144, LONGEST = 250000;      // bytes in one message; the swarm takes 256 KiB
-const MEDIA = /^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|wav|ogg|mp4|aac|flac))$/;
+// An SVG is only ever shown in an <img>, where its scripts don't run.
+const MEDIA = /^(image\/(png|jpeg|webp|gif|svg\+xml)|video\/(mp4|webm|quicktime)|audio\/(mpeg|wav|ogg|mp4|aac|flac))$/;
 const OVER = ['denied', 'expired', 'unknown'];               // the swarm's last word: it closes the connection next
 const values = (o, key = 'id') => Object.entries(o || {}).map(([k, v]) => ({...v, [key]:k}));
 
