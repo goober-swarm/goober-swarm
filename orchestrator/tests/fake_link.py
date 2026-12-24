@@ -170,7 +170,7 @@ class Swarm:
 
     async def submit_task(self, goal, _ws, **kw) -> str:
         tid = f"task-{len(self.tasks) + 1}"
-        self.tasks[tid] = {"goal": goal, "status": "RUNNING", **kw}
+        self.tasks[tid] = {"id": tid, "goal": goal, "status": "RUNNING", **kw}
         return tid
 
     def finish(self, tid: str, status: str, result: str):

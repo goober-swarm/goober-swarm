@@ -69,7 +69,7 @@ function sample() {
       friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
       requests:{q1:{name:'Noor\'s swarm', color:'#d2a8ff', at:t - 300}}, invites:{},
       help:{h1:{from:'robin', from_name:'Robin\'s swarm', from_color:'#7ee787', room:'c1', brief:'Our date parser fails on leap days. Could your swarm have a look?', files:['dates.py', 'test_dates.py'], status:'new', at:t - 1200}},
-      asks:{a1:{friend:'kim', friend_name:'Kim\'s workshop', friend_color:'#ffa657', room:'c2', brief:'Add a test for the greeting function', status:'done', at:t - 9000, result_files:['greet.py', 'test_greet.py'], summary:'I made the greeting say hello properly, and added a test for it.'}},
+      asks:{a1:{friend:'kim', friend_name:'Kim\'s workshop', friend_color:'#ffa657', room:'c2', brief:'Add a test for the greeting function', status:'done', again:true, at:t - 9000, result_files:['greet.py', 'test_greet.py'], summary:'I made the greeting say hello properly, and added a test for it.'}},
       rooms:{c1:{friend:'robin', topic:'How should we test the parser?'}, c2:{friend:'kim', topic:'Slow builds'}}},
   };
   for (const [k, x] of Object.entries(messages)) state.tasks[k].last = x.at(-1).ts;
@@ -147,7 +147,7 @@ export const ACTIONS = {
     for (const [req, x] of Object.entries(v.asks)) if (x.room === a.id) {
       out.push({k:'help', req, side:'us', brief:x.brief, files:['greet.py'], status:x.status, at:x.at});
       out.push({k:'step', req, side:'them', status:'done', at:x.at + 600, summary:x.summary, files:x.result_files, mine:true, last:x.status === 'done'});
-      if (x.status !== 'done') out.push({k:'step', req, side:'us', status:x.status, at:x.done, mine:true, last:true});
+      if (x.status !== 'done') out.push({k:'step', req, side:'us', at:x.done, mine:true, ...(x.status === 'sent' ? {status:'back', comment:x.comment} : {status:x.status, last:true})});
     }
     return {n:v.rooms[a.id].n || 0, entries:out.sort((x, y) => x.at - y.at).slice(-(a.most || 60))};
   },
@@ -177,6 +177,7 @@ export const ACTIONS = {
   'help.decline': (w, a) => { the(w.state.verse.help, a.req, 'request'); step(w, 'help', a.req, 'declined'); return {output:'Declined.'}; },
   'ask.apply': (w, a) => { the(w.state.verse.asks, a.req, 'result'); step(w, 'asks', a.req, 'applied'); return {output:'Applied 2 files. (Sample data.)'}; },
   'ask.dismiss': (w, a) => { the(w.state.verse.asks, a.req, 'result'); step(w, 'asks', a.req, 'dismissed'); return {output:'Dismissed.'}; },
+  'ask.back': (w, a) => { const x = the(w.state.verse.asks, a.req, 'result'); w.change(() => { x.comment = a.comment; }); step(w, 'asks', a.req, 'sent'); return {output:`Sent back to ${x.friend_name}. (Sample data.)`}; },
   'room.start': (w, a) => { the(w.state.verse.friends, a.friend, 'friend'); const id = 'c' + rid(); w.rooms[id] = []; w.change(s => { s.verse.rooms[id] = {friend:a.friend, topic:a.topic, at:now(), count:0}; }); return {room:id}; },
   'room.say': (w, a) => {
     the(w.state.verse.rooms, a.id, 'conversation'); say(w, a.id, '🧑 You', 'us', a.text);

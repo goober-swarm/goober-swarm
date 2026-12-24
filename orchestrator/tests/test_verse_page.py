@@ -137,10 +137,20 @@ class InABrowser(Waiting):
             await v.say(room(), "I do")
             await v._post_room(room(), "Goose", "They float")
         async def bob_works(): await self.bob.verse.decide_help(next(iter(self.bob.s["help"])), True)
+        async def bob_says_no(): await self.bob.verse.decide_help(next(iter(self.bob.s["help"])), False)
         async def bob_finishes():
             (h,) = self.bob.s["help"].values()
             (Path(h["folder"]) / "boat.py").write_text("print('boat')\n")
             self.bob.swarm.finish(h["tid"], "DONE", "Fixed it. " + "a_very_long_name_" * 12)
+        async def bob_is_old():
+            d = self.bob.daemon
+            await self.ann.verse._on_msg(d.id, {"t": "hi", "name": "bob"}, d.a)
+        async def bob_sends_back():
+            h, = (k for k, v in self.bob.s["asks"].items() if v["status"] == "done")
+            await self.bob.verse.send_back(h, "Blue, not red")
+        async def ann_finishes():
+            h = max(self.ann.s["help"].values(), key=lambda h: h["at"])
+            self.ann.swarm.finish(h["tid"], "DONE", "Painted it")
         async def bob_leaves():
             await self.bob.offline()
             self.see_bob(False)
@@ -155,7 +165,7 @@ class InABrowser(Waiting):
             await bob_returns()
         async def bob_asks(): await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Paint my boat", [], room=room())
         return dict(bob_says=bob_says, bob_works=bob_works, bob_finishes=bob_finishes, bob_leaves=bob_leaves, bob_returns=bob_returns,
-                    nobody=nobody, bob_is_back=bob_is_back, bob_asks=bob_asks)
+                    nobody=nobody, bob_says_no=bob_says_no, bob_is_old=bob_is_old, bob_sends_back=bob_sends_back, ann_finishes=ann_finishes, bob_is_back=bob_is_back, bob_asks=bob_asks)
 
     def friend(self): return self.ann.s["friends"][self.ann.id_of(self.bob)]
 

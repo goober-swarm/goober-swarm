@@ -421,9 +421,9 @@ const HST = {new:'waiting for you', sent:'sent', working:'working on it', declin
 /** A step of a help request, by whose it is. The web app says the same. */
 const STEP = {
   us:{working:n => 'You said yes. Your swarm is on it.', declined:n => 'You said no.', done:n => 'Your swarm finished, and the result went back.', failed:n => 'Your swarm couldn\'t finish it.',
-      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.'},
+      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.', back:n => 'You sent the result back with a comment.'},
   them:{working:n => `${n} said yes. Their swarm is on it.`, declined:n => `${n} said no.`, done:n => `${n}'s swarm finished.`, failed:n => `${n}'s swarm couldn't finish it.`,
-      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`},
+      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`, back:n => `${n} sent the result back with a comment.`},
 };
 const YESNO = req => btn('Yes, my swarm does it', 'help.accept', req, 'go') + btn('No', 'help.decline', req);
 const clock = at => { const d = new Date(at * 1000), day = d.toDateString() === new Date().toDateString() ? {} : {day:'numeric', month:'short'}; return ` · ${d.toLocaleString([], {...day, hour:'2-digit', minute:'2-digit'})}`; };
@@ -439,7 +439,9 @@ function entry(e, name) {
   if (e.k === 'help') return `<div class="card ${e.side === 'them' && e.status === 'new' ? 'need' : ''}"><div class="hd">🤝 ${e.side === 'us' ? `You asked ${esc(name)} for help` : `${esc(name)} asks your swarm for help`}${clock(e.at)}</div><p>${esc(e.brief)}</p>
     ${e.files?.length ? `<p class="hd">With ${esc(e.files.join(', '))}</p>` : ''}${arrived(e, name)}
     ${e.side === 'them' && e.status === 'new' ? `<div class="btns">${YESNO(e.req)}</div>` : ''}${e.tid ? `<div class="btns"><button class="pill" data-do="show" data-a="#task=${escA(e.tid)}">Open the task</button></div>` : ''}</div>`;
-  const what = esc((STEP[e.side]?.[e.status] || (() => e.status))(name)), mine = e.mine && e.last && ['done', 'failed'].includes(e.status);
+  const what = esc((STEP[e.side]?.[e.status] || (() => e.status))(name) + (e.status === 'declined' && e.why ? ' ' + e.why : '')), mine = e.mine && e.last && ['done', 'failed'].includes(e.status);
+  if (e.status === 'back') { const ask = e.side === 'them' && e.last; return `<div class="card ${ask ? 'need' : ''}"><div class="hd">${what}${clock(e.at)}</div><p>${esc(e.comment)}</p>${arrived(e, name)}
+    ${ask ? `<div class="btns">${YESNO(e.req)}</div>` : ''}</div>`; }
   if (!e.summary && !e.files?.length && !mine) return `<div class="ms wrap"><span>${what}${clock(e.at)}</span>${arrived(e, name)}</div>`;
   return `<div class="card ${mine && e.status === 'done' ? 'need' : ''}"><div class="hd">${what}${clock(e.at)}</div>${e.summary ? `<p>${esc(e.summary)}</p>` : ''}
     ${e.files?.length ? `<p class="hd">Changed: ${esc(e.files.join(', '))}</p>` : ''}${arrived(e, name)}
@@ -469,8 +471,8 @@ function needs(v) {
       btn('Accept', 'verse.accept', r.id, 'go') + btn('Decline', 'verse.decline', r.id))})),
     ...v.invites.map(r => ({at:r.at, html:card(r.name, r.color, 'invites you to connect. You met in the plaza.', r.at, '', '',
       btn('Accept', 'invite.accept', r.id, 'go') + btn('Decline', 'invite.decline', r.id))})),
-    ...v.help.filter(h => h.status === 'new').map(h => ({at:h.at, html:card(h.from_name, h.from_color, 'asks your swarm for help. Do you take it on?', h.at, away(h.from),
-      `<p>${esc(h.brief)}</p>${h.files.length ? `<p class="hd">With ${esc(h.files.join(', '))}</p>` : ''}`, YESNO(h.req) + see(h.room))})),
+    ...v.help.filter(h => h.status === 'new').map(h => ({at:h.at, html:card(h.from_name, h.from_color, h.comment ? 'sent your swarm\'s result back with a comment. Does your swarm go on?' : 'asks your swarm for help. Do you take it on?', h.at, away(h.from),
+      `${h.comment ? `<p>${esc(h.comment)}</p><p class="hd">They first asked: ${esc(h.brief)}</p>` : `<p>${esc(h.brief)}</p>`}${h.files.length ? `<p class="hd">With ${esc(h.files.join(', '))}</p>` : ''}`, YESNO(h.req) + see(h.room))})),
     ...v.asks.filter(a => a.status === 'done').map(a => ({at:a.at, html:card(a.friend_name, a.friend_color, 'finished what you asked for.', a.at, away(a.friend),
       `<p>${esc(a.brief)}</p>`, `<button class="pill go" data-do="show" data-a="#result=${escA(a.req)}">See the changes</button>${see(a.room)}`)})),
   ].sort((a, b) => b.at - a.at);
@@ -515,7 +517,9 @@ function renderVerse() {
         : (Object.entries(d.changes || d.files || {}).map(([f, text]) => `<div class="card"><details open><summary>📄 ${esc(f)}</summary>${!text ? '<p>The same as what you have now.</p>' : d.changes ? diffHtml(text) : `<pre><code>${esc(text)}</code></pre>`}</details></div>`).join('') || '<div class="card"><p>No changed files came back.</p></div>')
           + (d.deleted?.length ? `<div class="card"><p>They deleted ${esc(d.deleted.join(', '))}. Applying doesn't delete it on your side.</p></div>` : '')}
       ${['done', 'failed'].includes(a.status) && d && !d.error && (a.status === 'failed' || !a.result_files.length) ? `<div class="card"><div class="btns">${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}
-      ${a.status === 'done' && d && !d.error && a.result_files.length ? `<div class="card need"><p>Applying writes ${a.result_files.length === 1 ? 'this file' : `these ${a.result_files.length} files`} into the repository you asked from.</p><div class="btns">${btn('Apply to my repository', 'ask.apply', a.req, 'go')}${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}`;
+      ${a.status === 'done' && d && !d.error && a.result_files.length ? `<div class="card need"><p>Applying writes ${a.result_files.length === 1 ? 'this file' : `these ${a.result_files.length} files`} into the repository you asked from.</p><div class="btns">${btn('Apply to my repository', 'ask.apply', a.req, 'go')}${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}
+      ${a.again ? '<div class="ms wrap"><span>Not right yet? Write what should be different, and it goes back to them.</span></div>' : a.no_again && ['done', 'failed'].includes(a.status) ? `<div class="ms wrap"><span>${esc(a.no_again)}</span></div>` : ''}` + unsent('result:' + view.id);
+    say = a?.again ? 'What should be different?' : '';
   } else {
     const list = needs(v), gone = v.rooms.filter(r => !v.friends.some(f => f.id === r.friend));
     sub = v.running === false ? 'The connection to other swarms is down' : `${v.friends.filter(f => f.online).length} of ${v.friends.length} friends online`;
@@ -576,6 +580,7 @@ async function deliver(o) {
     if (o.a === 'task.write') await loadThread();
     outbox = outbox.filter(x => x !== o);
     if (here === o.where && o.a === 'task.start') show('#task=' + d.task_id);
+    if (here === o.where && o.a === 'ask.back') { toast(d.output); const q = last?.verse?.asks.find(x => x.req === o.args.req); show(q?.room ? '#room=' + q.room : '#verse'); }
     if (here === o.where && o.a === 'room.start') show('#room=' + d.room);
   } catch (e) { o.state = e.lost ? 'lost' : 'failed'; o.why = e.message; }
   saveOutbox(); logKey = ''; render();
@@ -589,6 +594,7 @@ function vsend() {
   const text = $('vmsg').value.trim(); if (!text) return;
   $('vmsg').value = ''; grow($('vmsg'), 'vsend');
   if (view.k === 'room') post('room:' + view.id, 'room.say', {id:view.id, text}, text);
+  if (view.k === 'result') post('result:' + view.id, 'ask.back', {req:view.id, comment:text}, text);
   if (view.k === 'friend') post('friend:' + view.id, 'room.start', {friend:view.id, topic:text}, text);
 }
 async function attach(file) {

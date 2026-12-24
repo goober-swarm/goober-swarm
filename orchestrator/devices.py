@@ -220,9 +220,11 @@ class Devices:
                 "requests": {r["id"]: _some(r, "name", "color", "at") for r in v["requests"]},
                 "invites": {r["id"]: _some(r, "name", "color", "at") for r in v["plaza"]["invites"]},
                 "help": {h["req"]: {**_some(h, "room", "from", "from_name", "from_color", "status", "at"),
-                                    "brief": str(h["brief"])[:4000], "files": list(h["files"])[:50]} for h in v["help"][:20]},
+                                    "brief": str(h["brief"])[:4000], "files": list(h["files"])[:50],
+                                    **({"comment": str(h["comment"])[:4000]} if h.get("comment") else {})} for h in v["help"][:20]},
                 "asks": {a["req"]: {**_some(a, "room", "friend", "friend_name", "friend_color", "status", "at"), "brief": str(a["brief"])[:4000],
-                                    "summary": str(a.get("summary") or "")[:2000], "result_files": list(a["result_files"])[:50]}
+                                    "summary": str(a.get("summary") or "")[:2000], "result_files": list(a["result_files"])[:50],
+                                    **_some(a, "again", "no_again", "results")}
                          for a in v["asks"][:20]},
                 "rooms": {r["id"]: {**_some(r, "friend", "friend_name", "topic", "n"), "at": r["at"] or now, "count": r["count"],
                                     "writing": bool(r["writing"]),
@@ -498,6 +500,9 @@ async def _room_start(self, a, args):
     return {"room": await self.verse.start_room(_text(args, "friend", 200), _text(args, "topic", 200), wait=False)}
 
 
+async def _back(self, a, args): return {"output": await self.verse.send_back(_text(args, "req", 200), _text(args, "comment", 8000))}
+
+
 READS = {"messages", "thread", "room", "result", "image"}
 #: Everything a paired device may ask for. Anything else is refused. The same list is in static/phone/sample.js and
 #: in docs-src/phone-app.md; a test compares them.
@@ -513,5 +518,6 @@ ACTIONS = {
     "invite.decline": _verse(lambda v, i: v.plaza_invite_answer(i, False), "id"),
     "help.accept": _verse(lambda v, i: v.decide_help(i, True), "req"), "help.decline": _verse(lambda v, i: v.decide_help(i, False), "req"),
     "ask.apply": _verse(lambda v, i: v.apply_help(i), "req"), "ask.dismiss": _verse(lambda v, i: v.dismiss("asks", i), "req"),
+    "ask.back": _back,
     "room.start": _room_start, "room.say": Devices._say_in,
 }

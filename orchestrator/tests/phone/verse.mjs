@@ -56,6 +56,12 @@ const tests = {
     await button(page, 'Send to bob').click(); await see(page, 'You asked bob for help');
     await step('bob_works'); await see(page, 'bob said yes'); await step('bob_finishes'); await see(page, 'bob\'s swarm finished');
     await page.getByText('See the changes: boat.py').click(); await see(page, '+print(\'boat\')'); await fits(page, 'conversation-desktop');
+    // back with a comment, for another round
+    await page.getByText('Send back with a comment').click(); await page.getByLabel('What should be different?').fill('Again, please'); await fits(page, 'send-back');
+    await button(page, 'Send back to bob').press('Enter'); await see(page, 'You sent the result back'); await see(page, 'Again, please');
+    assert.equal(await button(page, 'Apply to my repo').count(), 0);
+    await step('bob_works'); await step('bob_finishes'); await page.waitForFunction(() => document.getElementById('vlog').textContent.split('bob\'s swarm finished').length === 3);
+    await step('bob_is_old'); await see(page, 'needs an update before it can take a result back'); assert.equal(await page.getByText('Send back with a comment').count(), 0);
     await button(page, 'Apply to my repo').click(); await button(page, 'Apply').click(); await see(page, 'You applied the changes');
     // offline, and not delivered
     await step('bob_leaves'); await page.locator('#vsay').fill('Are you there?'); await page.keyboard.press('Enter'); await see(page, 'Waits for bob, who is offline');
@@ -77,6 +83,8 @@ const tests = {
     await page.getByRole('group', {name:'Dee'}).getByRole('button', {name:'Accept'}).click(); await cards(3); await see(page, 'Dee is now in your Gooberverse');
     await page.getByRole('group', {name:'Cy'}).getByRole('button', {name:'Decline'}).click(); await cards(2);
     await button(page, 'See the changes').click(); await see(page, '+print(\'boat\')'); await see(page, '-print(\'bota\')'); await fits(page, 'm-changes');
+    await page.getByPlaceholder('What should be different?').fill('A capital B'); await page.locator('#vsend').click(); await see(page, 'You sent the result back'); await see(page, 'A capital B'); await fits(page, 'm-back');
+    await step('bob_says_no'); await see(page, 'bob said no.'); await button(page, 'See the changes').click(); await see(page, '+print(\'boat\')');
     assert.ok(await page.evaluate(() => document.querySelector('.df').scrollWidth > document.querySelector('.df').clientWidth), 'a long line scrolls in its own block');
     await button(page, 'Apply to my repository').click(); await see(page, 'You applied the changes to your repo.'); await fits(page, 'm-conversation');
     await nav.click(); await cards(1); await button(page, 'Open the conversation').click(); await see(page, 'bob asks your swarm for help');
@@ -88,7 +96,10 @@ const tests = {
     await step('nobody'); await write('Hello?'); await see(page, 'Not delivered'); await fits(page, 'm-not-delivered'); await step('bob_is_back');
     await nav.click(); await button(page, /^bob ?online/).click(); await see(page, 'Conversations'); await fits(page, 'm-friend');
     await write('Release day'); await see(page, 'Let\'s talk about: Release day'); await step('bob_asks'); await nav.click(); await cards(1); await see(page, 'Paint my boat');
-    await button(page, 'No').click(); await cards(0); await see(page, 'Nothing is waiting for you.'); assert.deepEqual(page.bad, []);
+    await button(page, 'Yes, my swarm does it').click(); await cards(0); await see(page, 'Nothing is waiting for you.');
+    await step('ann_finishes'); await step('bob_sends_back'); await cards(1); await see(page, 'Blue, not red'); await see(page, 'They first asked: Paint my boat'); await fits(page, 'm-sent-back');
+    await button(page, 'Open the conversation').click(); await see(page, 'bob sent the result back with a comment.'); await button(page, 'No').click(); await see(page, 'You said no.');
+    assert.deepEqual(page.bad, []);
   },
 };
 try { await tests[name](); } catch (e) { console.error(e); process.exitCode = 1; }
