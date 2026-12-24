@@ -381,6 +381,34 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             msgs = (await p.do("room", id=room, since=0))["d"]["messages"]
             self.assertEqual([m["text"] for m in msgs], ["Let's talk about: Tests", "Hello"]); self.assertNotIn("id", msgs[0])
 
+    async def test_a_conversation_with_help_in_it(self):
+        async with world() as w:
+            w.verse.s["friends"][FRIEND] = {"name": "Ann", "color": "#112233"}
+            w.verse.send = mock.AsyncMock(return_value={"t": "ok", "posted": True}); w.verse._maybe_reply = mock.AsyncMock(); w.verse._guard = lambda: P_Guard()
+            p = await w.pair(); room = (await p.do("room.start", friend=FRIEND, topic="Tests"))["d"]["room"]; await asyncio.sleep(0.05)
+            w.verse._on_help(FRIEND, {"req": "a" * 10, "room": room, "brief": "Look", "files": {"a.py": SECRET}})
+            await p.do("help.decline", req="a" * 10)
+            d = (await p.do("thread", id=room))["d"]
+            self.assertEqual([(e["k"], e["side"], e.get("status"), e.get("state")) for e in d["entries"]],
+                             [("say", "us", None, "waits"), ("help", "them", "declined", None), ("step", "us", "declined", "waits")])
+            self.assertNotIn(SECRET, json.dumps(d)); self.assertNotIn("more", d)
+            self.assertEqual(d["n"], w.dev.snapshot()["verse"]["rooms"][room]["n"])
+            w.verse.s["rooms"][room]["msgs"] = [{"who": "🧑 Ann", "side": "them", "text": f"{i} " + "ø" * 3900, "at": i} for i in range(1, 101)]
+            d = (await p.do("thread", id=room, most=100))["d"]
+            self.assertTrue(d["more"]); self.assertLess(len(json.dumps(d, ensure_ascii=False).encode()), D.PAGE + 9000)
+            self.assertEqual(d["entries"][-1]["status"], "declined")                 # the newest, never the oldest
+            self.assertEqual(len((await p.do("thread", id=room, most=5))["d"]["entries"]), 5)
+
+    async def test_the_changes_fit_in_one_answer(self):
+        async with world() as w:
+            w.verse.s["friends"][FRIEND] = {"name": "Ann", "color": "#112233"}
+            w.verse.s["asks"]["a"] = {"friend": FRIEND, "brief": "b", "files": [], "status": "done", "at": 9, "log": [],
+                                      "result": {"files": {"a.py": "x = 1\n", "b.py": "ø\"\n" * 100_000, "c.py": "y\n"}, "deleted": [], "summary": "ok"}}
+            p = await w.pair(); d = (await p.do("result", req="a", changes=True))["d"]
+            self.assertIn("+x = 1", d["changes"]["a.py"]); self.assertIn("The rest is in the web app", d["changes"]["b.py"]); self.assertEqual(len(d["changes"]), 3)
+            self.assertLess(len(json.dumps(d, ensure_ascii=False).encode()), 262_144)
+            self.assertIn("a.py", (await p.do("result", req="a"))["d"]["files"])      # an app from before asks for the files
+
     async def test_a_slow_action_is_answered_in_time(self):
         async with world() as w:
             w.verse.s["requests"]["q"] = {"name": "Bo", "color": "#112233", "secret": "x", "at": 1}

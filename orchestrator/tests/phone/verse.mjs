@@ -70,6 +70,26 @@ const tests = {
     await button(page, /not connected anymore/).click(); await button(page, /^Boats/).click(); await see(page, 'I do'); assert.equal(await page.locator('#vsay').isDisabled(), true);
     await button(page, 'Remove conversation').click(); await button(page, 'Remove').click(); await see(page, 'Nobody yet'); assert.deepEqual(page.bad, []);
   },
+  async on_the_phone() {
+    const page = await open('/m#verse'), nav = page.locator('#n-verse'), cards = n => page.waitForFunction(n => document.querySelectorAll('#vbody .card.need').length === n, n);
+    await see(page, 'Nothing is waiting for you.'); await see(page, 'No friends yet'); await fits(page, 'm-empty');
+    await step('everything'); await cards(4); await fits(page, 'm-needs-you');
+    await page.getByRole('group', {name:'Dee'}).getByRole('button', {name:'Accept'}).click(); await cards(3); await see(page, 'Dee is now in your Gooberverse');
+    await page.getByRole('group', {name:'Cy'}).getByRole('button', {name:'Decline'}).click(); await cards(2);
+    await button(page, 'See the changes').click(); await see(page, '+print(\'boat\')'); await see(page, '-print(\'bota\')'); await fits(page, 'm-changes');
+    assert.ok(await page.evaluate(() => document.querySelector('.df').scrollWidth > document.querySelector('.df').clientWidth), 'a long line scrolls in its own block');
+    await button(page, 'Apply to my repository').click(); await see(page, 'You applied the changes to your repo.'); await fits(page, 'm-conversation');
+    await nav.click(); await cards(1); await button(page, 'Open the conversation').click(); await see(page, 'bob asks your swarm for help');
+    await button(page, 'Yes, my swarm does it').click(); await see(page, 'You said yes. Your swarm is on it.');
+    const box = page.locator('#vmsg'), write = async text => { await box.fill(text); await page.locator('#vsend').click(); };
+    await write('On it'); await see(page, '🧑 You'); await step('bob_says'); await see(page, '🤖 Goose, a Goober of bob');
+    await step('bob_leaves'); await write('Are you there?'); await see(page, 'Waits for bob, who is offline'); await see(page, 'offline');
+    await step('bob_returns'); await gone(page, 'Waits for bob, who is offline');
+    await step('nobody'); await write('Hello?'); await see(page, 'Not delivered'); await fits(page, 'm-not-delivered'); await step('bob_is_back');
+    await nav.click(); await button(page, /^bob ?online/).click(); await see(page, 'Conversations'); await fits(page, 'm-friend');
+    await write('Release day'); await see(page, 'Let\'s talk about: Release day'); await step('bob_asks'); await nav.click(); await cards(1); await see(page, 'Paint my boat');
+    await button(page, 'No').click(); await cards(0); await see(page, 'Nothing is waiting for you.'); assert.deepEqual(page.bad, []);
+  },
 };
 try { await tests[name](); } catch (e) { console.error(e); process.exitCode = 1; }
 await browser.close();

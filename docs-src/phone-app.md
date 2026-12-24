@@ -45,7 +45,7 @@ The app is for tasks and the Gooberverse. For the *full* web app on another comp
 |---|---|---|
 | Tasks | see them, start one, write in it, answer a question, pause, resume, cancel | delete them |
 | Commands waiting for you | allow once, or deny | always allow |
-| Gooberverse | answer what needs you, look at a result and apply it, read and write in conversations | change your profile, invite or remove friends |
+| Gooberverse | answer what needs you, read and write in conversations, answer a help request there, look at the changes that came back and apply them | change your profile, invite or remove friends |
 | Everything else | nothing | settings, keys, logins, Goobers, files |
 
 The swarm checks this itself, whatever the app asks for. What a device starts, writes in or decides is marked with its name in the task.
@@ -93,4 +93,4 @@ Every message is one JSON object, sent as text over CORVAX. A message from a dev
 | `{t:"state", rev, base, d}` | what changed since `base`, as a JSON merge patch (RFC 7396) |
 | `{t:"ok", id, d}` or `{t:"no", id, why}` | the answer to a `do` |
 
-Actions that read: `messages {tid, since}`, `room {id, since}`, `result {req}`, `image {src, from, size}` (a picture in pieces). `messages` and `room` answer `{messages, more?}`; with `more`, ask again from the last one's time. Actions that change something: `task.start {goal}`, `task.write {tid, text}`, `task.pause`, `task.resume`, `task.cancel {tid}`, `run.allow`, `run.deny {rid}`, `verse.accept`, `verse.decline`, `invite.accept`, `invite.decline {id}`, `help.accept`, `help.decline`, `ask.apply`, `ask.dismiss {req}`, `room.start {friend, topic}`, `room.say {id, text}`. Anything else is refused.
+Actions that read: `messages {tid, since}`, `thread {id, most}` (the end of a conversation with the help in it: `{n, entries, more?}`), `room {id, since}` (only what was said, for apps from before v2.13), `result {req, changes?}` (with `changes`, diffs instead of whole files), `image {src, from, size}` (a picture in pieces). `messages` and `room` answer `{messages, more?}`; with `more`, ask again from the last one's time. Actions that change something: `task.start {goal}`, `task.write {tid, text}`, `task.pause`, `task.resume`, `task.cancel {tid}`, `run.allow`, `run.deny {rid}`, `verse.accept`, `verse.decline`, `invite.accept`, `invite.decline {id}`, `help.accept`, `help.decline`, `ask.apply`, `ask.dismiss {req}`, `room.start {friend, topic}`, `room.say {id, text}`. Anything else is refused.

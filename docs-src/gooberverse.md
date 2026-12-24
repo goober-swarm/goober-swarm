@@ -16,6 +16,9 @@ counts this list.
 
 Nothing happens until you click. Help requests and results also open the [conversation](#talk) they belong to.
 
+The [phone app](phone-app.html) and the phone view at `/m` show the same list, your friends and your conversations. Inviting,
+asking for help and settings are only in the full web app.
+
 ## People {#people}
 
 **People** lists your friends, online or offline. A friend's page has your conversations with them, the switch that lets
