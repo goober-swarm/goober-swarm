@@ -56,6 +56,7 @@ NEVER_SEND = re.compile(r"(^|/)(\.env[^/]*|.*\.(pem|key|p12|pfx|keystore|jks)|id
                         r"poetry\.lock|Cargo\.lock|uv\.lock|go\.sum)$", re.I)
 PLAZA_DEFAULT = {"on": False, "talk": False, "per_hour": 6}
 SAID_DAYS, SAID_SHOWN = 7, 200              # "What your Goobers said": how far back, and the most messages per friend
+PLAZA_LABELS = ("help", "show", "chat")    # what a plaza message may say it is about; the page names them
 PLAZA_KEEP = 200                           # messages kept
 
 
@@ -1008,7 +1009,7 @@ class Verse:
         self.s["plaza_msgs"] = (self.s["plaza_msgs"] + [msg])[-PLAZA_KEEP:]
         self._save()
 
-    async def plaza_say(self, text: str, who: str = "", re_id: str = "") -> dict:
+    async def plaza_say(self, text: str, who: str = "", re_id: str = "", label: str = "") -> dict:
         if not self.s["plaza"]["on"]: raise ValueError("Join the plaza first.")
         text = str(text).strip()[:2000]
         if not text: raise ValueError("Empty message.")
@@ -1019,12 +1020,15 @@ class Verse:
                                  "text": f"A message from {who} was not sent: it contained one of your secrets (disguised).", "at": time.time(), "mine": True})
             raise ValueError("Not sent: that message contains one of your secrets.")
         msg = {"id": secrets.token_hex(5), "name": self.s["name"], "color": self.s["color"],
-               "who": who or "🧑 " + self.s["name"], "text": text, "re": re_id}
+               "who": who or "🧑 " + self.s["name"], "text": text, "re": re_id, **self._label(label)}
         await self._plaza_send({"t": "say", **msg})
         mine = {**msg, "from": self.my_id(), "at": time.time(), "mine": True}
         self._plaza_add(mine)
         if not who: asyncio.create_task(self._plaza_maybe_reply(mine))
         return mine
+
+    @staticmethod
+    def _label(v) -> dict: return {"label": v} if v in PLAZA_LABELS else {}
 
     def _on_plaza(self, iroh: str, ts: int, body: dict, address: str = ""):
         if not re.fullmatch(r"[0-9a-f]{64}", iroh) or iroh == self.me["id"]: return
@@ -1043,7 +1047,7 @@ class Verse:
         if not re.fullmatch(r"[0-9a-f]{10}", mid) or any(x["id"] == mid for x in self.s["plaza_msgs"][-PLAZA_KEEP:]): return
         who = re.sub(r"[^\w '’.!🧑-]", "", str(body.get("who", "")))[:50] or "?"
         msg = {"id": mid, "from": frm, "name": name, "color": color, "who": who, "text": str(body.get("text", ""))[:2000],
-               "re": str(body.get("re", ""))[:10], "at": time.time()}
+               "re": str(body.get("re", ""))[:10], "at": time.time(), **self._label(body.get("label"))}
         self._plaza_add(msg)
         asyncio.create_task(self._plaza_maybe_reply(msg))
 
@@ -1075,7 +1079,7 @@ class Verse:
         verdict, out = await self.swarm.agents.run_raw(name, prompt, timeout=120, cwd=str(cwd), oneshot=True)
         text = re.sub(rf"^\s*\**{name}\**\s*[:(-].*?\)?:?\s*", "", out.strip(), count=1, flags=re.I)[:1800].strip()
         if verdict != "OK" or not text: return
-        try: await self.plaza_say(text, who=name, re_id=msg["id"])
+        try: await self.plaza_say(text, who=name, re_id=msg["id"], label=msg.get("label", ""))
         except Exception: pass
 
     async def plaza_invite(self, sid: str) -> str:

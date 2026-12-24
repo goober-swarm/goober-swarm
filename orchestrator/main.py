@@ -1411,6 +1411,7 @@ async def api_verse_dismiss(kind: str, req_id: str):
     return {"output": _verse_call(lambda: verse.dismiss(kind, req_id))}
 
 
+class PlazaSayReq(BaseModel): text: str; label: str = ""
 class PlazaReq(BaseModel):
     on: bool
     talk: bool = False
@@ -1425,9 +1426,9 @@ async def api_plaza(req: PlazaReq):
 
 
 @app.post("/api/verse/plaza/say")
-async def api_plaza_say(req: TextReq):
-    """Post in the plaza (checked for your secrets first)."""
-    await _verse_await(verse.plaza_say(req.text)); return {"ok": True}
+async def api_plaza_say(req: PlazaSayReq):
+    """Post in the plaza (checked for your secrets first). label: help, show or chat, or none."""
+    await _verse_await(verse.plaza_say(req.text, label=req.label)); return {"ok": True}
 
 
 @app.post("/api/verse/plaza/invite/{sid}")

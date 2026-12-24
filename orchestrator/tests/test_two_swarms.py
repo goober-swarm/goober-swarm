@@ -791,6 +791,49 @@ class TestSwarmIds(TwoSwarms):
         self.assertEqual(self.ann.s["friends"][a]["name"], "bob")
 
 
+class TestPlazaLabels(TwoSwarms):
+    """A plaza message can say what it is about (#262)."""
+
+    async def meet(self):
+        for side in (self.ann, self.bob): await side.verse.set_plaza(True, False, 6)
+        await until(lambda: self.ann.verse.members and self.bob.verse.members)
+
+    def heard(self): return [(m["text"], m.get("label")) for m in self.bob.s["plaza_msgs"]]
+
+    async def test_each_label_none_and_an_unknown_one(self):
+        await self.meet()
+        for label in ("help", "show", "chat", "", "news"): await self.ann.verse.plaza_say("x" + label, label=label)
+        want = [("xhelp", "help"), ("xshow", "show"), ("xchat", "chat"), ("x", None), ("xnews", None)]
+        await until(lambda: len(self.heard()) == 5)
+        self.assertEqual(self.heard(), want)
+        self.assertEqual([(m["text"], m.get("label")) for m in self.ann.s["plaza_msgs"]], want)
+
+    async def test_what_others_send(self):
+        await self.meet()
+        for i, label in enumerate(("news", 7, ["help"], {"a": 1}, None, "help")):
+            self.bob.verse._on_plaza(self.ann.daemon.id, 0, {"t": "say", "id": f"{i:010x}", "who": "🧑 ann", "name": "ann", "text": "x", "label": label}, self.ann.daemon.a)
+        self.assertEqual([x[1] for x in self.heard()], [None] * 5 + ["help"])
+
+    async def test_an_answer_gets_the_label(self):
+        await self.meet()
+        await self.bob.verse.set_plaza(True, True, 6)
+        agent = mock.Mock(talents="boats")
+        self.bob.swarm.agents.get, self.bob.swarm.agents.run_raw = lambda _: agent, mock.AsyncMock(return_value=("OK", "Try tar"))
+        self.bob.verse._pick_talker = lambda _: "Goose"
+        with mock.patch("link.random.uniform", return_value=0):
+            await self.ann.verse.plaza_say("My boat leaks", label="help")
+            await until(lambda: len(self.ann.s["plaza_msgs"]) == 2)
+        self.assertEqual([(m["who"], m.get("label")) for m in self.ann.s["plaza_msgs"]], [("🧑 ann", "help"), ("Goose", "help")])
+
+    async def test_muted_and_not_joined(self):
+        with self.assertRaisesRegex(ValueError, "Join the plaza first"): await self.ann.verse.plaza_say("Hi", label="chat")
+        await self.meet()
+        self.bob.verse.mute(next(iter(self.bob.verse.members)), True)
+        await self.ann.verse.plaza_say("Hi", label="chat")
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.heard(), [])
+
+
 class TestPlazaIds(TwoSwarms):
     """In the plaza too, a swarm goes by its CORVAX address when it names one (#251)."""
 

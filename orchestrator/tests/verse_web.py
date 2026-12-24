@@ -34,6 +34,9 @@ ROUTES = [
     ("POST", r"/api/verse/asks/([^/]+)/apply", lambda v, b, i: v.apply_help(i)),
     ("POST", r"/api/verse/asks/([^/]+)/back", lambda v, b, i: v.send_back(i, b["comment"])),
     ("DELETE", r"/api/verse/list/([^/]+)/([^/]+)", lambda v, b, kind, i: v.dismiss(kind, i)),
+    ("POST", r"/api/verse/plaza/say", lambda v, b: v.plaza_say(b["text"], label=b["label"])),
+    ("POST", r"/api/verse/plaza/invite/([^/]+)", lambda v, b, i: v.plaza_invite(i)),
+    ("POST", r"/api/verse/plaza/mute/([^/]+)", lambda v, b, i: v.mute(i, b["mute"])),
     ("POST", r"/api/verse/plaza/invites/([^/]+)", lambda v, b, i: v.plaza_invite_answer(i, b["accept"])),
 ]
 
