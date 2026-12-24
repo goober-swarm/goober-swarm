@@ -93,7 +93,7 @@ struct BuildProgress {
         else if line.contains("Building the OS layer") { advance(3, "Downloading Ubuntu"); (base, span) = (8, 36) }
         else if line.contains("Building the base image") { advance(45, "Preparing the agents"); (base, span) = (47, 45) }
         else if line.contains("Starting VM") { advance(base - 1, step == "Downloading Ubuntu" ? "Starting Ubuntu" : step) }
-        else if line.contains("Converting hard drive") { advance(94, "Compressing the disk") }
+        else if line.contains("Converting hard drive") { advance(base + span, "Compressing the disk") }
         else if line.contains("Base image ready") { advance(98, "Almost done") }
         else if let match = line.firstMatch(of: #/==> \[STEP (\d+)/(\d+)\] ([^'"]+)/#), let n = Int(match.1), let m = Int(match.2) {
             advance(base + span * (n - 1) / max(m, 1), String(match.3))
