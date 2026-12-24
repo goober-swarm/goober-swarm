@@ -412,7 +412,7 @@ class EnvKeyReq(BaseModel): key: str; value: str
 class RelayReq(BaseModel): agent_name: str; url: str
 class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
 class GitUseReq(BaseModel): name: str = ""
-class VerseMeReq(BaseModel): name: str; color: str = ""
+class VerseMeReq(BaseModel): name: str; color: str = ""; line: Optional[str] = None
 class VerseJoinReq(BaseModel): link: str
 class VerseTalkReq(BaseModel):
     on: bool
@@ -1309,8 +1309,8 @@ async def api_verse():
 
 @app.post("/api/verse/me")
 async def api_verse_me(req: VerseMeReq):
-    """Set this swarm's name and colour (friends see them)."""
-    _verse_call(lambda: verse.set_me(req.name, req.color)); return verse.state()
+    """Set this swarm's name, colour and line about itself (friends see them, and the plaza while you're in it)."""
+    _verse_call(lambda: verse.set_me(req.name, req.color, req.line)); return verse.state()
 
 
 @app.post("/api/verse/invite")

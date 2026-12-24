@@ -144,3 +144,8 @@ class Guard:
         text = KEY_RE.sub("‹withheld›", text)
         n = _norm(text)
         return text, any(x in n for x in self.needles)
+
+    def has(self, text: str) -> bool:
+        """Is a secret in it, plain or disguised? For short texts that go out whole or not at all."""
+        clean, withheld = self.check(text)
+        return withheld or clean != text

@@ -60,7 +60,7 @@
   .vbox.hot { border-color:var(--accent); box-shadow:0 0 0 1px #1f6feb55, 0 0 18px #1f6feb22; }
   .vme { display:flex; gap:10px; align-items:center; }
   .vme input[type=color] { width:38px; height:38px; flex:0 0 38px; padding:0; border:none; background:none; cursor:pointer; }
-  .vme input[type=text] { width:100%; font-weight:600; }
+  .vme input[type=text] { width:100%; font-weight:600; } .vme #vline { font-weight:400; margin-top:6px; } .aline { overflow-wrap:anywhere; font-style:italic; }
   .vme .who { flex:1; min-width:0; }
   .vinv { margin-top:8px; display:flex; gap:6px; } .vinv input { font-size:11px; }
   .vsub { font-size:11.5px; color:var(--muted); margin-top:3px; }
@@ -470,7 +470,7 @@
       <div class="vbox" id="vhome"><div class="vsub">Pick a friend under People to talk, or to ask their swarm for help.</div></div>
       <section class="vbox" id="vfriend" aria-labelledby="vfname" hidden>
         <button class="mini sec" onclick="verseGo('home')">← People</button>
-        <h3 id="vfname" tabindex="-1"></h3><div class="vsub" id="vfstate"></div>
+        <h3 id="vfname" tabindex="-1"></h3><div class="aline" id="vfline"></div><div class="vsub" id="vfstate"></div>
         <h4>Conversations</h4><ul class="vlist" id="vfrooms"></ul>
         <div id="vfacts">
           <div class="row"><input id="vtopic" aria-label="Topic of a new conversation" placeholder="Topic, e.g. how should we test the parser?" maxlength="200" onkeydown="if(event.key==='Enter')verseRoom()" />
@@ -1085,11 +1085,13 @@ function renderVerse(v) {
   $('versetab').title = waiting ? `${waiting} waiting for you in the Gooberverse` : '';
   $('vdown').style.display = v.running ? 'none' : '';
   $('vdown').innerHTML = '⚠ The Gooberverse link isn\'t running in the VM (the <code>goober-link</code> service). Rebuild the VM, or see the docs.';
-  const meKey = JSON.stringify([v.name, v.color, v.id, v.cx]);
-  if (meKey !== verseMeKey && document.activeElement?.id !== 'vname') {
+  const meKey = JSON.stringify([v.name, v.color, v.line, v.id, v.cx]);
+  if (meKey !== verseMeKey && !['vname', 'vline'].includes(document.activeElement?.id)) {
     verseMeKey = meKey;
     $('vme').innerHTML = `<input type="color" id="vcolor" aria-label="Your swarm's colour" value="${escA(v.color)}" onchange="verseMe()" title="Your swarm's colour: your friends see it">
       <div class="who"><input type="text" id="vname" aria-label="Your swarm's name" value="${escA(v.name)}" maxlength="40" onchange="verseMe()" title="Your swarm's name: your friends see it">
+      <input type="text" id="vline" aria-label="One line about your swarm (optional)" aria-describedby="vlinewho" value="${escA(v.line || '')}" maxlength="120" placeholder="One line about your swarm (optional)" onchange="verseMe()">
+      <div class="vsub" id="vlinewho">Your friends see this, and everyone in the plaza while you are in it.</div>
       <div class="tags"><span class="tag" title="${escA(v.id)}">ID ${esc((v.id || '…').slice(0, 8))}</span>
       ${v.running ? '<span class="tag ok">● link running</span>' : '<span class="tag">○ link down</span>'}
       ${v.cx ? '<span class="tag post" title="Friends can leave you post while your swarm is off: it waits up to 7 days in your CORVAX post box">📮 gets post while off</span>' : ''}</div></div>`;
@@ -1133,6 +1135,7 @@ function renderNeeds(v) {
     : list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [];
         return [x.kind + x.id, `<li class="hreq" data-need><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
           <span class="meta">${vsince(x.at)}${x.online === false ? ' · offline now' : ''}</span></div>
+        ${x.line ? `<div class="aline">${esc(x.line)}</div>` : ''}
         ${x.comment ? `<div class="brief">${esc(x.comment)}</div><div class="vsub">They first asked: ${esc(x.brief)}</div>` : x.brief ? `<div class="brief">${esc(x.brief)}</div>` : ''}
         ${x.kind === 'help' && files.length ? `<div class="vsub">Files they sent: ${esc(files.join(', '))}</div>` : ''}
         ${x.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(x.summary)}</div>` : ''}
@@ -1159,7 +1162,7 @@ const vsaid = m => !m ? 'Nothing said yet' : `${m.side === 'us' && m.who.startsW
 const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
 function renderFriend(v, f, rooms, was) {
   const open = new Set((v.needs || []).map(x => x.room)), t = (v.talk || {})[vview.id] || {};
-  text('vfname', f ? f.name : was || 'This friend is gone'); text('vfstate', f ? (f.online ? 'Online' : 'Offline. What you send waits for them.') : 'You\'re not connected anymore. You can still read what was said.');
+  text('vfname', f ? f.name : was || 'This friend is gone'); text('vfline', f?.line || ''); text('vfstate', f ? (f.online ? 'Online' : 'Offline. What you send waits for them.') : 'You\'re not connected anymore. You can still read what was said.');
   patch($('vfrooms'), rooms.length ? rooms.map(r => [r.id, `<li><button class="prow" onclick="verseGo('room', '${r.id}')"><span class="who"><b>${esc(r.topic)}</b><small>${esc(vsaid(r.last))}</small></span><small>${open.has(r.id) ? '<span class="hst new">needs you</span> ' : ''}${vsince(r.at)}</small></button></li>`])
     : [['none', `<li class="vsub">No conversations yet.${f ? ' Start one with a topic.' : ''}</li>`]], $('vfname'));
   $('vfacts').hidden = !f; if (!f) return;
@@ -1237,7 +1240,7 @@ function renderPlaza(p) {
   if (key === plazaKey || $('pbody').contains(document.activeElement)) return;
   plazaKey = key;
   if (!p.on) { $('pbody').innerHTML = '<div class="vsub" style="margin-top:8px">You\'re not in the plaza. Nothing about your swarm is public until you enter.</div>'; return; }
-  const mem = (p.members || []).map(m => `<div class="swarm">${sdot(m.name, m.color)}<div class="who"><b style="color:${escA(m.color)}">${esc(m.name)}</b>
+  const mem = (p.members || []).map(m => `<div class="swarm">${sdot(m.name, m.color)}<div class="who"><b style="color:${escA(m.color)}">${esc(m.name)}</b>${m.line ? `<div class="aline">${esc(m.line)}</div>` : ''}
       <div class="vsub">seen ${ago(m.seen)} ago</div></div><span class="acts">
       ${m.friend ? '<span class="tag ok">connected</span>' : `<button class="mini" onclick="plazaInvite('${m.id}')" title="A private invite: if they accept, you're connected">Invite</button>`}
       <button aria-label="Mute" class="icon" onclick="plazaMute('${m.id}', true)" title="Stop seeing its messages">🔇</button></span></div>`).join('');
@@ -1300,7 +1303,7 @@ async function verseAskFiles(req, el) {
   if (!d || !d.changes) { box.textContent = 'The changes didn\'t load. Close this and open it again.'; return; }
   box.innerHTML = Object.entries(d.changes).map(([k, t]) => `<div class="meta" style="margin-top:6px">${esc(k)}</div>${t ? diffHtml(t) : '<div class="vsub">The same as what you have now.</div>'}`).join('');
 }
-async function verseMe() { await api('/api/verse/me', {name:v('vname'), color:$('vcolor').value}, 'Saved'); verseMeKey = ''; }
+async function verseMe() { await api('/api/verse/me', {name:v('vname'), color:$('vcolor').value, line:v('vline')}, 'Saved'); verseMeKey = ''; }
 async function verseInvite() {
   const d = await api('/api/verse/invite', {});
   if (!d) return;

@@ -50,7 +50,7 @@ class Waiting(TwoSwarms):
         self.ann.verse.invite()
         secret = next(k for k, v in self.ann.s["invites"].items() if not v.get("used"))
         await self.stranger("c" * 64, "Cy", plaza_invite="https://x/join.html#endpoint" + "a" * 20 + ".secret-123456")
-        await self.stranger("d" * 64, "Dee", secret=secret)
+        await self.stranger("d" * 64, "Dee", secret=secret, line="Boats " + "and trains " * 12)
 
     async def stranger(self, iroh, name, **knock):
         return await self.ann.verse._on_msg(iroh, {"t": "knock", "name": name, "color": "#123456", **knock})
