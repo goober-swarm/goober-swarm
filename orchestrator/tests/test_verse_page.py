@@ -1,0 +1,121 @@
+"""The Gooberverse page: what waits for the owner (#195), and the page itself in a browser with two swarms behind it.
+
+The browser part is skipped without node, Playwright and a Chromium for it, unless PHONE_BROWSER=required."""
+import asyncio
+import os
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from fake_link import until  # noqa: E402
+from test_phone_app import BROWSER, NODE  # noqa: E402
+from test_two_swarms import TwoSwarms  # noqa: E402
+from verse_web import Web  # noqa: E402
+import subprocess  # noqa: E402
+
+CAN_BROWSE = os.environ.get("PHONE_BROWSER") == "required" or bool(
+    NODE and subprocess.run([NODE, "-e", BROWSER], capture_output=True).returncode == 0)
+
+
+class Waiting(TwoSwarms):
+    """Ann's side is the page. Bob is her friend."""
+
+    def needs(self):
+        s = self.ann.verse.state()
+        return [(x["kind"], x["name"]) for x in s["needs"]]
+
+    async def ann_asks(self, brief="Fix the typo"):
+        before = set(self.ann.s["asks"])
+        await self.ann.verse.ask_help(self.ann.id_of(self.bob), brief, ["boat.py"])
+        return next(iter(set(self.ann.s["asks"]) - before))
+
+    async def bob_answers(self, req, status="DONE", text="print('boat')\n", summary="Fixed it"):
+        await self.bob.verse.decide_help(req, True)
+        h = self.bob.s["help"][req]
+        (Path(h["folder"]) / "boat.py").write_text(text)
+        self.bob.swarm.finish(h["tid"], status, summary)
+        await until(lambda: self.ann.s["asks"][req]["status"] not in ("sent", "working"))
+
+    async def everything(self):
+        """One of each kind, oldest first: a result, a help request, an invite from the plaza, a connect request."""
+        await self.befriend()
+        (self.ann.repo / "boat.py").write_text("print('bota')\n")
+        await self.bob_answers(await self.ann_asks())
+        await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Look at my parser", [])
+        self.ann.verse.invite()
+        secret = next(k for k, v in self.ann.s["invites"].items() if not v.get("used"))
+        await self.stranger("c" * 64, "Cy", plaza_invite="https://x/join.html#endpoint" + "a" * 20 + ".secret-123456")
+        await self.stranger("d" * 64, "Dee", secret=secret)
+
+    async def stranger(self, iroh, name, **knock):
+        return await self.ann.verse._on_msg(iroh, {"t": "knock", "name": name, "color": "#123456", **knock})
+
+
+class NeedsYou(Waiting):
+    async def test_empty(self): self.assertEqual(self.needs(), [])
+
+    async def test_one_of_each_newest_first(self):
+        await self.everything()
+        self.assertEqual(self.needs(), [("connect", "Dee"), ("plaza", "Cy"), ("help", "bob"), ("result", "bob")])
+        result = self.ann.verse.state()["needs"][-1]
+        self.assertEqual((result["brief"], result["files"], result["summary"], result["online"]), ("Fix the typo", ["boat.py"], "Fixed it", True))
+
+    async def test_a_friend_who_is_offline(self):
+        await self.befriend()
+        await self.bob.verse.ask_help(self.bob.id_of(self.ann), "Look at my parser", [])
+        self.ann.verse.peers[self.ann.id_of(self.bob)]["online"] = False
+        (x,) = self.ann.verse.state()["needs"]
+        self.assertEqual((x["kind"], x["online"]), ("help", False))
+
+    async def test_answered_things_leave(self):
+        await self.everything()
+        v = self.ann.verse
+        await v.decide("d" * 64, False)
+        await v.plaza_invite_answer("c" * 64, False)
+        await v.decide_help(next(iter(self.ann.s["help"])), False)
+        self.assertEqual(self.needs(), [("result", "bob")])
+        v.apply_help(next(iter(self.ann.s["asks"])))
+        self.assertEqual(self.needs(), [])
+
+    async def test_nothing_to_decide_about_a_failed_or_withheld_result(self):
+        await self.befriend()
+        (self.ann.repo / "boat.py").write_text("print('bota')\n")
+        await self.bob_answers(await self.ann_asks(), "FAILED")
+        self.bob.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        await self.bob_answers(await self.ann_asks("Again"), text="9876543210jihgfedcba-ks\n")
+        self.assertEqual(sorted(a["status"] for a in self.ann.verse.state()["asks"]), ["failed", "withheld"])
+        self.assertEqual(self.needs(), [])
+
+    async def test_a_muted_swarms_invite_does_not_show(self):
+        await self.everything()
+        v = self.ann.verse
+        v.mute("c" * 64, True)
+        self.assertNotIn(("plaza", "Cy"), self.needs())
+        self.assertEqual(v.state()["plaza"]["invites"], [])       # the phone and Telegram read it here
+        v.mute("c" * 64, False)
+        self.assertIn(("plaza", "Cy"), self.needs())
+
+
+@unittest.skipUnless(CAN_BROWSE, "needs Playwright and Chromium")
+class InABrowser(Waiting):
+    async def browse(self, name, **steps):
+        web = Web(self.ann, steps)
+        address = await web.start()
+        run = await asyncio.create_subprocess_exec(NODE, str(HERE / "phone" / "verse.mjs"), address, name, *filter(None, [os.environ.get("PHONE_PICTURES")]),
+                                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(run.communicate(), 120)
+        web.stop()
+        self.assertEqual(run.returncode, 0, out.decode())
+        return web
+
+    async def test_needs_you(self):
+        await self.browse("needs_you", everything=self.everything)
+        self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

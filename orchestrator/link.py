@@ -681,7 +681,8 @@ class Verse:
                 "members": sorted([{"id": k, **v} for k, v in self.members.items() if now - v["seen"] < 1800
                                    and k not in self.s["muted"]], key=lambda x: -x["seen"]),
                 "muted": [{"id": k, "name": v} for k, v in self.s["muted"].items()],
-                "invites": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]} for k, v in self.s["pinv"].items()]}
+                "invites": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]} for k, v in self.s["pinv"].items()
+                            if k not in self.s["muted"] and v.get("iroh", k) not in self.s["muted_iroh"]]}
 
     async def set_plaza(self, on: bool, talk: bool, per_hour: int) -> str:
         self.s["plaza"] = {"on": bool(on), "talk": bool(talk), "per_hour": max(1, min(60, int(per_hour)))}
@@ -807,7 +808,25 @@ class Verse:
         return "Muted: you won't see them anymore." if on else "Unmuted."
 
     # ---------- what the user does ----------
+    @staticmethod
+    def needs(v: dict) -> List[dict]:
+        """What waits for the owner's answer, newest first. `v` is the rest of the state, so the list, the tab's badge
+        and the lists on the page can't disagree. Kinds: connect, plaza, help, result."""
+        online = {f["id"] for f in v["friends"] if f["online"]}
+        def item(kind, i, name, color, at, **more): return {"kind": kind, "id": i, "name": name, "color": color, "at": at, **more}
+        out = [item("connect", r["id"], r["name"], r["color"], r["at"]) for r in v["requests"]]
+        out += [item("plaza", r["id"], r["name"], r["color"], r["at"]) for r in v["plaza"]["invites"]]
+        out += [item("help", h["req"], h["from_name"], h["from_color"], h["at"], online=h["from"] in online, brief=h["brief"],
+                     files=h["files"]) for h in v["help"] if h["status"] == "new"]
+        out += [item("result", a["req"], a["friend_name"], a["friend_color"], a["at"], online=a["friend"] in online, brief=a["brief"],
+                     files=a["result_files"], summary=a["summary"]) for a in v["asks"] if a["status"] == "done"]
+        return sorted(out, key=lambda x: -x["at"])
+
     def state(self) -> dict:
+        v = self._state()
+        return {**v, "needs": self.needs(v)}
+
+    def _state(self) -> dict:
         now = time.time()
         for k, inv in list(self.s["invites"].items()):
             if inv["expires"] < now: self.s["invites"].pop(k)

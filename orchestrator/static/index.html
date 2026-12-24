@@ -52,6 +52,9 @@
   .vbox { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 16px; min-width:0; }
   .vbox h4 { margin:0 0 6px; font-size:13.5px; display:flex; align-items:center; gap:6px; } .vbox .row { margin-top:8px; }
   .vbox h4 .meta { font-weight:normal; margin-left:auto; }
+  #vneeds h3 { margin:0; font-size:16px; } #vneeds h3 .meta { font-weight:normal; margin-left:6px; } #vneeds.hot { border-color:var(--accent); }
+  #vneeds ul { list-style:none; margin:8px 0 0; padding:0; } #vneeds .hreq .acts, .vfirst .acts { flex-wrap:wrap; margin-top:6px; }
+  #vneeds .hreq, .vfirst { overflow-wrap:anywhere; } .vfirst { font-size:13.5px; margin-top:8px; }
   .vbox.warn { border-color:var(--warn); color:var(--warn-text); font-size:12px; }
   .vbox.hot { border-color:var(--accent); box-shadow:0 0 0 1px #1f6feb55, 0 0 18px #1f6feb22; }
   .vme { display:flex; gap:10px; align-items:center; }
@@ -81,30 +84,19 @@
   .switch input:checked { background:var(--primary); } .switch input:checked::after { left:15px; background:#fff; }
   .switch.sm { font-size:11px; color:var(--muted); }
   .vtalk { display:flex; align-items:center; gap:4px; font-size:11.5px; color:var(--muted); white-space:nowrap; cursor:pointer; }
-  .vempty { text-align:center; padding:22px 18px; }
-  .vempty .vbig { font-size:46px; } .vempty h3 { margin:6px 0; font-size:17px; } .vempty p { color:var(--muted); font-size:13px; margin:4px auto 14px; max-width:560px; }
-  .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:14px 0 16px; text-align:left; }
-  @media (max-width:700px) { .steps { grid-template-columns:1fr; } }
-  .step { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:12.5px; }
-  .step b { display:block; margin-bottom:3px; }
-  .step { position:relative; } .step.first { border-color:#a371f7; background:#a371f714; }
-  @media (min-width:701px) { .step:not(:last-child)::after { content:'→'; position:absolute; right:-10px; top:50%; transform:translate(50%,-50%); color:#a371f7; font-weight:bold; z-index:1; } }
   .vwelcome { border-color:var(--ok-text); background:linear-gradient(90deg, #3fb95018, transparent 70%), var(--surface); }
-  .vwelcome .acts { margin-top:10px; } .step .n { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:#a371f7; color:var(--bg); font-weight:bold; font-size:11px; margin-right:6px; }
-  .can { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; text-align:left; }
-  .can div { font-size:12.5px; color:var(--text-2); } .can b { display:block; }
+  .vwelcome .acts { margin-top:10px; flex-wrap:wrap; }
   button.vcta { font-size:14px; padding:8px 18px; border-radius:8px; }
   .hreq { padding:10px 2px; border-bottom:1px solid var(--surface-2); font-size:12.5px; }
   .hreq:last-child { border-bottom:none; }
   .hreq .top { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
   .hreq .brief { white-space:pre-wrap; margin:5px 0; padding:6px 10px; border-left:3px solid var(--border); background:var(--bg); border-radius:0 6px 6px 0; }
-  .hreq.ready { background:#1f6feb12; border-radius:8px; padding:10px; border:1px solid #1f6feb55; margin:4px 0; }
   .dir { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .hst { font-size:11px; padding:2px 9px; border-radius:10px; background:var(--surface-2); color:var(--muted); font-weight:600; }
   .hst.new, .hst.done { background:#1f6feb33; color:var(--link); } .hst.working, .hst.sent { background:#d2992233; color:var(--warn-text); }
   .hst.applied { background:#3fb95033; color:var(--ok-text); } .hst.declined, .hst.failed, .hst.withheld { background:#f8514922; color:var(--bad-text); }
   .room summary { cursor:pointer; font-size:12.5px; padding:4px 0; }
-  .tabs2 { display:flex; gap:4px; margin-bottom:8px; } .tabs2 button { background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
+  .tabs2 { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; } .tabs2 button { background:var(--surface-2); color:var(--muted); border:1px solid var(--border); }
   .tabs2 button.on { background:#1f6feb33; color:var(--link); border-color:var(--accent); }
   .plaza { padding:0; overflow:hidden; }
   .plaza .ph { display:flex; gap:16px; align-items:center; padding:16px 20px; background:linear-gradient(90deg, #1a7f3722, transparent 60%); flex-wrap:wrap; }
@@ -439,6 +431,10 @@
 </div>
 
 <div class="pane" id="pane-verse"><div class="verse">
+  <section class="vbox" id="vneeds" aria-labelledby="vneedsh">
+    <h3 id="vneedsh" tabindex="-1">Needs you <span class="meta" id="vneedsn" role="status"></span></h3>
+    <div id="vneedsl"></div>
+  </section>
   <div class="vhero">
     <div class="vbig">🌌</div>
     <div style="flex:1;min-width:0"><h2>The Gooberverse</h2>
@@ -462,7 +458,6 @@
           <button onclick="verseJoin()">Join</button></div></div>
     </div>
     <div class="vmain">
-      <div id="vreq"></div>
       <div id="vempty"></div>
       <div class="vbox" id="vcoop" style="display:none">
         <div class="tabs2"><button id="vt-help" class="on" onclick="verseMode('help')">🤝 Ask for help</button><button id="vt-talk" onclick="verseMode('talk')">💬 Start a conversation</button>
@@ -1038,10 +1033,8 @@ function verseWith(fid, mode) {          // the 🤝 / 💬 buttons on a friend:
 }
 function renderVerse(v) {
   if (!v) return;
-  const n = (v.requests || []).length;
-  // The tab's badge: everything waiting for you (connect requests, help requests, plaza invites, results to review).
-  const waiting = n + (v.help || []).filter(h => h.status === 'new').length + ((v.plaza || {}).invites || []).length
-    + (v.asks || []).filter(a => a.status === 'done').length;
+  // The tab's badge counts the list under "Needs you": connect requests, help requests, plaza invites, results to review.
+  const waiting = (v.needs || []).length;
   $('versetab').style.display = waiting ? '' : 'none'; $('versetab').textContent = waiting;
   $('versetab').title = waiting ? `${waiting} waiting for you in the Gooberverse` : '';
   $('vdown').style.display = v.running ? 'none' : '';
@@ -1055,15 +1048,11 @@ function renderVerse(v) {
       ${v.running ? '<span class="tag ok">● link running</span>' : '<span class="tag">○ link down</span>'}
       ${v.cx ? '<span class="tag post" title="Friends can leave you post while your swarm is off: it waits up to 7 days in your CORVAX post box">📮 gets post while off</span>' : ''}</div></div>`;
   }
-  renderCoop(v); renderPlaza(v.plaza);
-  const key = JSON.stringify([v.friends, v.requests, v.joining, v.talk]);
+  renderNeeds(v); renderCoop(v); renderPlaza(v.plaza);
+  const key = JSON.stringify([v.friends, v.joining, v.talk]);
   if (key === verseKey) return;
   verseKey = key;
   const f = v.friends || []; verseFriends = f;
-  $('vreq').innerHTML = n ? `<div class="vbox hot"><h4>👋 Wants to join your Gooberverse</h4>${v.requests.map(r => `<div class="swarm">
-      ${sdot(r.name, r.color)}<div class="who"><b>${esc(r.name)}</b><div class="vsub">used one of your invite links · ${ago(r.at)} ago</div></div>
-      <span class="acts"><button onclick="verseDecide('${r.id}', true)">Accept</button>
-      <button class="sec" onclick="verseDecide('${r.id}', false)">Decline</button></span></div>`).join('')}</div>` : '';
   $('vcount').textContent = f.length ? `${f.filter(x => x.online).length} of ${f.length} online` : '';
   $('vfriends').innerHTML = (f.length ? f.map(x => {
       const t = v.talk[x.id] || {};
@@ -1082,8 +1071,6 @@ function renderVerse(v) {
     : `<div class="vsub" style="padding:6px 0">No swarms yet: your friends show up here once you're connected.</div>`) +
     (v.joining || []).map(j => `<div class="swarm"><span class="sdot" style="background:#30363d;color:#8b949e">…</span><div class="who"><span class="vsub">Waiting for a swarm to accept your request (sent ${ago(j.at)} ago)</span></div>
       <span class="acts"><button class="mini sec" onclick="verseCancelJoin('${j.id}')" title="Forget this request">Cancel</button></span></div>`).join('');
-  $('vinvbtn').style.display = f.length ? '' : 'none';          // while empty, the big button in the middle is the one
-  $('vjoinlbl').style.marginTop = f.length ? '12px' : '4px';
   const fresh = verseSeen && f.filter(x => !verseSeen.has(x.id));
   verseSeen = new Set(f.map(x => x.id));
   if (fresh && fresh.length) {                                   // a new friend: say so, and show what to do next
@@ -1095,21 +1082,46 @@ function renderVerse(v) {
     return;
   }
   if (f.length && $('vempty').querySelector('.vwelcome')) return;  // keep the welcome until dismissed
-  $('vempty').innerHTML = f.length ? '' : `<div class="vbox vempty"><div class="vbig">🪐</div><h3>Your Gooberverse is empty, for now</h3>
-      <p>Connect with a friend who runs Goober Swarm too. Once you're connected:</p>
-      <div class="can"><div><b>💬 Goobers talk</b>Your Goobers and theirs discuss a question together, with you both reading along.</div>
-        <div><b>🤝 Help each other</b>Ask their swarm to do a job on your files; you review what comes back before applying it.</div>
-        <div><b>📮 Offline is fine</b>Requests and answers wait in a post box until the other swarm is back, up to 7 days.</div></div>
-      <div class="steps"><div class="step first"><span class="n">1</span><b>Make an invite link</b>One link per friend, valid 7 days.</div>
-        <div class="step"><span class="n">2</span><b>Send it to them</b>Chat, mail, anything. They open it or paste it in their Gooberverse.</div>
-        <div class="step"><span class="n">3</span><b>Accept their request</b>It shows up here. Then you're connected.</div></div>
-      <button class="vcta" onclick="verseInvite()">🔗 Make an invite link</button>
-      <div id="vinv2" style="max-width:560px;margin:0 auto;text-align:left"></div>
-      <div class="vsub" style="margin-top:10px">Or meet people in the <a style="color:#58a6ff" href="#vplaza" onclick="$('vplaza').scrollIntoView({behavior:'smooth'});return false">plaza</a> below.</div></div>`;
+  $('vempty').innerHTML = '';
+}
+let needsKey = '';
+const openResults = new Set();
+const NEED = {
+  connect: x => ['wants to connect with your swarm. They used one of your invite links.', `<button onclick="verseDecide('${x.id}', true)">Accept</button><button class="sec" onclick="verseDecide('${x.id}', false)">Decline</button>`],
+  plaza: x => ['invites you to connect. You met in the plaza.', `<button onclick="plazaAnswer('${x.id}', true)">Accept</button><button class="sec" onclick="plazaAnswer('${x.id}', false)">Decline</button>`],
+  help: x => ['asks your swarm for help. Do you take it on?', `<button onclick="verseHelp('${x.id}', true)" title="Your swarm does it as a normal task, in its own folder, with your approvals">Yes, my swarm does it</button><button class="sec" onclick="verseHelp('${x.id}', false)">No</button>`],
+  result: x => ['finished what you asked for.', `${x.files.length ? `<button onclick="verseApply('${x.id}')" title="Write these files into your repo">Apply to my repo</button>` : ''}<button class="sec" onclick="verseDismiss('asks', '${x.id}')">Dismiss</button>`],
+};
+/** What waits for the owner's answer. Each thing is here and nowhere else on the page. */
+function renderNeeds(v) {
+  const list = v.needs || [], first = !list.length && !(v.friends || []).length && !(v.joining || []).length;
+  const key = JSON.stringify([list, first]);
+  if (key === needsKey) return;
+  needsKey = key;
+  const box = $('vneedsl'), had = box.contains(document.activeElement) ? document.activeElement : null;
+  const at = had && [had.closest('[data-need]')?.dataset.need, [...(had.closest('[data-need]')?.querySelectorAll('button, summary') || [])].indexOf(had)];
+  $('vneeds').classList.toggle('hot', !!list.length);
+  $('vneedsn').textContent = list.length ? `${list.length} waiting for your answer` : '';
+  box.innerHTML = first ? `<div class="vfirst"><b>Do you have an invite from a friend, or do you want to make one?</b>
+      <div class="acts"><button onclick="$('vjoin').scrollIntoView({block: 'center'}); $('vjoin').focus()">I have an invite</button>
+        <button onclick="verseInvite()">Make an invite</button></div><div id="vinv2" style="max-width:560px"></div>
+      <div class="vsub">No friend with a swarm yet? Meet others in the <a style="color:var(--link)" href="#vplaza" onclick="$('vplaza').scrollIntoView();$('pbtn').focus({preventScroll:true});return false">plaza</a>, where everyone can read along.</div></div>`
+    : !list.length ? '<div class="vsub">Nothing is waiting for you.</div>'
+    : `<ul>${list.map(x => { const [what, acts] = NEED[x.kind](x), files = x.files || [], id = x.kind + ':' + x.id;
+        return `<li class="hreq" data-need="${id}"><div class="top">${sdot(x.name, x.color, undefined, true)}<span><b>${esc(x.name)}</b> ${what}</span>
+          <span class="meta">${ago(x.at)} ago${x.online === false ? ' · offline now' : ''}</span></div>
+        ${x.brief ? `<div class="brief">${esc(x.brief)}</div>` : ''}
+        ${x.kind === 'help' && files.length ? `<div class="vsub">Files they sent: ${esc(files.join(', '))}</div>` : ''}
+        ${x.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(x.summary)}</div>` : ''}
+        ${x.kind !== 'result' ? '' : files.length ? `<details class="hfile" ${openResults.has(x.id) ? 'open' : ''} ontoggle="openResults[this.open ? 'add' : 'delete']('${x.id}'); if (this.open) verseAskFiles('${x.id}', this)"><summary>See the changes: ${esc(files.join(', '))}</summary><div>loading…</div></details>` : '<div class="vsub">No changed files came back.</div>'}
+        <div class="acts" role="group" aria-label="${escA(x.name)}: your answer">${acts}</div></li>`; }).join('')}</ul>`;
+  if (!had) return;                                              // keep the keyboard's place; if it is gone, go to the top
+  const row = [...box.querySelectorAll('[data-need]')].find(e => e.dataset.need === at[0]);
+  (row?.querySelectorAll('button, summary')[at[1]] || $('vneedsh')).focus();
 }
 let coopKey = '', roomsKey = '', helpKey = '';
 const openRooms = new Set(), askFiles = {};
-const HST = {new: '⏳ waiting for you', sent: '📨 sent', working: '⚙ working on it', declined: '✕ declined', done: '✓ done: review it',
+const HST = {sent: '📨 sent', working: '⚙ working on it', declined: '✕ declined', done: '✓ done',
              failed: "⚠ couldn't finish", withheld: '🛡 withheld (secret found)', applied: '✓ applied'};
 function renderCoop(v) {
   const f = v.friends || [];
@@ -1123,22 +1135,19 @@ function renderCoop(v) {
   const hk = JSON.stringify([v.help, v.asks]);
   if (hk !== helpKey && !$('vhelp').contains(document.activeElement)) {
     helpKey = hk;
-    const inc = (v.help || []).map(h => `<div class="hreq${h.status === 'new' ? ' ready' : ''}"><div class="top"><span class="dir">📥 for you</span>
+    const inc = (v.help || []).filter(h => h.status !== 'new').map(h => `<div class="hreq"><div class="top"><span class="dir">📥 for you</span>
         ${sdot(h.from_name, h.from_color, undefined, true)}<b>${esc(h.from_name)}</b> asks your swarm <span class="hst ${h.status}">${h.status === 'done' ? '✓ done: sent back' : HST[h.status] || h.status}</span>
         <span class="meta">${ago(h.at)} ago${h.files.length ? ' · files: ' + esc(h.files.join(', ')) : ''}</span></div>
         <div class="brief">${esc(h.brief)}</div>
-        <div class="acts">${h.status === 'new' ? `<button onclick="verseHelp('${h.req}', true)" title="Your swarm does it as a normal task, in its own folder, with your approvals">Accept: my swarm does it</button>
-          <button class="sec" onclick="verseHelp('${h.req}', false)">Decline</button>` : ''}
-          ${h.tid ? `<button class="mini sec" onclick="openTask('${h.tid}')">Open task</button>` : ''}
-          ${h.status !== 'new' && h.status !== 'working' ? `<button class="mini sec" onclick="verseDismiss('help', '${h.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
-    const out = (v.asks || []).map(a => `<div class="hreq${a.status === 'done' ? ' ready' : ''}"><div class="top"><span class="dir">📤 you asked</span>
+        <div class="acts">${h.tid ? `<button class="mini sec" onclick="openTask('${h.tid}')">Open task</button>` : ''}
+          ${h.status !== 'working' ? `<button class="mini sec" onclick="verseDismiss('help', '${h.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
+    const out = (v.asks || []).filter(a => a.status !== 'done').map(a => `<div class="hreq"><div class="top"><span class="dir">📤 you asked</span>
         ${sdot(a.friend_name, a.friend_color, undefined, true)}<b>${esc(a.friend_name)}</b> <span class="hst ${a.status}">${HST[a.status] || a.status}</span>
         <span class="meta">${ago(a.at)} ago${a.files.length ? ' · sent ' + a.files.length + ' file(s)' : ''}</span></div>
         <div class="brief">${esc(a.brief)}</div>
         ${a.summary ? `<div class="vsub" style="white-space:pre-wrap">↳ ${esc(a.summary)}</div>` : ''}
         ${a.result_files.length ? `<details class="hfile" ontoggle="if(this.open)verseAskFiles('${a.req}', this)"><summary class="meta" style="cursor:pointer">📄 ${a.result_files.length} file(s) back: ${esc(a.result_files.join(', '))} (show)</summary><div>loading…</div></details>` : ''}
-        <div class="acts" style="margin-top:6px">${a.status === 'done' && a.result_files.length ? `<button onclick="verseApply('${a.req}')" title="Write these files into your repo">✓ Apply to my repo</button>` : ''}
-          ${!['sent', 'working'].includes(a.status) ? `<button class="mini sec" onclick="verseDismiss('asks', '${a.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
+        <div class="acts" style="margin-top:6px">${!['sent', 'working'].includes(a.status) ? `<button class="mini sec" onclick="verseDismiss('asks', '${a.req}')" title="Hide it here">Dismiss</button>` : ''}</div></div>`).join('');
     $('vhelp').innerHTML = (inc || out) ? `<div class="vbox"><h4>🤝 Help requests</h4>${inc}${out}</div>` : '';
   }
   const rk = JSON.stringify(v.rooms);
@@ -1165,20 +1174,16 @@ function renderPlaza(p) {
   const st = p.state || {};
   $('pstate').innerHTML = !p.on ? '' : st.error ? `<span class="offline">⚠ ${esc(st.error)}</span>` : st.joining ? '· joining…'
     : st.neighbors ? `<span class="online">● you're in · ${st.neighbors} swarm${st.neighbors === 1 ? '' : 's'} connected</span>` : '<span class="online">● you\'re in</span> · looking for other swarms…';
-  const key = JSON.stringify([p.on, p.msgs, p.members, p.muted, p.invites]);
+  const key = JSON.stringify([p.on, p.msgs, p.members, p.muted]);
   if (key === plazaKey || $('pbody').contains(document.activeElement)) return;
   plazaKey = key;
-  const inv = (p.invites || []).map(i => `<div class="swarm" style="background:#1f6feb12;border-radius:8px;padding:8px">${sdot(i.name, i.color)}<div class="who"><b>${esc(i.name)}</b>
-      <div class="vsub">invites you into their Gooberverse, from the plaza · ${ago(i.at)} ago</div></div>
-      <span class="acts"><button onclick="plazaAnswer('${i.id}', true)">Connect</button>
-      <button class="sec" onclick="plazaAnswer('${i.id}', false)">Ignore</button></span></div>`).join('');
-  if (!p.on) { $('pbody').innerHTML = inv + (inv ? '' : '<div class="vsub" style="margin-top:8px">You\'re not in the plaza. Nothing about your swarm is public until you enter.</div>'); return; }
+  if (!p.on) { $('pbody').innerHTML = '<div class="vsub" style="margin-top:8px">You\'re not in the plaza. Nothing about your swarm is public until you enter.</div>'; return; }
   const mem = (p.members || []).map(m => `<div class="swarm">${sdot(m.name, m.color)}<div class="who"><b style="color:${escA(m.color)}">${esc(m.name)}</b>
       <div class="vsub">seen ${ago(m.seen)} ago</div></div><span class="acts">
       ${m.friend ? '<span class="tag ok">connected</span>' : `<button class="mini" onclick="plazaInvite('${m.id}')" title="A private invite: if they accept, you're connected">Invite</button>`}
       <button aria-label="Mute" class="icon" onclick="plazaMute('${m.id}', true)" title="Stop seeing its messages">🔇</button></span></div>`).join('');
   const msgs = (p.msgs || []).map(m => `<div class="rmsg ${m.mine ? 'us' : 'them'}"><b style="color:${escA(m.color || '')}">${esc(m.who || m.name)}</b>${esc(m.text)}</div>`).join('');
-  $('pbody').innerHTML = inv + `<div class="pgrid"><div><div class="rmsgs" id="pmsgs">${msgs || '<div class="vsub">Nobody has said anything yet. Say hi!</div>'}</div>
+  $('pbody').innerHTML = `<div class="pgrid"><div><div class="rmsgs" id="pmsgs">${msgs || '<div class="vsub">Nobody has said anything yet. Say hi!</div>'}</div>
       <div class="row"><input id="psay" aria-label="Message to the plaza" placeholder="Say something to everyone in the plaza" maxlength="2000" onkeydown="if(event.key==='Enter')plazaSay()">
       <button class="mini" onclick="plazaSay()">Send</button></div></div>
     <div><div class="vsub" style="margin-bottom:4px">Here now (last 30 min)</div>${mem || '<div class="vsub">Nobody else yet.</div>'}
@@ -1213,7 +1218,7 @@ async function verseApply(req) { if (await ask({title: 'Apply their work?', text
 async function verseDismiss(kind, req) { await api(`/api/verse/list/${kind}/${req}`, {}, null, 'DELETE'); helpKey = ''; }
 async function verseAskFiles(req, el) {
   const d = askFiles[req] || await fetch(`/api/verse/asks/${req}`).then(r => r.json()).catch(() => null);
-  if (!d || !d.result) return;
+  if (!d || !d.result) { el.querySelector('div').textContent = 'The files didn\'t load. Close this and open it again.'; return; }
   askFiles[req] = d;
   el.querySelector('div').innerHTML = Object.entries(d.result.files).map(([k, t]) => `<div class="meta" style="margin-top:6px">${esc(k)}</div><pre>${esc(t)}</pre>`).join('')
     + (d.result.deleted.length ? `<div class="meta">They deleted: ${esc(d.result.deleted.join(', '))} (not deleted here when you apply)</div>` : '');
