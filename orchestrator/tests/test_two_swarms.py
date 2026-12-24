@@ -2,8 +2,10 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -135,7 +137,9 @@ class TestConversations(TwoSwarms):
         await self.bob.offline()
         self.ann.s["friends"][self.ann.id_of(self.bob)]["cx"] = None
         await self.ann.verse.start_room(self.ann.id_of(self.bob), "Boats")
-        self.assertRegex(self.texts(self.ann)[-1], "Not delivered: timed out")
+        (m,) = next(iter(self.ann.s["rooms"].values()))["msgs"]
+        self.assertEqual(m["state"], "failed")
+        self.assertIn("timed out", m["why"])
 
     async def test_a_lost_reply_shows_the_message_once(self):
         await self.befriend()
@@ -217,6 +221,431 @@ class TestHelp(TwoSwarms):
         self.assertEqual(list(self.bob.s["help"]), list(self.ann.s["asks"]))
 
 
+class HelpInRooms(TwoSwarms):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.befriend()
+        (self.ann.repo / "boat.py").write_text("print('bota')\n")
+        self.b, self.a = self.ann.id_of(self.bob), self.bob.id_of(self.ann)
+        self.room = await self.ann.verse.start_room(self.b, "Boats")
+
+    async def ask(self, room=None, brief="Fix the typo", **kw):
+        before = set(self.ann.s["asks"])
+        await self.ann.verse.ask_help(self.b, brief, ["boat.py"], room=self.room if room is None else room, **kw)
+        return next(iter(set(self.ann.s["asks"]) - before))
+
+    async def finish(self, req, status="DONE", text="print('boat')\n"):
+        await self.bob.verse.decide_help(req, True)
+        h = self.bob.s["help"][req]
+        (Path(h["folder"]) / "boat.py").write_text(text)
+        self.bob.swarm.finish(h["tid"], status, "Did it")
+        await until(lambda: self.ann.s["asks"][req]["status"] not in ("sent", "working"))
+
+    def steps(self, side, room=None):
+        return [(e["k"], e["side"], e.get("status", e.get("text"))) for e in side.verse.thread(room or self.room)["entries"]]
+
+
+class TestHelpInConversations(HelpInRooms):
+    """A help request belongs to a conversation, on both sides (#196)."""
+
+    async def test_ask_accept_result_apply_in_one_thread(self):
+        req = await self.ask()
+        self.assertEqual(self.ann.verse.state()["asks"][0]["room"], self.room)
+        await self.finish(req)
+        (need,) = self.ann.verse.state()["needs"]
+        self.assertEqual((need["kind"], need["room"]), ("result", self.room))
+        self.ann.verse.apply_help(req)
+        first = "Let's talk about: Boats"
+        self.assertEqual(self.steps(self.ann), [("say", "us", first), ("help", "us", "applied"), ("step", "them", "working"),
+                                                ("step", "them", "done"), ("step", "us", "applied")])
+        self.assertEqual(self.steps(self.bob), [("say", "them", first), ("help", "them", "done"), ("step", "us", "working"), ("step", "us", "done")])
+        self.assertEqual((list(self.ann.s["rooms"]), list(self.bob.s["rooms"])), ([self.room], [self.room]))
+        done = self.ann.verse.thread(self.room)["entries"][3]
+        self.assertEqual((done["summary"], done["files"], done["last"]), ("Did it", ["boat.py"], False))
+
+    async def test_declined_failed_withheld(self):
+        declined = await self.ask()
+        await self.bob.verse.decide_help(declined, False)
+        await self.finish(failed := await self.ask(), "FAILED")
+        self.bob.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        await self.finish(await self.ask(), text="9876543210jihgfedcba-ks\n")
+        want = ["declined", "working", "failed", "working", "withheld"]
+        for side, who in ((self.ann, "them"), (self.bob, "us")):
+            self.assertEqual([x[1:] for x in self.steps(side) if x[0] == "step"], [(who, w) for w in want])
+        self.assertIn("Dismissed", self.ann.verse.dismiss("asks", failed))
+        self.assertEqual(self.ann.s["asks"][failed]["status"], "dismissed")        # and it stays in the thread
+
+    async def test_an_old_answer_changes_nothing(self):
+        await self.finish(req := await self.ask())
+        self.ann.verse.apply_help(req)
+        for st in ("done", "working"): self.ann.verse._on_help_status(self.b, {"req": req, "status": st, "files": {"boat.py": "x"}})
+        self.assertEqual(self.ann.s["asks"][req]["status"], "applied")
+        self.assertEqual([x[2] for x in self.steps(self.ann) if x[0] == "step"], ["working", "done", "applied"])
+
+    async def test_the_friend_is_offline(self):
+        await self.bob.offline()
+        await self.ann.verse.say(self.room, "Are you there?")
+        req = await self.ask()
+        states = lambda: [e.get("state") for e in self.ann.verse.thread(self.room)["entries"]]
+        self.assertEqual(states(), [None, "waits", "waits"])
+        n = self.ann.s["rooms"][self.room]["n"]
+        await self.bob.connect()
+        await until(lambda: req in self.bob.s["help"])
+        self.ann.verse._arrived(self.b)
+        self.assertEqual(states(), [None, None, None])
+        self.assertGreater(self.ann.s["rooms"][self.room]["n"], n)                 # so the page fetches it again
+        self.assertEqual(self.bob.s["help"][req]["room"], self.room)
+
+    async def test_an_answer_that_was_not_delivered_says_so(self):
+        req = await self.ask()
+        await self.ann.offline()
+        self.bob.s["friends"][self.a]["cx"] = None
+        await self.bob.verse.decide_help(req, False)
+        self.assertEqual(self.bob.verse.thread(self.room)["entries"][-1]["state"], "failed")
+
+    async def test_the_same_request_twice(self):
+        await self.bob.offline()
+        self.net.duplicate_post = True
+        await self.ask()
+        await self.bob.connect()
+        await until(lambda: self.bob.s["help"])
+        await asyncio.sleep(0.05)
+        self.assertEqual([x[0] for x in self.steps(self.bob)].count("help"), 1)
+        self.assertEqual(len(self.bob.s["helped"][self.a]), 1)
+
+    async def test_a_friend_on_an_older_version(self):
+        body = {"t": "help", "req": "0123456789", "brief": "Paint my boat\nblue please", "files": {}}
+        self.assertEqual(self.bob.verse._on_help(self.a, body), {"t": "ok"})
+        self.assertEqual(self.bob.s["help"]["0123456789"]["room"], "0123456789")
+        self.assertEqual(self.bob.s["rooms"]["0123456789"]["topic"], "Paint my boat")
+
+    async def test_nobody_gets_into_another_friends_conversation(self):
+        cy = "c" * 64
+        self.bob.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456"}
+        body = {"t": "help", "req": "0123456789", "room": self.room, "brief": "Hi", "files": {}}
+        self.assertEqual(self.bob.verse._on_help(cy, body)["t"], "refused")
+        for bad in ("../../x", 7, ""): self.assertEqual(self.bob.verse._on_help(cy, {**body, "room": bad})["t"], "refused")
+        self.assertEqual((self.bob.s["help"], self.bob.s["helped"]), ({}, {}))
+        with self.assertRaisesRegex(ValueError, "No such conversation"): await self.ann.verse.ask_help(self.b, "Hi", [], room="f" * 10)
+
+    async def test_what_the_owner_saw_is_what_is_sent(self):
+        seen = self.ann.verse.help_preview("Mail ann@example.org", ["boat.py"])
+        self.assertEqual((seen["brief"], seen["hidden"], seen["files"]), ("Mail ‹EMAIL_1›", "1 email", {"boat.py": "print('bota')\n"}))
+        self.assertEqual(self.ann.s["asks"], {})
+        (self.ann.repo / "boat.py").write_text("something else\n")
+        with self.assertRaisesRegex(ValueError, "changed since"): await self.ask(brief="Mail ann@example.org", seen=seen["seen"])
+        (self.ann.repo / "boat.py").write_text("print('bota')\n")
+        req = await self.ask(brief="Mail ann@example.org", seen=seen["seen"])
+        self.assertEqual((self.bob.s["help"][req]["brief"], self.bob.s["help"][req]["files"]), (seen["brief"], seen["files"]))
+
+    async def test_the_name_of_a_new_conversation_is_scrubbed(self):
+        req = await self.ask(room="", brief="Mail ann@example.org")
+        self.assertEqual(self.bob.s["rooms"][req]["topic"], "Mail ‹EMAIL_1›")
+        self.assertEqual(self.ann.s["rooms"][req]["topic"], "Mail ‹EMAIL_1›")
+
+    async def test_the_changes(self):
+        await self.finish(req := await self.ask())
+        self.assertIn("-print('bota')\n+print('boat')", self.ann.verse.ask_detail(req)["changes"]["boat.py"])
+
+    async def test_thirty_conversations(self):
+        v, rooms = self.ann.verse, self.ann.s["rooms"]
+        req = await self.ask()                                                     # in the oldest conversation, and open
+        rooms[self.room]["at"] = 1
+        for i in range(29): v._new_room(f"{i:010x}", self.b, "x"); rooms[f"{i:010x}"]["at"] = 10 + i
+        self.assertEqual(len(rooms), 30)
+        v._new_room("e" * 10, self.b, "x")
+        self.assertEqual((len(rooms), self.room in rooms, f"{0:010x}" in rooms), (30, True, False))
+        await self.finish(req)
+        rooms[self.room]["at"] = 1
+        v._new_room("d" * 10, self.b, "x")
+        self.assertIn(self.room, rooms)                                            # the result isn't applied yet
+        v.apply_help(req)
+        rooms[self.room]["at"] = 1
+        v._new_room("c" * 10, self.b, "x")
+        self.assertEqual((len(rooms), self.room in rooms, self.ann.s["asks"]), (30, False, {}))
+
+    async def test_when_every_conversation_has_an_open_request(self):
+        v = self.bob.verse
+        with mock.patch("link.HELP_PER_DAY", 99):
+            got = [v._on_help(self.a, {"t": "help", "req": f"{i:010x}", "brief": "x", "files": {}})["t"] for i in range(12)]
+        self.assertEqual(got, ["ok"] * 10 + ["refused"] * 2)                       # one friend fills ten, never all of them
+        self.assertEqual(len(self.bob.s["help"]), 10)
+        with self.assertRaisesRegex(ValueError, "still open"): v.close_room(f"{1:010x}")
+        with mock.patch("link.MAX_ROOMS", 10), self.assertRaisesRegex(ValueError, "open help requests"): await v.start_room(self.a, "More")
+
+    async def test_old_state_twice(self):
+        await self.finish(req := await self.ask())
+        await self.ann.offline()
+        s = json.loads(self.ann.verse.path.read_text())
+        a = s["asks"][req]
+        for k in ("room", "log"): del a[k]
+        self.ann.verse.path.write_text(json.dumps(s))
+        first, second = [type(self.ann.verse)(path=self.ann.verse.path).s for _ in range(2)]
+        self.assertEqual(first, second)
+        self.assertEqual(sorted(first["rooms"]), sorted([self.room, req]))
+        await self.ann.start()
+        self.assertEqual(self.steps(self.ann, req), [("help", "us", "done"), ("step", "them", "done")])
+        self.ann.verse.apply_help(req)
+        self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
+
+
+class TestSendBack(HelpInRooms):
+    """A result goes back with a comment, for another round in the same folder (#259)."""
+
+    async def round(self, req, text, status="DONE"):
+        await until(lambda: self.bob.s["help"][req]["status"] == "new")
+        await self.finish(req, status, text)
+
+    def answers(self, side): return [x[1:] for x in self.steps(side) if x[0] == "step"]
+
+    async def test_two_rounds_then_apply(self):
+        await self.finish(req := await self.ask(brief="Mail ann@example.org"))
+        folder = self.bob.s["help"][req]["folder"]
+        self.assertIn("Sent back to bob", await self.ann.verse.send_back(req, "Use a capital, ann@example.org, and mail eve@example.org"))
+        (need,) = self.bob.verse.state()["needs"]
+        self.assertEqual((need["kind"], need["comment"]), ("help", "Use a capital, ‹EMAIL_1›, and mail ‹EMAIL_2›"))     # the same names as before
+        self.assertEqual(self.ann.verse.state()["needs"], [])
+        with self.assertRaises(ValueError): self.ann.verse.apply_help(req)
+        await self.round(req, "print('Boat')  # ‹EMAIL_2›\n")
+        h = self.bob.s["help"][req]
+        self.assertEqual((h["folder"], h["round"], len(self.bob.s["helped"][self.a])), (folder, 1, 2))
+        goal = self.bob.swarm.tasks[h["tid"]]["goal"]
+        self.assertTrue("Use a capital" in goal and "Mail ‹EMAIL_1›" in goal and "Did it" in goal)
+        self.ann.verse.apply_help(req)
+        self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('Boat')  # eve@example.org\n")
+        self.assertEqual(self.answers(self.ann), [("them", "working"), ("them", "done"), ("us", "back"), ("them", "working"), ("them", "done"), ("us", "applied")])
+        self.assertEqual(self.answers(self.bob), [("us", "working"), ("us", "done"), ("them", "back"), ("us", "working"), ("us", "done")])
+        with self.assertRaises(ValueError): await self.ann.verse.send_back(req, "Once more")
+
+    async def test_nothing_better_keeps_the_last_result(self):
+        self.bob.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        for how in ("no", "FAILED", "withheld"):
+            with self.subTest(how):
+                (self.ann.repo / "boat.py").write_text("print('bota')\n")
+                await self.finish(req := await self.ask())
+                await self.ann.verse.send_back(req, "Hm")
+                if how == "no": await self.bob.verse.decide_help(req, False)
+                else: await self.round(req, "9876543210jihgfedcba-ks\n" if how == "withheld" else "worse", "FAILED" if how == "FAILED" else "DONE")
+                await until(lambda: self.ann.s["asks"][req]["status"] == "done")
+                last = [e for e in self.ann.verse.thread(self.room)["entries"] if e.get("req") == req and e.get("last")]
+                self.assertEqual([(e["status"], e["again"]) for e in last], [("done", True)])
+                await self.ann.verse.send_back(req, "Try once more")                # and the next round still works
+                self.assertEqual(self.bob.s["help"][req]["round"], 2)
+                await self.bob.verse.decide_help(req, False)
+                self.ann.verse.apply_help(req)
+                self.assertEqual((self.ann.repo / "boat.py").read_text(), "print('boat')\n")
+
+    async def test_a_failed_one_gets_better(self):
+        await self.finish(req := await self.ask(), "FAILED")
+        await self.ann.verse.send_back(req, "Try the other file")
+        await self.round(req, "print('ok')\n")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+
+    async def test_offline_and_twice(self):
+        await self.finish(req := await self.ask())
+        await self.bob.offline()
+        self.net.duplicate_post = True
+        self.assertIn("post box", await self.ann.verse.send_back(req, "Hm"))
+        self.assertEqual(self.ann.verse.thread(self.room)["entries"][-1]["state"], "waits")
+        await self.bob.connect()
+        await until(lambda: self.bob.s["help"][req]["status"] == "new")
+        await asyncio.sleep(0.05)
+        self.assertEqual([x[1] for x in self.answers(self.bob)].count("back"), 1)
+        self.assertEqual(len(self.bob.s["helped"][self.a]), 2)
+        await self.round(req, "print('Boat')\n")
+        self.assertEqual(self.bob.verse._on_help_again(self.a, {"req": req, "round": 1, "comment": "Hm"})["t"], "ok")
+        self.assertEqual(self.bob.s["help"][req]["status"], "done")
+
+    async def test_a_secret_in_the_comment(self):
+        await self.finish(req := await self.ask())
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        with self.assertRaisesRegex(ValueError, "one of your secrets"): await self.ann.verse.send_back(req, "Use 9876543210jihgfedcba-ks")
+        self.assertEqual((self.ann.s["asks"][req]["status"], self.bob.s["help"][req]["status"]), ("done", "done"))
+        self.ann.verse.apply_help(req)
+
+    async def test_the_folder_is_gone(self):
+        gone = lambda: shutil.rmtree(self.bob.s["help"][req]["folder"])
+        await self.finish(req := await self.ask())
+        await self.ann.verse.send_back(req, "Hm")
+        gone()                                                                     # after the comment came
+        self.assertIn("gone", await self.bob.verse.decide_help(req, True))
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+        self.assertIn("files of this request are gone", self.ann.verse.thread(self.room)["entries"][-1]["why"])
+        with self.assertRaisesRegex(RuntimeError, "gone"): await self.ann.verse.send_back(req, "Hm")      # before it came
+        await self.bob.offline()                                                   # and when it came by post
+        await self.ann.verse.send_back(req, "Hm")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "sent")
+        await self.bob.connect()
+        await until(lambda: self.ann.s["asks"][req]["status"] == "done")
+
+    async def test_an_older_friend(self):
+        await self.finish(req := await self.ask())
+        self.assertTrue(self.ann.verse.state()["asks"][0]["again"])
+        await self.ann.verse._on_msg(self.bob.daemon.id, {"t": "hi", "name": "bob"}, self.bob.daemon.a)
+        ask = self.ann.verse.state()["asks"][0]
+        self.assertEqual((ask["again"], "needs an update" in ask["no_again"]), (False, True))
+        with self.assertRaisesRegex(ValueError, "needs an update"): await self.ann.verse.send_back(req, "Hm")
+        self.assertEqual(self.ann.s["asks"][req]["status"], "done")
+
+    async def test_the_daily_limit_and_strangers(self):
+        await self.finish(req := await self.ask())
+        with mock.patch("link.HELP_PER_DAY", 1), self.assertRaisesRegex(RuntimeError, "at most 1"): await self.ann.verse.send_back(req, "Hm")
+        cy, v = "c" * 64, self.bob.verse
+        self.bob.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456"}
+        self.assertEqual(v._on_help_again(cy, {"req": req, "round": 1, "comment": "Hm"})["t"], "refused")
+        for bad in ({"round": 0}, {"round": "1"}, {"round": True}, {"comment": " "}, {"req": "../x"}):
+            self.assertEqual(v._on_help_again(self.a, {"req": req, "round": 1, "comment": "Hm", **bad})["t"], "refused")
+        self.assertEqual(self.bob.s["help"][req]["status"], "done")
+
+
+class TestLoginFiles(HelpInRooms):
+    async def test_a_login_never_leaves_in_plain(self):
+        """The tools' login files hold secrets too, not only the saved keys."""
+        login = "plainlogintoken42"
+        with mock.patch("link.secrets_in_file", lambda _: [login]):
+            with self.assertRaisesRegex(ValueError, "secrets"): await self.ann.verse.start_room(self.b, "Why " + login)
+            await self.finish(req := await self.ask(brief="Fix " + login))
+            self.assertEqual(self.bob.s["help"][req]["brief"], "Fix ‹SECRET_1›")
+            await self.ann.verse.send_back(req, f"{login} is still wrong")
+            self.assertEqual(self.bob.s["help"][req]["comment"], "‹SECRET_1› is still wrong")
+        self.assertNotIn(login, json.dumps([m["body"] for m in self.ann.daemon.sent]))
+
+
+class TestWhatGoobersSaid(TwoSwarms):
+    """The owner's list of what their Goobers told others (#261)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.befriend()
+        self.b, self.v = self.ann.id_of(self.bob), self.ann.verse
+
+    def said(self): return {g["name"]: [(m["who"], m["text"]) for m in g["msgs"]] for g in self.v.goobers_said()["friends"]}
+
+    async def test_nothing_yet(self):
+        d = self.v.goobers_said()
+        self.assertEqual([(g["name"], g["sent"], g["held"], g["talk"], g["partial"]) for g in d["friends"] + [d["plaza"]]],
+                         [("bob", 0, 0, False, False), ("The plaza", 0, 0, False, False)])
+
+    async def test_only_our_goobers_per_friend(self):
+        cy = "c" * 64
+        self.ann.s["friends"][cy] = {"iroh": cy, "name": "Cy", "color": "#123456", "talk": {"on": True}}
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v._post_room(room, "Goose", "They float")
+        await self.bob.verse._post_room(room, "Codex", "Not ours")
+        self.v._new_room("0" * 10, cy, "Trains")
+        await self.v._post_room("0" * 10, "Claude", "They roll")
+        self.assertEqual(self.said(), {"Cy": [("Claude", "They roll")], "bob": [("Goose", "They float")]})       # newest first
+        self.assertEqual([g["talk"] for g in self.v.goobers_said()["friends"]], [True, False])
+        self.ann.s["rooms"][room]["msgs"][-2]["at"] -= 8 * 86400
+        self.assertEqual(self.said()["bob"], [])
+
+    async def test_held_back(self):
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v.set_plaza(True, True, 6)
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        bad = "9876543210jihgfedcba-ks"
+        await self.v._post_room(room, "Goose", bad)
+        for who in ("Goose", ""):
+            with self.assertRaises(ValueError): await self.v.plaza_say(bad, who=who)
+        with self.assertRaises(ValueError): await self.v.say(room, bad)            # the owner's own isn't a Goober's
+        self.ann.s["rooms"][room]["msgs"].append({"who": "🔒", "side": "us", "at": time.time(),      # as v2.12 saved it
+                                                  "text": "A message from Claude was not sent: it contained one of your secrets (disguised)."})
+        d = self.v.goobers_said()
+        self.assertEqual([(m["who"], m["held"], m["text"]) for m in d["friends"][0]["msgs"]], [("Claude", True, ""), ("Goose", True, "")])
+        self.assertEqual([(g["sent"], g["held"]) for g in (d["friends"][0], d["plaza"])], [(0, 2), (0, 1)])
+        self.assertNotIn(bad, json.dumps(d))
+        self.assertNotIn(bad, self.v.path.read_text())
+
+    async def test_a_removed_friend_and_the_plaza(self):
+        room = await self.v.start_room(self.b, "Boats")
+        await self.v._post_room(room, "Goose", "They float")
+        await self.v.set_plaza(True, True, 6)
+        await self.v.plaza_say("Hello all")
+        await self.v.plaza_say("Welcome", who="Goose")
+        await self.v.remove(self.b)
+        d = self.v.goobers_said()
+        self.assertEqual([(g["name"], g["friend"], g["talk"], g["sent"]) for g in d["friends"]], [("bob", False, False, 1)])
+        self.assertEqual([m["text"] for m in d["plaza"]["msgs"]], ["Welcome"])
+
+    async def test_when_older_ones_have_dropped_out(self):
+        room = await self.v.start_room(self.b, "Boats")
+        r = self.ann.s["rooms"][room]
+        r["msgs"] = [{"who": "Goose", "side": "us", "text": str(i), "at": time.time() - 200 + i} for i in range(200)]
+        self.assertTrue(self.v.goobers_said()["friends"][0]["partial"])
+        r["msgs"][0]["at"] -= 8 * 86400
+        self.assertFalse(self.v.goobers_said()["friends"][0]["partial"])
+
+
+class TestLine(TwoSwarms):
+    """One line a swarm says about itself (#260)."""
+
+    def seen(self): return self.bob.s["friends"][self.bob.id_of(self.ann)].get("line")
+
+    def me(self, line=None): self.ann.verse.set_me("ann", "#123456", line)
+
+    async def test_set_changed_emptied(self):
+        self.me("We  build\nboats")
+        await self.befriend()                                                      # in "accepted"
+        self.assertEqual(self.seen(), "We build boats")
+        self.me("We sell boats")                                                   # in "hi"
+        await until(lambda: self.seen() == "We sell boats")
+        self.me()                                                                  # a new name or colour only
+        self.assertEqual(self.ann.s["line"], "We sell boats")
+        self.me("")
+        await until(lambda: self.seen() == "")
+        self.assertNotIn("line", self.ann.verse._hi())
+        self.assertEqual(self.bob.verse.state()["friends"][0]["line"], "")
+
+    async def test_in_a_connect_request(self):
+        self.bob.verse.set_me("bob", "#123456", "Hello from Bob")
+        await self.bob.verse.join(self.ann.verse.invite())
+        self.assertEqual([x["line"] for x in self.ann.verse.state()["needs"]], ["Hello from Bob"])
+        await self.ann.verse.decide(self.ann.id_of(self.bob), True)
+        self.assertEqual(self.ann.verse.state()["friends"][0]["line"], "Hello from Bob")
+
+    async def test_too_long_or_secret(self):
+        self.me("Boats")
+        with self.assertRaisesRegex(ValueError, "too long"): self.me("x" * 121)
+        self.ann.swarm.agents.read_env_file = lambda: {"X_API_KEY": "sk-abcdefghij0123456789"}
+        for secret in ("9876543210jihgfedcba-ks", "sk-abcdefghij0123456789"):
+            with self.assertRaisesRegex(ValueError, "secrets"): self.me("Boats " + secret)
+        self.assertEqual(self.ann.s["line"], "Boats")
+        self.ann.s["line"] = "sk-abcdefghij0123456789"                             # it became a key later
+        self.assertNotIn("line", self.ann.verse._hi())
+
+    async def test_what_others_send_is_cleaned(self):
+        await self.befriend()
+        for sent, kept in (("<img src=x onerror=alert(1)> hi", "img src=x onerror=alert(1) hi"), ("a\u202eb\x00", "ab"), ("x" * 500, "x" * 120), (["no"], ""), (None, "")):
+            await self.bob.verse._on_msg(self.ann.daemon.id, {"t": "hi", "name": "ann", "line": sent}, self.ann.daemon.a)
+            self.assertEqual(self.seen(), kept)
+
+    async def test_a_friend_on_an_older_version(self):
+        self.me("Boats")
+        await self.befriend()
+        await self.bob.verse._on_msg(self.ann.daemon.id, {"t": "hi", "name": "ann"}, self.ann.daemon.a)
+        self.assertEqual(self.seen(), "")
+
+    async def test_the_plaza_only_while_in_it(self):
+        self.me("Boats")
+        said = lambda: [m["body"].get("line") for m in self.ann.daemon.sent_plaza]
+        await self.bob.verse.set_plaza(True, False, 6)
+        await asyncio.sleep(0.05)
+        self.assertEqual(said(), [])
+        await self.ann.verse.set_plaza(True, False, 6)
+        member = lambda: next(iter(self.bob.verse.plaza_view()["members"]), {}).get("line")
+        await until(lambda: member() == "Boats")
+        await self.ann.verse.plaza_say("Hi")
+        await until(lambda: self.bob.s["plaza_msgs"])
+        self.assertEqual(member(), "Boats")
+        self.me("")
+        await until(lambda: member() == "")
+        await self.ann.verse.set_plaza(False, False, 6)
+        n = len(said())
+        self.me("Trains")
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(said()), n)
+
+
 class TestRestart(TwoSwarms):
     async def test_everything_is_still_there(self):
         await self.befriend()
@@ -257,6 +686,10 @@ class TestSwarmIds(TwoSwarms):
         await self.ann.offline()
         b, s = self.bob.daemon.id, json.loads(self.ann.verse.path.read_text())
         for f in s["friends"].values(): del f["iroh"]
+        for x in [*s["asks"].values(), *s["help"].values()]:            # requests had no conversation then
+            s["rooms"].pop(x["room"])
+            for k in ("room", "log", "counted"): x.pop(k, None)
+        del s["helped"]
         s["said"] = {b: [1.0], "plaza": [2.0]}
         s["friends"][b]["talk"] = {"on": True, "per_hour": 3, "rounds": 2}
         s["requests"] = {"c" * 64: {"name": "Cy", "color": "#123456", "secret": "x", "at": 1, "cx": None}}
@@ -270,10 +703,12 @@ class TestSwarmIds(TwoSwarms):
         self.assertEqual(list(s["friends"]), [sid])
         self.assertEqual((s["friends"][sid]["iroh"], s["friends"][sid]["talk"]), (self.bob.daemon.id, {"on": True, "per_hour": 3, "rounds": 2}))
         self.assertEqual([r["friend"] for r in s["rooms"].values()] + [r["friend"] for r in s["asks"].values()] +
-                         [r["from"] for r in s["help"].values()], [sid] * 3)
+                         [r["from"] for r in s["help"].values()], [sid] * 5)
+        self.assertEqual([x["room"] for x in [*s["asks"].values(), *s["help"].values()]], list(s["rooms"])[1:])
         self.assertEqual(s["said"], {sid: [1.0], "plaza": [2.0]})
         self.assertEqual((list(s["requests"]), list(s["joining"])), (["c" * 64], ["d" * 64]))
-        for box in ("rooms", "asks", "help"): self.assertEqual(list(s[box]), list(old[box]))
+        for box in ("asks", "help"): self.assertEqual(list(s[box]), list(old[box]))
+        self.assertEqual(list(s["rooms"])[:1], list(old["rooms"]))
         self.assertEqual([f["id"] for f in self.ann.verse.state()["friends"]], [sid])
 
     async def test_an_old_state_moves_to_the_address(self):
@@ -354,6 +789,49 @@ class TestSwarmIds(TwoSwarms):
         await self.ann.verse._on_msg(cy, {"t": "hi", "name": "Cy", "cx": self.bob.daemon.cx})      # not in the daemon's words
         self.assertEqual(sorted(self.ann.s["friends"]), sorted([a, cy]))
         self.assertEqual(self.ann.s["friends"][a]["name"], "bob")
+
+
+class TestPlazaLabels(TwoSwarms):
+    """A plaza message can say what it is about (#262)."""
+
+    async def meet(self):
+        for side in (self.ann, self.bob): await side.verse.set_plaza(True, False, 6)
+        await until(lambda: self.ann.verse.members and self.bob.verse.members)
+
+    def heard(self): return [(m["text"], m.get("label")) for m in self.bob.s["plaza_msgs"]]
+
+    async def test_each_label_none_and_an_unknown_one(self):
+        await self.meet()
+        for label in ("help", "show", "chat", "", "news"): await self.ann.verse.plaza_say("x" + label, label=label)
+        want = [("xhelp", "help"), ("xshow", "show"), ("xchat", "chat"), ("x", None), ("xnews", None)]
+        await until(lambda: len(self.heard()) == 5)
+        self.assertEqual(self.heard(), want)
+        self.assertEqual([(m["text"], m.get("label")) for m in self.ann.s["plaza_msgs"]], want)
+
+    async def test_what_others_send(self):
+        await self.meet()
+        for i, label in enumerate(("news", 7, ["help"], {"a": 1}, None, "help")):
+            self.bob.verse._on_plaza(self.ann.daemon.id, 0, {"t": "say", "id": f"{i:010x}", "who": "🧑 ann", "name": "ann", "text": "x", "label": label}, self.ann.daemon.a)
+        self.assertEqual([x[1] for x in self.heard()], [None] * 5 + ["help"])
+
+    async def test_an_answer_gets_the_label(self):
+        await self.meet()
+        await self.bob.verse.set_plaza(True, True, 6)
+        agent = mock.Mock(talents="boats")
+        self.bob.swarm.agents.get, self.bob.swarm.agents.run_raw = lambda _: agent, mock.AsyncMock(return_value=("OK", "Try tar"))
+        self.bob.verse._pick_talker = lambda _: "Goose"
+        with mock.patch("link.random.uniform", return_value=0):
+            await self.ann.verse.plaza_say("My boat leaks", label="help")
+            await until(lambda: len(self.ann.s["plaza_msgs"]) == 2)
+        self.assertEqual([(m["who"], m.get("label")) for m in self.ann.s["plaza_msgs"]], [("🧑 ann", "help"), ("Goose", "help")])
+
+    async def test_muted_and_not_joined(self):
+        with self.assertRaisesRegex(ValueError, "Join the plaza first"): await self.ann.verse.plaza_say("Hi", label="chat")
+        await self.meet()
+        self.bob.verse.mute(next(iter(self.bob.verse.members)), True)
+        await self.ann.verse.plaza_say("Hi", label="chat")
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.heard(), [])
 
 
 class TestPlazaIds(TwoSwarms):

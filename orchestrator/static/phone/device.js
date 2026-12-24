@@ -85,7 +85,12 @@ export class Device {
       since = d.messages.at(-1)[at];
     }
   }
-  result(req) { return this.do('result', {req}); }
+  /** The end of a conversation, with the help in it. A swarm from before v2.13 only knows its messages. */
+  async thread(id, most) {
+    if (!this.old) try { return await this.do('thread', {id, most}); } catch (e) { if (e.lost || !/can't do that/.test(e.message)) throw e; this.old = true; }
+    return {entries:(await this.room(id, 0)).map(m => ({k:'say', ...m}))};
+  }
+  result(req) { return this.do('result', {req, changes:true}); }
   /** A picture comes in pieces, and only when somebody opens it. */
   async image(src) {
     if (this.pics.has(src)) return this.pics.get(src);

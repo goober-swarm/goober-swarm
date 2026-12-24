@@ -58,6 +58,9 @@ def _some(d: dict, *names) -> dict:
     return {n: d[n] for n in names if d.get(n) is not None}
 
 
+def _line_of(d: dict) -> dict: return {"line": d["line"]} if d.get("line") else {}
+
+
 def _by(rows: List[dict], key: str, n: int) -> Dict[str, dict]:
     return {str(r[key]): r for r in rows[:n]}
 
@@ -215,18 +218,20 @@ class Devices:
             "runs": {rid: {"tid": r["tid"]} for rid, r in sw.pending_runs.items()},
             "verse": {
                 "running": bool(v["running"]),
-                "friends": {f["id"]: {**_some(f, "name", "color"), "online": bool(f.get("online")),
+                "friends": {f["id"]: {**_some(f, "name", "color"), **_line_of(f), "online": bool(f.get("online")),
                                       **({} if f.get("online") else _some(f, "seen"))} for f in v["friends"]},
-                "requests": {r["id"]: _some(r, "name", "color", "at") for r in v["requests"]},
-                "invites": {r["id"]: _some(r, "name", "color", "at") for r in v["plaza"]["invites"]},
-                "help": {h["req"]: {**_some(h, "from", "from_name", "from_color", "status", "at"),
-                                    "brief": str(h["brief"])[:4000], "files": list(h["files"])[:50]} for h in v["help"][:20]},
-                "asks": {a["req"]: {**_some(a, "friend", "friend_name", "friend_color", "status", "at"), "brief": str(a["brief"])[:4000],
-                                    "summary": str(a.get("summary") or "")[:2000], "result_files": list(a["result_files"])[:50]}
+                "requests": {r["id"]: {**_some(r, "name", "color", "at"), **_line_of(r)} for r in v["requests"]},
+                "invites": {r["id"]: {**_some(r, "name", "color", "at"), **_line_of(r)} for r in v["plaza"]["invites"]},
+                "help": {h["req"]: {**_some(h, "room", "from", "from_name", "from_color", "status", "at"),
+                                    "brief": str(h["brief"])[:4000], "files": list(h["files"])[:50],
+                                    **({"comment": str(h["comment"])[:4000]} if h.get("comment") else {})} for h in v["help"][:20]},
+                "asks": {a["req"]: {**_some(a, "room", "friend", "friend_name", "friend_color", "status", "at"), "brief": str(a["brief"])[:4000],
+                                    "summary": str(a.get("summary") or "")[:2000], "result_files": list(a["result_files"])[:50],
+                                    **_some(a, "again", "no_again", "results")}
                          for a in v["asks"][:20]},
-                "rooms": {r["id"]: {**_some(r, "friend", "friend_name", "topic"), "at": r["at"] or now, "count": len(r["msgs"]),
+                "rooms": {r["id"]: {**_some(r, "friend", "friend_name", "topic", "n"), "at": r["at"] or now, "count": r["count"],
                                     "writing": bool(r["writing"]),
-                                    **({"last": self._line({**r["msgs"][-1], "text": r["msgs"][-1]["text"][:200]})} if r["msgs"] else {})}
+                                    **({"last": self._line({**r["last"], "text": r["last"]["text"][:200]})} if r["last"] else {})}
                           for r in v["rooms"][:40]},
             }}
 
@@ -328,8 +333,29 @@ class Devices:
         r = _the(self.verse.s["rooms"], args, "id", "conversation")
         return _page([self._line(m) for m in r["msgs"] if m["at"] > _since(args)], "at")
 
+    async def _thread(self, a, args):
+        """The end of a conversation: what was said, and each step of the help in it. `more`: there is more before it."""
+        _the(self.verse.s["rooms"], args, "id", "conversation")
+        t = self.verse.thread(args["id"])
+        rows = [_some(e, "k", "side", "at", "who", "text", "req", "brief", "files", "status", "state", "why", "summary", "deleted", "mine", "last", "tid")
+                for e in t["entries"]]
+        most, size, n = int(_number(args, "most")) or 60, 0, 0
+        for r in reversed(rows[-most:]):
+            size += len(json.dumps(r, ensure_ascii=False).encode())
+            if size > PAGE and n: break
+            n += 1
+        return {"n": t["n"], "entries": rows[-n:] if n else [], **({"more": True} if n < len(rows) else {})}
+
     async def _result(self, a, args):
         d = _the(self.verse.s["asks"], args, "req", "result").get("result") or {}
+        if args.get("changes") is True:
+            changes, left = self.verse.ask_detail(args["req"])["changes"], PAGE - 30_000
+            for f, text in changes.items():            # it has to fit in one answer
+                cut = text[:left]
+                while (size := len(json.dumps(cut, ensure_ascii=False).encode())) > left and cut: cut = cut[:len(cut) * 4 // 5]
+                changes[f] = cut if cut == text else cut + "\n… The rest is in the web app."
+                left = max(0, left - size)
+            return {"changes": changes, "deleted": d.get("deleted", []), "summary": d.get("summary", "")}
         return {"files": d.get("files", {}), "deleted": d.get("deleted", []), "summary": d.get("summary", "")}
 
     async def _image(self, a, args):
@@ -477,11 +503,14 @@ async def _room_start(self, a, args):
     return {"room": await self.verse.start_room(_text(args, "friend", 200), _text(args, "topic", 200), wait=False)}
 
 
-READS = {"messages", "room", "result", "image"}
+async def _back(self, a, args): return {"output": await self.verse.send_back(_text(args, "req", 200), _text(args, "comment", 8000))}
+
+
+READS = {"messages", "thread", "room", "result", "image"}
 #: Everything a paired device may ask for. Anything else is refused. The same list is in static/phone/sample.js and
 #: in docs-src/phone-app.md; a test compares them.
 ACTIONS = {
-    "messages": Devices._messages, "room": Devices._room, "result": Devices._result, "image": Devices._image,
+    "messages": Devices._messages, "thread": Devices._thread, "room": Devices._room, "result": Devices._result, "image": Devices._image,
     "task.start": Devices._start, "task.write": Devices._write, "task.cancel": Devices._cancel,
     "task.pause": lambda s, a, args: s._toggle(a, args, "RUNNING", "paused this task"),
     "task.resume": lambda s, a, args: s._toggle(a, args, "PAUSED", "resumed this task"),
@@ -492,5 +521,6 @@ ACTIONS = {
     "invite.decline": _verse(lambda v, i: v.plaza_invite_answer(i, False), "id"),
     "help.accept": _verse(lambda v, i: v.decide_help(i, True), "req"), "help.decline": _verse(lambda v, i: v.decide_help(i, False), "req"),
     "ask.apply": _verse(lambda v, i: v.apply_help(i), "req"), "ask.dismiss": _verse(lambda v, i: v.dismiss("asks", i), "req"),
+    "ask.back": _back,
     "room.start": _room_start, "room.say": Devices._say_in,
 }

@@ -412,7 +412,7 @@ class EnvKeyReq(BaseModel): key: str; value: str
 class RelayReq(BaseModel): agent_name: str; url: str
 class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
 class GitUseReq(BaseModel): name: str = ""
-class VerseMeReq(BaseModel): name: str; color: str = ""
+class VerseMeReq(BaseModel): name: str; color: str = ""; line: Optional[str] = None
 class VerseJoinReq(BaseModel): link: str
 class VerseTalkReq(BaseModel):
     on: bool
@@ -421,10 +421,11 @@ class VerseTalkReq(BaseModel):
 
 
 class VerseRoomReq(BaseModel): friend: str; topic: str
-class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = False
+class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = False; room: str = ""; seen: str = ""
 
 
 class VerseDecideReq(BaseModel): accept: bool
+class VerseBackReq(BaseModel): comment: str
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
 
 
@@ -1308,8 +1309,8 @@ async def api_verse():
 
 @app.post("/api/verse/me")
 async def api_verse_me(req: VerseMeReq):
-    """Set this swarm's name and colour (friends see them)."""
-    _verse_call(lambda: verse.set_me(req.name, req.color)); return verse.state()
+    """Set this swarm's name, colour and line about itself (friends see them, and the plaza while you're in it)."""
+    _verse_call(lambda: verse.set_me(req.name, req.color, req.line)); return verse.state()
 
 
 @app.post("/api/verse/invite")
@@ -1343,6 +1344,18 @@ async def api_verse_room(req: VerseRoomReq):
     return {"room": await _verse_await(verse.start_room(req.friend, req.topic))}
 
 
+@app.get("/api/verse/said")
+async def api_verse_said():
+    """What your Goobers told friends and the plaza in the last 7 days, from the conversations kept here."""
+    return verse.goobers_said()
+
+
+@app.get("/api/verse/rooms/{rid}")
+async def api_verse_thread(rid: str):
+    """A whole conversation: messages, help requests and every step those took, oldest first."""
+    return _verse_call(lambda: verse.thread(rid))
+
+
 @app.post("/api/verse/rooms/{rid}/say")
 async def api_verse_say(rid: str, req: TextReq):
     """Write in a conversation (as a person)."""
@@ -1357,8 +1370,15 @@ async def api_verse_room_close(rid: str):
 @app.post("/api/verse/friends/{fid}/help")
 async def api_verse_ask_help(fid: str, req: VerseHelpReq):
     """Ask a friend's swarm for help: a brief plus files from your active repo (secrets, emails and user names are
-    replaced before sending). They accept or decline; you get the changed files back to review and apply."""
-    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files, req.whole))}
+    replaced before sending). They accept or decline; you get the changed files back to review and apply. room = the
+    conversation it belongs to (without one it gets its own); seen = the value from the preview, so that nothing else is sent."""
+    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files, req.whole, req.room, req.seen))}
+
+
+@app.post("/api/verse/help-preview")
+async def api_verse_help_preview(req: VerseHelpReq):
+    """What a help request would send, with secrets, emails and user names already replaced. Nothing leaves."""
+    return _verse_call(lambda: verse.help_preview(req.brief, req.files, req.whole))
 
 
 @app.post("/api/verse/help/{req_id}")
@@ -1379,12 +1399,19 @@ async def api_verse_ask_apply(req_id: str):
     return {"output": _verse_call(lambda: verse.apply_help(req_id))}
 
 
+@app.post("/api/verse/asks/{req_id}/back")
+async def api_verse_ask_back(req_id: str, req: VerseBackReq):
+    """Send a result back with a comment: the friend says yes or no again, and their swarm goes on in the same folder."""
+    return {"output": await _verse_await(verse.send_back(req_id, req.comment))}
+
+
 @app.delete("/api/verse/list/{kind}/{req_id}")
 async def api_verse_dismiss(kind: str, req_id: str):
     """Remove a finished help request from the list (kind: help = for you, asks = yours)."""
     return {"output": _verse_call(lambda: verse.dismiss(kind, req_id))}
 
 
+class PlazaSayReq(BaseModel): text: str; label: str = ""
 class PlazaReq(BaseModel):
     on: bool
     talk: bool = False
@@ -1399,9 +1426,9 @@ async def api_plaza(req: PlazaReq):
 
 
 @app.post("/api/verse/plaza/say")
-async def api_plaza_say(req: TextReq):
-    """Post in the plaza (checked for your secrets first)."""
-    await _verse_await(verse.plaza_say(req.text)); return {"ok": True}
+async def api_plaza_say(req: PlazaSayReq):
+    """Post in the plaza (checked for your secrets first). label: help, show or chat, or none."""
+    await _verse_await(verse.plaza_say(req.text, label=req.label)); return {"ok": True}
 
 
 @app.post("/api/verse/plaza/invite/{sid}")

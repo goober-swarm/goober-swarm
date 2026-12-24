@@ -2,11 +2,11 @@
 const $ = id => document.getElementById(id);
 let csrf = '';
 
-async function call(url, body, headers = {'Content-Type':'application/json'}) {
+async function call(url, body, headers = {'Content-Type':'application/json'}, method = 'POST') {
   const post = body !== undefined;
   let r;
   try {
-    r = await fetch(url, {method: post ? 'POST' : 'GET', credentials:'same-origin', headers: post ? {...headers, ...(csrf ? {'X-CSRF-Token':csrf} : {})} : {}, body});
+    r = await fetch(url, {method: post ? method : 'GET', credentials:'same-origin', headers: post ? {...headers, ...(csrf ? {'X-CSRF-Token':csrf} : {})} : {}, body});
   } catch (e) { throw Object.assign(new Error('The swarm doesn\'t answer.'), {lost:true}); }
   if (r.status === 401) signIn();
   const d = await r.json().catch(() => ({}));
@@ -18,21 +18,29 @@ const send = (url, body) => call(url, JSON.stringify(body)), id = encodeURICompo
 const ACTIONS = {
   'task.start': a => send('/api/tasks', {goal:a.goal, lead_agent:null}),
   'task.write': a => send(`/api/tasks/${id(a.tid)}/message`, {text:a.text}),
+  'verse.accept': a => send(`/api/verse/requests/${id(a.id)}`, {accept:true}), 'verse.decline': a => send(`/api/verse/requests/${id(a.id)}`, {accept:false}),
+  'invite.accept': a => send(`/api/verse/plaza/invites/${id(a.id)}`, {accept:true}), 'invite.decline': a => send(`/api/verse/plaza/invites/${id(a.id)}`, {accept:false}),
+  'help.accept': a => send(`/api/verse/help/${id(a.req)}`, {accept:true}), 'help.decline': a => send(`/api/verse/help/${id(a.req)}`, {accept:false}),
+  'ask.apply': a => send(`/api/verse/asks/${id(a.req)}/apply`, {}), 'ask.back': a => send(`/api/verse/asks/${id(a.req)}/back`, {comment:a.comment}), 'ask.dismiss': a => call(`/api/verse/list/asks/${id(a.req)}`, '{}', undefined, 'DELETE'),
+  'room.start': a => send('/api/verse/rooms', {friend:a.friend, topic:a.topic}), 'room.say': a => send(`/api/verse/rooms/${id(a.id)}/say`, {text:a.text}),
   'run.allow': a => send(`/api/runs/${id(a.rid)}`, {decision:'allow', pattern:''}),
   'run.deny': a => send(`/api/runs/${id(a.rid)}`, {decision:'deny', pattern:''}),
 };
 export const http = {
-  can: {attach:true, view:true, full:true, eager:true},
+  can: {attach:true, view:true, full:true, eager:true, verse:true},
   onstate() {},
   async do(a, args) { const d = await ACTIONS[a](args); tick(); return d; },
   async messages(tid, since) { return (await call(`/api/tasks/${id(tid)}/messages?since=${since}`)).messages; },
+  async thread(i, most) { const d = await call(`/api/verse/rooms/${id(i)}`); return {n:d.n, entries:d.entries.slice(-most), more:d.entries.length > most}; },
+  result: req => call(`/api/verse/asks/${id(req)}`).then(d => ({changes:d.changes, summary:d.result?.summary, deleted:d.result?.deleted})),
   async image(src) { return src; },
   attach: (tid, file, text) => call(`/api/tasks/${id(tid)}/image?text=${id(text)}`, file, {'Content-Type':file.type}),
 };
 
 async function tick() {
   let d; try { d = await call('/api/status'); } catch (e) { return; }
-  http.onstate({enabled:d.enabled, ready:d.agents.filter(a => a.auth_status === 'READY').length, names:d.agents.map(a => a.name), tasks:d.tasks, runs:d.pending_runs});
+  http.onstate({enabled:d.enabled, ready:d.agents.filter(a => a.auth_status === 'READY').length, names:d.agents.map(a => a.name), tasks:d.tasks, runs:d.pending_runs,
+    verse:d.verse && {...d.verse, invites:d.verse.plaza.invites}});
 }
 
 // ---------- auth: same session + CSRF as the full app ----------

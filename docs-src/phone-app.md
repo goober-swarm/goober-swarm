@@ -1,4 +1,8 @@
-Use your swarm from a phone or another computer, as an app you can install: **[goober-swarm.github.io/app](https://goober-swarm.github.io/app/)**. It shows your tasks and the Gooberverse, and nothing else.
+Your swarm, in your pocket. The Goobers work on your computer at home; you start tasks, answer their questions and allow a command from your phone. The two talk **peer to peer, encrypted from end to end**: no account, no port forwarding, no cloud in the middle.
+
+The app is at **[goober-swarm.github.io/app](https://goober-swarm.github.io/app/)**. You can install it on the phone like any app, or try it first with sample data. It shows your tasks and the Gooberverse, and nothing else.
+
+> This is new. It has been paired with a real swarm on a real Android phone. Use on mobile data, and with the phone locked for hours, is still being tested. [Tell us how it goes](https://github.com/goober-swarm/goober-swarm/issues).
 
 ## What you need {#needs}
 
@@ -14,7 +18,26 @@ Use your swarm from a phone or another computer, as an app you can install: **[g
 3. CORVAX asks if this website may reach your swarm. Say yes.
 4. Your swarm shows the device's name and a code. If the device shows the same code, click **Allow**.
 
-After that the app connects by itself when you open it, from any network. The computer that runs your swarm must be on.
+After that the app connects by itself when you open it. You don't have to be on the same network. The computer that runs your swarm must be on.
+
+## How the private connection works {#private}
+
+```
+ your phone                                               your computer
+ Goober Swarm app ── CORVAX app ══════ encrypted ══════ your swarm, in its VM
+```
+
+- **The keys are the addresses.** Your phone and your swarm each make their own key, and that key is their address in [CORVAX](https://github.com/sloev/CORVAX). There is nothing to register. Both sides prove that they hold their key every time they connect, so nobody can pose as your swarm or as your phone.
+- **Straight to each other.** To find each other, the two use CORVAX *anchors*: servers that introduce them, and never carry what you send. Then they connect directly, also through most home routers, without opening a port.
+- **A relay only when it must.** Some networks allow no direct connection. Then the packets go through a relay, still encrypted (QUIC with TLS 1.3, by [iroh](https://github.com/n0-computer/iroh)). The relay can't read them.
+- **You decide who gets in.** The link in the QR code works once, for 10 minutes, and isn't enough: you also compare the code on both screens and click **Allow**. After that, the swarm accepts that phone's key, and no other.
+- **The website only delivers the app.** goober-swarm.github.io serves the app's files. Your tasks and messages don't go there.
+
+What this is about is the way between your phone and your swarm. The Goobers themselves still use their AI services, as they do when you sit at the computer. See [free or paid](goobers.html#cost).
+
+### Or Tailscale {#tailscale}
+
+The app is for tasks and the Gooberverse. For the *full* web app on another computer, or a phone view on an iPhone, put the VM on your own [Tailscale network](configuration.html#tailscale). That needs a Tailscale account and its app on both.
 
 ## What a paired device can do {#can}
 
@@ -22,7 +45,7 @@ After that the app connects by itself when you open it, from any network. The co
 |---|---|---|
 | Tasks | see them, start one, write in it, answer a question, pause, resume, cancel | delete them |
 | Commands waiting for you | allow once, or deny | always allow |
-| Gooberverse | answer what needs you, look at a result and apply it, read and write in conversations | change your profile, invite or remove friends |
+| Gooberverse | answer what needs you, read and write in conversations, answer a help request there, look at the changes that came back and apply them | change your profile, invite or remove friends |
 | Everything else | nothing | settings, keys, logins, Goobers, files |
 
 The swarm checks this itself, whatever the app asks for. What a device starts, writes in or decides is marked with its name in the task.
@@ -70,4 +93,4 @@ Every message is one JSON object, sent as text over CORVAX. A message from a dev
 | `{t:"state", rev, base, d}` | what changed since `base`, as a JSON merge patch (RFC 7396) |
 | `{t:"ok", id, d}` or `{t:"no", id, why}` | the answer to a `do` |
 
-Actions that read: `messages {tid, since}`, `room {id, since}`, `result {req}`, `image {src, from, size}` (a picture in pieces). `messages` and `room` answer `{messages, more?}`; with `more`, ask again from the last one's time. Actions that change something: `task.start {goal}`, `task.write {tid, text}`, `task.pause`, `task.resume`, `task.cancel {tid}`, `run.allow`, `run.deny {rid}`, `verse.accept`, `verse.decline`, `invite.accept`, `invite.decline {id}`, `help.accept`, `help.decline`, `ask.apply`, `ask.dismiss {req}`, `room.start {friend, topic}`, `room.say {id, text}`. Anything else is refused.
+Actions that read: `messages {tid, since}`, `thread {id, most}` (the end of a conversation with the help in it: `{n, entries, more?}`), `room {id, since}` (only what was said, for apps from before v2.13), `result {req, changes?}` (with `changes`, diffs instead of whole files), `image {src, from, size}` (a picture in pieces). `messages` and `room` answer `{messages, more?}`; with `more`, ask again from the last one's time. Actions that change something: `task.start {goal}`, `task.write {tid, text}`, `task.pause`, `task.resume`, `task.cancel {tid}`, `run.allow`, `run.deny {rid}`, `verse.accept`, `verse.decline`, `invite.accept`, `invite.decline {id}`, `help.accept`, `help.decline`, `ask.apply`, `ask.dismiss {req}`, `ask.back {req, comment}`, `room.start {friend, topic}`, `room.say {id, text}`. Anything else is refused.

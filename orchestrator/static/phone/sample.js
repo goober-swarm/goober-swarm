@@ -56,7 +56,7 @@ function sample() {
          {who:'Goose', side:'them', text:'A script makes them again from real input once a week, and a person looks at the difference.', at:t - 5200}],
     c2: [{who:'🧑 Kim', side:'them', text:'Is anyone else seeing slow builds since Monday?', at:t - 86400}],
   };
-  const results = {a1: {files:{'greet.py':'def greet(name):\n    return f"Hello, {name}!"\n', 'test_greet.py':'from greet import greet\n\ndef test_greet():\n    assert greet("Ada") == "Hello, Ada!"\n'}, deleted:[]}};
+  const results = {a1: {changes:{'greet.py':'@@ -1,2 +1,2 @@\n def greet(name):\n-    return "Helo"\n+    return f"Hello, {name}!"', 'test_greet.py':'@@ -0,0 +1,4 @@\n+from greet import greet\n+\n+def test_greet():\n+    assert greet("Ada") == "Hello, Ada!"'}, files:{'greet.py':'def greet(name):\n    return f"Hello, {name}!"\n', 'test_greet.py':'from greet import greet\n\ndef test_greet():\n    assert greet("Ada") == "Hello, Ada!"\n'}, deleted:[]}};
   const state = {
     swarm:{name:'Sample swarm', enabled:true},
     tasks:{
@@ -66,10 +66,10 @@ function sample() {
     },
     runs:{r1:{tid:'t2'}},
     verse:{running:true,
-      friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
+      friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true, line:'We build weather tools in the evenings.'}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
       requests:{q1:{name:'Noor\'s swarm', color:'#d2a8ff', at:t - 300}}, invites:{},
-      help:{h1:{from:'robin', from_name:'Robin\'s swarm', from_color:'#7ee787', brief:'Our date parser fails on leap days. Could your swarm have a look?', files:['dates.py', 'test_dates.py'], status:'new', at:t - 1200}},
-      asks:{a1:{friend:'kim', friend_name:'Kim\'s workshop', friend_color:'#ffa657', brief:'Add a test for the greeting function', status:'done', at:t - 9000, result_files:['greet.py', 'test_greet.py'], summary:'I made the greeting say hello properly, and added a test for it.'}},
+      help:{h1:{from:'robin', from_name:'Robin\'s swarm', from_color:'#7ee787', room:'c1', brief:'Our date parser fails on leap days. Could your swarm have a look?', files:['dates.py', 'test_dates.py'], status:'new', at:t - 1200}},
+      asks:{a1:{friend:'kim', friend_name:'Kim\'s workshop', friend_color:'#ffa657', room:'c2', brief:'Add a test for the greeting function', status:'done', again:true, at:t - 9000, result_files:['greet.py', 'test_greet.py'], summary:'I made the greeting say hello properly, and added a test for it.'}},
       rooms:{c1:{friend:'robin', topic:'How should we test the parser?'}, c2:{friend:'kim', topic:'Slow builds'}}},
   };
   for (const [k, x] of Object.entries(messages)) state.tasks[k].last = x.at(-1).ts;
@@ -130,12 +130,27 @@ export class SampleSwarm {
 }
 const the = (box, id, what) => { if (!Object.hasOwn(box, id)) throw new Error(`No such ${what}.`); return box[id]; };
 const say = (w, id, who, side, text) => w.change(s => { const m = {who, side, text, at:now()}; (w.rooms[id] ||= []).push(m); Object.assign(s.verse.rooms[id], {at:m.at, count:w.rooms[id].length, last:m}); });
+/** A help request goes a step further, and its conversation says so. */
+const step = (w, box, req, status) => w.change(s => { const x = s.verse[box][req], r = s.verse.rooms[x.room]; Object.assign(x, {status, done:now()}); if (r) Object.assign(r, {n:(r.n || 0) + 1, at:now()}); });
 const later = (w, f) => { if (w.reply) setTimeout(f, w.reply); };
 
 /** Everything a paired device may ask for. Anything else is refused. */
 export const ACTIONS = {
   messages: (w, a) => { the(w.state.tasks, a.tid, 'task'); return {messages:w.messages[a.tid].filter(m => m.ts > (a.since || 0))}; },
   image: () => ({type:'image/png', size:atob(PNG).length, b64:PNG}),
+  thread: (w, a) => {
+    the(w.state.verse.rooms, a.id, 'conversation'); const v = w.state.verse, out = (w.rooms[a.id] || []).map(m => ({k:'say', ...m}));
+    for (const [req, h] of Object.entries(v.help)) if (h.room === a.id) {
+      out.push({k:'help', req, side:'them', brief:h.brief, files:h.files, status:h.status, at:h.at});
+      if (h.status !== 'new') out.push({k:'step', req, side:'us', status:h.status, at:h.done || h.at, last:true});
+    }
+    for (const [req, x] of Object.entries(v.asks)) if (x.room === a.id) {
+      out.push({k:'help', req, side:'us', brief:x.brief, files:['greet.py'], status:x.status, at:x.at});
+      out.push({k:'step', req, side:'them', status:'done', at:x.at + 600, summary:x.summary, files:x.result_files, mine:true, last:x.status === 'done'});
+      if (x.status !== 'done') out.push({k:'step', req, side:'us', at:x.done, mine:true, ...(x.status === 'sent' ? {status:'back', comment:x.comment} : {status:x.status, last:true})});
+    }
+    return {n:v.rooms[a.id].n || 0, entries:out.sort((x, y) => x.at - y.at).slice(-(a.most || 60))};
+  },
   room: (w, a) => { the(w.state.verse.rooms, a.id, 'conversation'); return {messages:(w.rooms[a.id] || []).filter(m => m.at > (a.since || 0))}; },
   result: (w, a) => the(w.results, a.req, 'result'),
   'task.start': (w, a) => {
@@ -158,10 +173,11 @@ export const ACTIONS = {
   'verse.decline': (w, a) => { the(w.state.verse.requests, a.id, 'request'); w.change(s => { delete s.verse.requests[a.id]; }); return {output:'Declined.'}; },
   'invite.accept': (w, a) => { the(w.state.verse.invites, a.id, 'invite'); w.change(s => { delete s.verse.invites[a.id]; }); return {output:'Asked them to connect.'}; },
   'invite.decline': (w, a) => { the(w.state.verse.invites, a.id, 'invite'); w.change(s => { delete s.verse.invites[a.id]; }); return {output:'Ignored.'}; },
-  'help.accept': (w, a) => { the(w.state.verse.help, a.req, 'request'); w.change(s => { s.verse.help[a.req].status = 'working'; }); return {output:'Accepted: your swarm is on it.'}; },
-  'help.decline': (w, a) => { the(w.state.verse.help, a.req, 'request'); w.change(s => { s.verse.help[a.req].status = 'declined'; }); return {output:'Declined.'}; },
-  'ask.apply': (w, a) => { the(w.state.verse.asks, a.req, 'result'); w.change(s => { s.verse.asks[a.req].status = 'applied'; }); return {output:'Applied 2 files. (Sample data.)'}; },
-  'ask.dismiss': (w, a) => { the(w.state.verse.asks, a.req, 'result'); w.change(s => { delete s.verse.asks[a.req]; }); return {output:'Removed.'}; },
+  'help.accept': (w, a) => { the(w.state.verse.help, a.req, 'request'); step(w, 'help', a.req, 'working'); return {output:'Accepted: your swarm is on it.'}; },
+  'help.decline': (w, a) => { the(w.state.verse.help, a.req, 'request'); step(w, 'help', a.req, 'declined'); return {output:'Declined.'}; },
+  'ask.apply': (w, a) => { the(w.state.verse.asks, a.req, 'result'); step(w, 'asks', a.req, 'applied'); return {output:'Applied 2 files. (Sample data.)'}; },
+  'ask.dismiss': (w, a) => { the(w.state.verse.asks, a.req, 'result'); step(w, 'asks', a.req, 'dismissed'); return {output:'Dismissed.'}; },
+  'ask.back': (w, a) => { const x = the(w.state.verse.asks, a.req, 'result'); w.change(() => { x.comment = a.comment; }); step(w, 'asks', a.req, 'sent'); return {output:`Sent back to ${x.friend_name}. (Sample data.)`}; },
   'room.start': (w, a) => { the(w.state.verse.friends, a.friend, 'friend'); const id = 'c' + rid(); w.rooms[id] = []; w.change(s => { s.verse.rooms[id] = {friend:a.friend, topic:a.topic, at:now(), count:0}; }); return {room:id}; },
   'room.say': (w, a) => {
     the(w.state.verse.rooms, a.id, 'conversation'); say(w, a.id, '🧑 You', 'us', a.text);

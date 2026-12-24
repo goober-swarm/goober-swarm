@@ -52,6 +52,7 @@ class Daemon:
         self.proven = set()        # the swarms (iroh IDs) whose address it has checked
         self.box = []              # its post box: (from, body)
         self.sent = []             # every "send" its orchestrator asked for
+        self.sent_plaza = []       # and every "plaza_say"
         self._verdicts, self._next = {}, 0
         self._inbox = asyncio.Queue()
         self._tasks = set()
@@ -132,6 +133,7 @@ class Daemon:
             for d in self.net.daemons.values():
                 if d.plaza: d.tell({"t": "plaza_state", "on": True, "neighbors": sum(x.plaza for x in self.net.daemons.values()) - 1})
         elif t == "plaza_say":
+            self.sent_plaza.append(m)
             for d in self.net.daemons.values():
                 if not d.plaza or d is self: continue
                 if self.net.names_addresses: d.proven.add(self.id)        # it is in the message, signed
@@ -170,7 +172,7 @@ class Swarm:
 
     async def submit_task(self, goal, _ws, **kw) -> str:
         tid = f"task-{len(self.tasks) + 1}"
-        self.tasks[tid] = {"goal": goal, "status": "RUNNING", **kw}
+        self.tasks[tid] = {"id": tid, "goal": goal, "status": "RUNNING", **kw}
         return tid
 
     def finish(self, tid: str, status: str, result: str):

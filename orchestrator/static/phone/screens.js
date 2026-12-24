@@ -6,8 +6,9 @@
 //   onstate        set by the screens; the connection calls it with the whole state (see "state" below)
 //   do(a, args, id)   carry out an action → its answer. Rejects with an Error; `lost` on it means: not delivered,
 //                     and the same id may be sent again without the action running twice
-//   messages(tid, since) → a task's messages newer than `since`      room(id, since) → a conversation's messages
-//   image(src) → an address an <img> can show                        result(req) → {summary, files, deleted}
+//   messages(tid, since) → a task's messages newer than `since`
+//   thread(id, most) → the last `most` entries of a conversation: {n, entries, more?}, see Verse.thread in link.py
+//   image(src) → an address an <img> can show                        result(req) → {summary, changes, deleted}
 //   attach(tid, file, text)   only with can.attach
 // state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], verse?}
 //
@@ -173,7 +174,7 @@ let conn = null, opts = {};
 let last = null, sel = null, screen = 'tasks', filter = 'active', stick = true, logKey = '';
 let view = {k:'home', id:''};                                  // where in the Gooberverse
 let chatter = localStorage.getItem('goober.chatter') === '1';   // show the Goobers' own conversation
-let thread = {tid:null, msgs:[], since:0, busy:false}, room = {id:null, msgs:[], since:0, busy:false};
+let thread = {tid:null, msgs:[], since:0, busy:false}, room = {id:null};
 let results = {};                                               // help requests of ours: what came back, once opened
 
 // What you wrote and the swarm hasn't confirmed. Kept on the device until it is delivered or you drop it.
@@ -196,6 +197,7 @@ function show(hash, push = opts.history) {
   const verse = ['verse', 'friend', 'room', 'result'].includes(k) && conn.can.verse;
   screen = verse ? 'verse' : k === 'chat' || k === 'task' ? 'chat' : 'tasks';
   if (k === 'task' && sel !== id) { sel = id; thread = {tid:id, msgs:[], since:0, busy:false}; }
+  if (k === 'result') delete results[id];                       // what applying would change depends on what is there now
   if (verse) { keepDraft(); view = {k: k === 'verse' ? 'home' : k, id}; $('vmsg').value = drafts[k + id] || ''; vkey = ''; grow($('vmsg'), 'vsend'); }
   for (const s of ['chat', 'tasks', 'verse']) {
     $('s-' + s).classList.toggle('on', s === screen); $('n-' + s).classList.toggle('on', s === screen);
@@ -209,8 +211,8 @@ function go(s) { show(s === 'chat' ? (sel ? '#task=' + sel : '#chat') : '#' + s)
 function openTask(tid) { if (tid) return show('#task=' + tid); sel = null; show('#chat'); $('msg').focus(); }
 function back() {
   if (screen === 'chat') return go('tasks');
-  const r = view.k === 'room' && last?.verse?.rooms.find(x => x.id === view.id);
-  show(r ? '#friend=' + r.friend : '#verse');
+  const v = last?.verse, r = view.k === 'room' && v?.rooms.find(x => x.id === view.id), q = view.k === 'result' && v?.asks.find(x => x.req === view.id);
+  show(q?.room ? '#room=' + q.room : r && v.friends.some(f => f.id === r.friend) ? '#friend=' + r.friend : '#verse');
 }
 function loadOpen() {
   if (screen === 'chat' && sel) loadThread();
@@ -415,24 +417,70 @@ function renderTasks() {
 
 // ---------- Gooberverse: what needs you, then people and conversations ----------
 const HST = {new:'waiting for you', sent:'sent', working:'working on it', declined:'declined', done:'done', failed:'couldn\'t finish',
-             withheld:'withheld: it held a secret', applied:'applied'};
+             withheld:'withheld: it held a secret', applied:'applied', dismissed:'dismissed'};
+/** A step of a help request, by whose it is. The web app says the same. */
+const STEP = {
+  us:{working:n => 'You said yes. Your swarm is on it.', declined:n => 'You said no.', done:n => 'Your swarm finished, and the result went back.', failed:n => 'Your swarm couldn\'t finish it.',
+      withheld:n => 'The result was held back: it contained one of your secrets.', applied:n => 'You applied the changes to your repo.', dismissed:n => 'You dismissed the result.', back:n => 'You sent the result back with a comment.'},
+  them:{working:n => `${n} said yes. Their swarm is on it.`, declined:n => `${n} said no.`, done:n => `${n}'s swarm finished.`, failed:n => `${n}'s swarm couldn't finish it.`,
+      withheld:n => `${n}'s swarm held the result back: it contained one of their secrets.`, back:n => `${n} sent the result back with a comment.`},
+};
+const YESNO = req => btn('Yes, my swarm does it', 'help.accept', req, 'go') + btn('No', 'help.decline', req);
+const clock = at => { const d = new Date(at * 1000), day = d.toDateString() === new Date().toDateString() ? {} : {day:'numeric', month:'short'}; return ` · ${d.toLocaleString([], {...day, hour:'2-digit', minute:'2-digit'})}`; };
+const arrived = (e, name) => e.state === 'waits' ? `<div class="hd">Waits for ${esc(name)}, who is offline</div>` : e.state === 'failed' ? `<div class="hd flag">Not delivered${e.why ? ': ' + esc(e.why) : ''}</div>` : '';
+/** Who said it: a person, or a Goober and whose it is. */
+function speaker(e, name) {
+  const person = e.who.startsWith('🧑'), n = e.who.replace(/^🧑 ?/, '');
+  if (['🔒', '⚠'].includes(e.who)) return 'Not sent';
+  return e.side === 'us' ? (person ? '🧑 You' : `🤖 ${esc(n)}, your Goober`) : person ? `🧑 ${esc(n)}` : `🤖 ${esc(n)}, a Goober of ${esc(name)}`;
+}
+function entry(e, name) {
+  if (e.k === 'say') return `<div class="b ${e.side === 'us' ? 'me' : 'sw'}"><div class="hd">${speaker(e, name)}${clock(e.at)}</div>${long(e.text, 1500)}${arrived(e, name)}</div>`;
+  if (e.k === 'help') return `<div class="card ${e.side === 'them' && e.status === 'new' ? 'need' : ''}"><div class="hd">🤝 ${e.side === 'us' ? `You asked ${esc(name)} for help` : `${esc(name)} asks your swarm for help`}${clock(e.at)}</div><p>${esc(e.brief)}</p>
+    ${e.files?.length ? `<p class="hd">With ${esc(e.files.join(', '))}</p>` : ''}${arrived(e, name)}
+    ${e.side === 'them' && e.status === 'new' ? `<div class="btns">${YESNO(e.req)}</div>` : ''}${e.tid ? `<div class="btns"><button class="pill" data-do="show" data-a="#task=${escA(e.tid)}">Open the task</button></div>` : ''}</div>`;
+  const what = esc((STEP[e.side]?.[e.status] || (() => e.status))(name) + (e.status === 'declined' && e.why ? ' ' + e.why : '')), mine = e.mine && e.last && ['done', 'failed'].includes(e.status);
+  if (e.status === 'back') { const ask = e.side === 'them' && e.last; return `<div class="card ${ask ? 'need' : ''}"><div class="hd">${what}${clock(e.at)}</div><p>${esc(e.comment)}</p>${arrived(e, name)}
+    ${ask ? `<div class="btns">${YESNO(e.req)}</div>` : ''}</div>`; }
+  if (!e.summary && !e.files?.length && !mine) return `<div class="ms wrap"><span>${what}${clock(e.at)}</span>${arrived(e, name)}</div>`;
+  return `<div class="card ${mine && e.status === 'done' ? 'need' : ''}"><div class="hd">${what}${clock(e.at)}</div>${e.summary ? `<p>${esc(e.summary)}</p>` : ''}
+    ${e.files?.length ? `<p class="hd">Changed: ${esc(e.files.join(', '))}</p>` : ''}${arrived(e, name)}
+    ${mine ? `<div class="btns"><button class="pill go" data-do="show" data-a="#result=${escA(e.req)}">See the changes</button></div>` : ''}</div>`;
+}
+const diffHtml = t => `<pre class="df" tabindex="0"><code>${t.split('\n').map(l => `<i class="${l[0] === '+' ? 'a' : l[0] === '-' ? 'd' : l[0] === '@' ? 'h' : ''}">${esc(l)}</i>`).join('')}</code></pre>`;
+/** Put html in the box, and touch only the parts that differ: a screen reader hears only what is new, and focus stays. */
+function swap(box, html) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const a = [...box.children], b = [...t.content.children], on = box.contains(document.activeElement) && document.activeElement;
+  for (const e of b) e._h = e.outerHTML;
+  let from = 0, end = 0;
+  while (from < a.length && from < b.length && a[from]._h === b[from]._h) from++;
+  while (end < a.length - from && end < b.length - from && a[a.length - 1 - end]._h === b[b.length - 1 - end]._h) end++;
+  const after = a[a.length - end] || null;
+  for (const e of a.slice(from, a.length - end)) e.remove();
+  for (const e of b.slice(from, b.length - end)) { box.insertBefore(e, after); paint(e); if (e.dataset.bg) paint({querySelectorAll:q => e.matches(q) ? [e] : []}); }
+  if (on && !document.body.contains(on)) [...box.querySelectorAll(on.tagName)].find(e => e.dataset.do === on.dataset.do && e.dataset.a === on.dataset.a && e.dataset.b === on.dataset.b)?.focus();
+}
 const dot = (name, color) => `<span class="sdot" data-bg="${escA(color || '')}" aria-hidden="true">${esc([...String(name || '?').trim()][0] || '?').toUpperCase()}</span>`;
 /** The things only the owner can decide, newest first. */
 function needs(v) {
+  const away = id => v.friends.some(f => f.id === id && f.online) ? '' : ' · offline now';
+  const see = room => room ? `<button class="pill" data-do="show" data-a="#room=${escA(room)}">Open the conversation</button>` : '';
   return [
-    ...v.requests.map(r => ({at:r.at, html:card(r.name, r.color, 'wants to connect with your swarm', r.at, '',
+    ...v.requests.map(r => ({at:r.at, html:card(r.name, r.color, 'wants to connect with your swarm. They used one of your invite links.', r.at, '', line(r),
       btn('Accept', 'verse.accept', r.id, 'go') + btn('Decline', 'verse.decline', r.id))})),
-    ...v.invites.map(r => ({at:r.at, html:card(r.name, r.color, 'invites you to connect, from the plaza', r.at, '',
-      btn('Connect', 'invite.accept', r.id, 'go') + btn('Ignore', 'invite.decline', r.id))})),
-    ...v.help.filter(h => h.status === 'new').map(h => ({at:h.at, html:card(h.from_name, h.from_color, 'asks your swarm for help', h.at,
-      `<p>${esc(h.brief)}</p>${h.files.length ? `<p class="hd">With ${esc(h.files.join(', '))}</p>` : ''}`,
-      btn('Accept: my swarm does it', 'help.accept', h.req, 'go') + btn('Decline', 'help.decline', h.req))})),
-    ...v.asks.filter(a => a.status === 'done').map(a => ({at:a.at, html:card(a.friend_name, a.friend_color, 'finished what you asked for', a.at,
-      `<p>${esc(a.brief)}</p>`, `<button class="pill go" data-do="show" data-a="#result=${escA(a.req)}">Look at the result</button>`)})),
+    ...v.invites.map(r => ({at:r.at, html:card(r.name, r.color, 'invites you to connect. You met in the plaza.', r.at, '', line(r),
+      btn('Accept', 'invite.accept', r.id, 'go') + btn('Decline', 'invite.decline', r.id))})),
+    ...v.help.filter(h => h.status === 'new').map(h => ({at:h.at, html:card(h.from_name, h.from_color, h.comment ? 'sent your swarm\'s result back with a comment. Does your swarm go on?' : 'asks your swarm for help. Do you take it on?', h.at, away(h.from),
+      `${h.comment ? `<p>${esc(h.comment)}</p><p class="hd">They first asked: ${esc(h.brief)}</p>` : `<p>${esc(h.brief)}</p>`}${h.files.length ? `<p class="hd">With ${esc(h.files.join(', '))}</p>` : ''}`, YESNO(h.req) + see(h.room))})),
+    ...v.asks.filter(a => a.status === 'done').map(a => ({at:a.at, html:card(a.friend_name, a.friend_color, 'finished what you asked for.', a.at, away(a.friend),
+      `<p>${esc(a.brief)}</p>`, `<button class="pill go" data-do="show" data-a="#result=${escA(a.req)}">See the changes</button>${see(a.room)}`)})),
   ].sort((a, b) => b.at - a.at);
 }
+/** What a swarm says about itself. */
+const line = f => f?.line ? `<p><i>${esc(f.line)}</i></p>` : '';
 const btn = (label, a, b, cls = '') => `<button class="pill ${cls}" data-do="act" data-a="${a}" data-b="${escA(b)}">${label}</button>`;
-const card = (name, color, what, at, body, btns) => `<div class="card need"><div class="hd">${dot(name, color)}<span><b>${esc(name)}</b> ${what} · ${ago(at)}</span></div>${body}<div class="btns">${btns}</div></div>`;
+const card = (name, color, what, at, more, body, btns) => `<div class="card need" role="group" aria-label="${escA(name)}"><div class="hd">${dot(name, color)}<span><b>${esc(name)}</b> ${what} ${ago(at)}${more}</span></div>${body}<div class="btns">${btns}</div></div>`;
 const status = f => f.online ? 'online' : `offline${f.seen ? ', seen ' + ago(f.seen) + ' ago' : ''}`;
 
 let vkey = '';
@@ -444,10 +492,10 @@ function renderVerse() {
   if (!v) html = `<div class="empty">Your friends and conversations show up here when the swarm answers.</div>`;
   else if (view.k === 'friend') {
     const f = v.friends.find(x => x.id === view.id), rooms = v.rooms.filter(r => r.friend === view.id);
-    title = f ? f.name : 'Not a friend anymore'; sub = f ? status(f) : '';
-    const work = [...v.help.filter(h => h.from === view.id && h.status !== 'new').map(h => ({at:h.at, brief:h.brief, t:`They asked · ${HST[h.status] || h.status}`, go:h.tid ? '#task=' + h.tid : ''})),
-                  ...v.asks.filter(a => a.friend === view.id).map(a => ({at:a.at, brief:a.brief, t:`You asked · ${HST[a.status] || a.status}`, go:a.result_files.length ? '#result=' + a.req : ''}))].sort((a, b) => b.at - a.at);
-    html = `<h2>Conversations</h2>${rooms.map(r => `<button class="row" data-do="show" data-a="#room=${escA(r.id)}"><span class="tx"><b>${esc(r.topic)}</b><small>${r.last ? esc(`${r.last.who}: ${r.last.text}`) : 'No messages yet'}</small></span><small>${ago(r.at)}</small></button>`).join('')
+    title = f ? f.name : 'Not a friend anymore'; sub = f ? status(f) : ''; const open = new Set([...v.help.filter(h => h.status === 'new'), ...v.asks.filter(a => a.status === 'done')].map(x => x.room));
+    const work = [...v.help.filter(h => !h.room && h.from === view.id && h.status !== 'new').map(h => ({at:h.at, brief:h.brief, t:`They asked · ${HST[h.status] || h.status}`, go:h.tid ? '#task=' + h.tid : ''})),
+                  ...v.asks.filter(a => !a.room && a.friend === view.id).map(a => ({at:a.at, brief:a.brief, t:`You asked · ${HST[a.status] || a.status}`, go:a.result_files.length ? '#result=' + a.req : ''}))].sort((a, b) => b.at - a.at);
+    html = `${line(f) && `<div class="card">${line(f)}</div>`}<h2>Conversations</h2>${rooms.map(r => `<button class="row" data-do="show" data-a="#room=${escA(r.id)}"><span class="tx"><b>${esc(r.topic)}</b><small>${open.has(r.id) ? '<span class="flag">Needs you · </span>' : ''}${r.last ? esc(`${r.last.who}: ${r.last.text}`) : 'No messages yet'}</small></span><small>${ago(r.at)}</small></button>`).join('')
       || `<div class="empty">No conversations yet. Write a topic below to start one.</div>`}${work.length ? `<h2>Help</h2>${work.map(w => w.go
       ? `<button class="row" data-do="show" data-a="${escA(w.go)}"><span class="tx"><b>${esc(firstLine(w.brief))}</b><small>${esc(w.t)}</small></span></button>`
       : `<div class="row"><span class="tx"><b>${esc(firstLine(w.brief))}</b><small>${esc(w.t)}</small></span></div>`).join('')}` : ''}`;
@@ -456,45 +504,50 @@ function renderVerse() {
   } else if (view.k === 'room') {
     const r = v.rooms.find(x => x.id === view.id);
     title = r ? r.topic : 'Conversation'; sub = r ? `With ${r.friend_name}${r.writing ? ' · one of your Goobers is writing' : ''}` : '';
-    const msgs = room.id === view.id ? room.msgs : [];
-    html = !r ? `<div class="empty">This conversation is gone.</div>` : msgs.map(m => `<div class="b ${m.side === 'us' ? 'me' : 'sw'}"><div class="hd">${esc(m.who)}${m.side === 'us' ? '' : ' · ' + esc(r.friend_name)}</div>${long(m.text, 1500)}</div>`).join('')
-      || `<div class="empty">${r.count ? 'Loading…' : 'Nobody has said anything yet.'}</div>`;
-    html += unsent('room:' + view.id); say = r ? 'Write to ' + r.friend_name : ''; end = true;
+    const f = r && v.friends.find(x => x.id === r.friend), got = room.id === view.id && room.entries;
+    if (r) sub += f ? ` · ${f.online ? 'online' : 'offline'}` : ' · not connected anymore';
+    html = !r ? `<div class="empty">This conversation is gone.</div>` : !got ? '<div class="empty">Loading…</div>'
+      : (room.more ? '<button class="hidden" data-do="older">Show older messages</button>' : '') + got.map(e => entry(e, r.friend_name)).join('') || '<div class="empty">Nobody has said anything yet.</div>';
+    if (r && !f) html += '<div class="ms wrap"><span>You can read this, but not write: you\'re not connected anymore.</span></div>';
+    html += unsent('room:' + view.id); say = f ? 'Write to ' + r.friend_name : ''; end = true;
   } else if (view.k === 'result') {
     const a = v.asks.find(x => x.req === view.id), d = results[view.id];
     title = 'Result'; sub = a ? 'From ' + a.friend_name : '';
     html = !a ? `<div class="empty">This result is gone.</div>` : `<div class="card"><div class="hd">You asked · ${esc(HST[a.status] || a.status)}</div><p>${esc(a.brief)}</p></div>
       ${a.summary ? `<div class="card"><div class="hd">${dot(a.friend_name, a.friend_color)}${esc(a.friend_name)} answered</div><p>${esc(a.summary)}</p></div>` : ''}
       ${!d ? '<div class="empty">Loading the files…</div>' : d.error ? `<div class="card"><p>${esc(d.error)}</p><div class="btns"><button class="pill" data-do="reload">Try again</button></div></div>`
-        : Object.entries(d.files).map(([f, text]) => `<div class="card"><details open><summary>📄 ${esc(f)}</summary><pre><code>${esc(text)}</code></pre></details></div>`).join('')
-          + (d.deleted?.length ? `<div class="card"><p>They also deleted ${esc(d.deleted.join(', '))}. That isn't done on your side.</p></div>` : '')}
-      ${a.status === 'done' && d && !d.error ? `<div class="card need"><p>Applying writes ${a.result_files.length === 1 ? 'this file' : `these ${a.result_files.length} files`} into the repository you asked from.</p><div class="btns">${btn('Apply to my repository', 'ask.apply', a.req, 'go')}${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}`;
+        : (Object.entries(d.changes || d.files || {}).map(([f, text]) => `<div class="card"><details open><summary>📄 ${esc(f)}</summary>${!text ? '<p>The same as what you have now.</p>' : d.changes ? diffHtml(text) : `<pre><code>${esc(text)}</code></pre>`}</details></div>`).join('') || '<div class="card"><p>No changed files came back.</p></div>')
+          + (d.deleted?.length ? `<div class="card"><p>They deleted ${esc(d.deleted.join(', '))}. Applying doesn't delete it on your side.</p></div>` : '')}
+      ${['done', 'failed'].includes(a.status) && d && !d.error && (a.status === 'failed' || !a.result_files.length) ? `<div class="card"><div class="btns">${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}
+      ${a.status === 'done' && d && !d.error && a.result_files.length ? `<div class="card need"><p>Applying writes ${a.result_files.length === 1 ? 'this file' : `these ${a.result_files.length} files`} into the repository you asked from.</p><div class="btns">${btn('Apply to my repository', 'ask.apply', a.req, 'go')}${btn('Dismiss', 'ask.dismiss', a.req)}</div></div>` : ''}
+      ${a.again ? '<div class="ms wrap"><span>Not right yet? Write what should be different, and it goes back to them.</span></div>' : a.no_again && ['done', 'failed'].includes(a.status) ? `<div class="ms wrap"><span>${esc(a.no_again)}</span></div>` : ''}` + unsent('result:' + view.id);
+    say = a?.again ? 'What should be different?' : '';
   } else {
-    const list = needs(v);
+    const list = needs(v), gone = v.rooms.filter(r => !v.friends.some(f => f.id === r.friend));
     sub = v.running === false ? 'The connection to other swarms is down' : `${v.friends.filter(f => f.online).length} of ${v.friends.length} friends online`;
     html = `<h2>Needs you</h2>${list.map(x => x.html).join('') || '<div class="empty">Nothing is waiting for you.</div>'}
       <h2>People</h2>${v.friends.map(f => { const r = v.rooms.filter(x => x.friend === f.id);
         return `<button class="row" data-do="show" data-a="#friend=${escA(f.id)}">${dot(f.name, f.color)}<span class="tx"><b>${esc(f.name)}</b><small>${status(f)}${r.length ? ` · ${r.length} conversation${r.length > 1 ? 's' : ''}` : ''}</small></span></button>`; }).join('')
-        || '<div class="empty">No friends yet. Invite one from the swarm\'s own web app.</div>'}`;
+        || '<div class="empty">No friends yet. Invite one from the swarm\'s own web app.</div>'}${gone.length ? `<h2>Not connected anymore</h2>${gone.map(r =>
+        `<button class="row" data-do="show" data-a="#room=${escA(r.id)}"><span class="tx"><b>${esc(r.friend_name)}</b><small>${esc(r.topic)}</small></span></button>`).join('')}` : ''}`;
   }
   $('vtitle').textContent = title; $('vsub').textContent = sub; $('vback').hidden = view.k === 'home';
   $('vcomposer').hidden = !say; $('vmsg').placeholder = say; $('vmsg').setAttribute('aria-label', say || 'Message');
   const key = view.k + view.id + '|' + html;
   if (key === vkey) return;
   const box = $('vbody'), same = vkey.startsWith(view.k + view.id + '|'), low = !same || near(box), top = same ? box.scrollTop : 0;
-  vkey = key; box.innerHTML = html; paint(box);
+  vkey = key; if (view.k === 'room') box.setAttribute('role', 'log'); else box.removeAttribute('role');
+  if (!same) box.innerHTML = ''; swap(box, html);
   box.scrollTop = end && low ? box.scrollHeight : top;
 }
 async function loadRoom() {
   if (view.k !== 'room' || !last?.verse) return;
-  if (room.id !== view.id) room = {id:view.id, msgs:[], since:0, busy:false};
+  if (room.id !== view.id) room = {id:view.id, most:60};
   const r = last.verse.rooms.find(x => x.id === view.id), mine = room;
-  if (!r || mine.busy || r.at <= mine.since) return;
+  const now = r && `${r.n ?? ''}|${r.at}|${r.count}|${mine.most}`;        // `n` counts every change; an older swarm has none
+  if (!r || mine.busy || mine.seen === now) return;
   mine.busy = true;
-  try {
-    const msgs = await conn.room(mine.id, mine.since);
-    if (msgs.length) { mine.msgs.push(...msgs); mine.since = Math.max(r.at, msgs[msgs.length - 1].at); }
-  } catch (e) {}
+  try { const d = await conn.thread(mine.id, mine.most); Object.assign(mine, {entries:d.entries, more:d.more && mine.most < 500, seen:now}); } catch (e) {}
   mine.busy = false;
   if (room === mine) renderVerse();
 }
@@ -510,12 +563,12 @@ function render() {
 }
 
 // ---------- actions ----------
-function grow(m, button) { m.style.height = 'auto'; m.style.height = Math.min(m.scrollHeight, 140) + 'px'; $(button).classList.toggle('ready', !!m.value.trim()); }
+function grow(m, button) { m.style.height = 'auto'; if (m.offsetParent) m.style.height = Math.min(m.scrollHeight, 140) + 'px'; $(button).classList.toggle('ready', !!m.value.trim()); }
 /** A button: one try, and it says so when it didn't get through. */
 async function act(a, id, el) {
   const key = {task:'tid', run:'rid', verse:'id', invite:'id', help:'req', ask:'req'}[a.split('.')[0]];
   if (el) el.disabled = true;
-  try { const d = await conn.do(a, {[key]:id}, newId()); if (d && d.output) toast(d.output); if (a.startsWith('ask.')) go('verse'); }
+  try { const d = await conn.do(a, {[key]:id}, newId()); if (d && d.output) toast(d.output); if (a.startsWith('ask.')) { const q = last?.verse?.asks.find(x => x.req === id); if (q?.room) show('#room=' + q.room); else go('verse'); } }
   catch (e) { toast(e.lost ? 'Not delivered. Check the connection and tap again.' : e.message); }
   if (el) el.disabled = false;
 }
@@ -529,6 +582,7 @@ async function deliver(o) {
     if (o.a === 'task.write') await loadThread();
     outbox = outbox.filter(x => x !== o);
     if (here === o.where && o.a === 'task.start') show('#task=' + d.task_id);
+    if (here === o.where && o.a === 'ask.back') { toast(d.output); const q = last?.verse?.asks.find(x => x.req === o.args.req); show(q?.room ? '#room=' + q.room : '#verse'); }
     if (here === o.where && o.a === 'room.start') show('#room=' + d.room);
   } catch (e) { o.state = e.lost ? 'lost' : 'failed'; o.why = e.message; }
   saveOutbox(); logKey = ''; render();
@@ -542,6 +596,7 @@ function vsend() {
   const text = $('vmsg').value.trim(); if (!text) return;
   $('vmsg').value = ''; grow($('vmsg'), 'vsend');
   if (view.k === 'room') post('room:' + view.id, 'room.say', {id:view.id, text}, text);
+  if (view.k === 'result') post('result:' + view.id, 'ask.back', {req:view.id, comment:text}, text);
   if (view.k === 'friend') post('friend:' + view.id, 'room.start', {friend:view.id, topic:text}, text);
 }
 async function attach(file) {
@@ -558,6 +613,7 @@ const DO = {
   act: (a, b, el) => act(a, b, el), retry: a => deliver(outbox.find(o => o.id === a)), drop: a => { outbox = outbox.filter(o => o.id !== a); saveOutbox(); logKey = ''; render(); },
   cancel: (a, b, el) => { if (cancelling) { cancelling = false; act('task.cancel', a, el); } else cancelling = true; renderChat(); },
   zoom: (a, b, el) => lightbox(el.src), unzoom: () => { $('lightbox').style.display = 'none'; },
+  older: () => { room.most = 500; loadRoom(); },
   picture: async (a, b, el) => {
     el.disabled = true; el.textContent = 'Loading…';
     try { const img = new Image(); img.src = await conn.image(a); img.alt = 'Picture from the swarm'; img.dataset.do = 'zoom'; el.replaceWith(img); }
@@ -590,4 +646,4 @@ export function start(connection, options = {}) {
   show(/^#(chat|tasks|task=.+|verse|friend=.+|room=.+|result=.+)$/.test(location.hash) ? location.hash : '#tasks', false);
 }
 /** Forget everything shown and written, for example when another swarm is paired. */
-export function clear() { last = null; sel = null; thread = {tid:null, msgs:[], since:0, busy:false}; room = {id:null, msgs:[], since:0, busy:false}; results = {}; outbox = []; localStorage.removeItem(OUTBOX); show('#tasks', false); }
+export function clear() { last = null; sel = null; thread = {tid:null, msgs:[], since:0, busy:false}; room = {id:null}; results = {}; outbox = []; localStorage.removeItem(OUTBOX); show('#tasks', false); }

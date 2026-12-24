@@ -70,8 +70,9 @@ const tests = {
     await tap(page, '✕ Cancel'); await tap(page, 'Tap again to cancel'); await see(page, 'cancelled');
     await page.goBack(); await tap(page, /tests are slow/); await tap(page, 'Allow once'); await see(page, 'Decided');
     await page.locator('#n-verse').click(); await see(page, 'asks your swarm for help'); await fits(page, 'gooberverse');
-    await tap(page, 'Accept: my swarm does it'); await see(page, 'Accepted: your swarm is on it');
-    await tap(page, 'Look at the result'); await see(page, 'def greet(name)'); await fits(page, 'result'); await tap(page, 'Apply to my repository'); await see(page, 'Applied 2 files');
+    await tap(page, 'Yes, my swarm does it'); await see(page, 'Accepted: your swarm is on it');
+    await tap(page, 'See the changes'); await see(page, '+    return f"Hello, {name}!"'); await fits(page, 'result'); await tap(page, 'Apply to my repository'); await see(page, 'Applied 2 files');
+    await see(page, 'You applied the changes to your repo.'); await fits(page, 'help-in-conversation'); await page.locator('#n-verse').click();
     await tap(page, /Robin's swarm/); await tap(page, /test the parser/); await see(page, 'How do you keep the samples'); await fits(page, 'conversation');
     await page.locator('#vmsg').fill('Nice idea'); await page.locator('#vsend').click(); await see(page, 'Good point.');
     await page.goBack(); await see(page, 'Conversations'); await page.locator('#vmsg').fill('Release day'); await page.locator('#vsend').click(); await see(page, 'Nobody has said anything yet');
@@ -123,7 +124,7 @@ const tests = {
     await tap(page, 'Reload'); await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--two')); build = one; await done(page);
   },
   async 'the swarm\'s own /m uses the same screens over HTTP'() {
-    const page = await open(null, {path:'/m'}); await see(page, '1 running · 1 Goobers ready'); await see(page, '1 to approve'); assert.equal(await page.locator('#n-verse').isVisible(), false);
+    const page = await open(null, {path:'/m'}); await see(page, '1 running · 1 Goobers ready'); await see(page, '1 to approve'); assert.equal(await page.locator('#n-verse').isVisible(), true);
     await page.locator('.tk .sub').first().click(); await see(page, 'ls <x>'); await tap(page, 'Allow once'); await page.locator('#msg').fill('hello'); await tap(page, 'Send');
     await page.getByText('Sending…').waitFor({state:'detached'}); await fits(page, 'm');
     assert.deepEqual(posted, [['/api/runs/r1', 'C', {decision:'allow', pattern:''}], ['/api/tasks/t1/message', 'C', {text:'hello'}]]); await done(page);

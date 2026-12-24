@@ -43,6 +43,15 @@ class Scrubber:
         self.rev: Dict[Tuple[str, str], str] = {}
         self.counts: Dict[str, int] = {}
 
+    def resume(self, ph: Dict[str, str]) -> "Scrubber":
+        """Go on with the placeholders of an earlier message, so that a value keeps its name in the next one."""
+        self.ph = dict(ph)
+        for p, val in ph.items():
+            kind, n = p.strip("‹›").rsplit("_", 1)
+            self.rev[(kind, val)] = p
+            self.counts[kind] = max(self.counts.get(kind, 0), int(n))
+        return self
+
     def _p(self, kind: str, val: str) -> str:
         if (kind, val) not in self.rev:
             self.counts[kind] = self.counts.get(kind, 0) + 1
@@ -135,3 +144,8 @@ class Guard:
         text = KEY_RE.sub("‹withheld›", text)
         n = _norm(text)
         return text, any(x in n for x in self.needles)
+
+    def has(self, text: str) -> bool:
+        """Is a secret in it, plain or disguised? For short texts that go out whole or not at all."""
+        clean, withheld = self.check(text)
+        return withheld or clean != text
