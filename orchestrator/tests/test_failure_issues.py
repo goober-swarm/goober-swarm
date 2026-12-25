@@ -142,6 +142,110 @@ class ReporterTests(unittest.TestCase):
         again = F.FailureReporter(gh=self.gh, repo="o/r", path=self.r.path, clock=lambda: self.now)
         self.assertIsNone(again.turn("ZORP", "TIMEOUT"))   # already filed this week
 
+    def _file_drafts(self, drafts):
+        """Reporter methods draft issues; file() posts them (as protocol.py does)."""
+        for d in drafts:
+            if d: self.r.file(d)
+
+    def test_gate_failures_reach_threshold_then_file(self):
+        drafts = [self.r.gate("ZORP", model="m1") for _ in range(F.THRESHOLD)]
+        self.assertEqual(len([d for d in drafts if d]), 1)
+        self.assertIsNone(drafts[0])
+        self.assertIsNotNone(drafts[F.THRESHOLD - 1])
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        self.assertIn("ZORP", posts[0][2]["title"])
+        self.assertIn("m1", posts[0][2]["title"])
+        self.assertIn("verify gate keeps failing", posts[0][2]["title"])
+        self.assertIn("5 times", posts[0][2]["body"])
+
+    def test_gate_issue_names_only_goober_model_kind_count(self):
+        drafts = [self.r.gate("ZORP", model="m1", reason="/etc/secret: command failed")
+                  for _ in range(F.THRESHOLD)]
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        title, body = posts[0][2]["title"], posts[0][2]["body"]
+        self.assertIn("ZORP", title)
+        self.assertIn("m1", title)
+        self.assertNotIn("/etc/secret", title + body)
+        self.assertNotIn("command failed", title + body)
+
+    def test_edit_format_errors_reach_threshold_then_file(self):
+        drafts = [self.r.edit_format("ZORP", model="m2") for _ in range(F.THRESHOLD)]
+        self.assertEqual(len([d for d in drafts if d]), 1)
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        self.assertIn("ZORP", posts[0][2]["title"])
+        self.assertIn("m2", posts[0][2]["title"])
+        self.assertIn("edit format errors", posts[0][2]["title"])
+        self.assertIn("5 times", posts[0][2]["body"])
+
+    def test_edit_format_issue_names_only_goober_model_kind_count(self):
+        drafts = [self.r.edit_format("ZORP", model="m2", reason="path/to/file: bad hunk")
+                  for _ in range(F.THRESHOLD)]
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        title, body = posts[0][2]["title"], posts[0][2]["body"]
+        self.assertIn("ZORP", title)
+        self.assertIn("m2", title)
+        self.assertNotIn("path/to/file", title + body)
+        self.assertNotIn("bad hunk", title + body)
+        self.assertNotIn("SEARCH", title + body)
+        self.assertNotIn("REPLACE", title + body)
+
+    def test_tool_errors_reach_threshold_then_file(self):
+        drafts = [self.r.tool_error("ZORP", model="m3") for _ in range(F.THRESHOLD)]
+        self.assertEqual(len([d for d in drafts if d]), 1)
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        self.assertIn("ZORP", posts[0][2]["title"])
+        self.assertIn("m3", posts[0][2]["title"])
+        self.assertIn("tool errors", posts[0][2]["title"])
+        self.assertIn("5 times", posts[0][2]["body"])
+
+    def test_tool_error_issue_names_only_goober_model_kind_count(self):
+        drafts = [self.r.tool_error("ZORP", model="m3", reason="fs: /tmp/secret: denied")
+                  for _ in range(F.THRESHOLD)]
+        self._file_drafts(drafts)
+        posts = self._issue_posts()
+        self.assertEqual(len(posts), 1)
+        title, body = posts[0][2]["title"], posts[0][2]["body"]
+        self.assertIn("ZORP", title)
+        self.assertIn("m3", title)
+        self.assertNotIn("/tmp/secret", title + body)
+        self.assertNotIn("denied", title + body)
+
+    def test_refusals_that_work_do_not_count_as_failures(self):
+        # [OWNED], [DELEGATE], denied approvals: handled edits that aren't failures
+        drafts = [self.r.edit_format("ZORP", model="m4", reason="[OWNED] /some/file: busy")
+                  for _ in range(F.THRESHOLD)]
+        self.assertFalse(any(drafts))
+        drafts = [self.r.tool_error("ZORP", model="m4", reason="[DELEGATE] /some/file: handed off")
+                  for _ in range(F.THRESHOLD)]
+        self.assertFalse(any(drafts))
+        self.assertEqual(self._issue_posts(), [])
+
+    def test_denied_approval_and_disabled_reasons_do_not_count(self):
+        # Production denial strings are prefixed [RUN DENIED]/[RUN DISABLED]/[GIT DISABLED], not [DENIED].
+        for reason in ("[RUN DENIED] The user did not allow `rm x`.",
+                       "[RUN DISABLED] Running commands is turned off by the user.",
+                       "[GIT DISABLED] Git commands are turned off by the user.",
+                       "[READ LIMIT] Not read: six files already.",
+                       "[WRITE LIMIT] Not written: lead write budget."):
+            drafts = [self.r.tool_error("ZORP", model="m4", reason=reason) for _ in range(F.THRESHOLD)]
+            self.assertFalse(any(drafts), reason)
+        self.assertEqual(self._issue_posts(), [])
+        # An anchored refusal, not the word [OWNED] somewhere in a gate's test output.
+        drafts = [self.r.gate("ZORP", model="m4",
+                              reason="test output mentioned [OWNED] but the verify gate really failed")
+                  for _ in range(F.THRESHOLD)]
+        self.assertEqual(len([d for d in drafts if d]), 1)
+
 
 class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_error_issue_carries_the_log_cause_and_not_a_model(self):

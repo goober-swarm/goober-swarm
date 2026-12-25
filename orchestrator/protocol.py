@@ -1121,6 +1121,24 @@ class SwarmOrchestrator:
             else: s[k] = s.get(k, 0) + v
         self.db.save_stats(name, s)
 
+    def _agent_model(self, name: str) -> str:
+        a = self.agents.get(name) if name else None
+        return getattr(getattr(a, "config", None), "model", "") or ""
+
+    @staticmethod
+    def _refusal(res: str) -> bool:
+        """A tool result that worked as intended (ownership, delegation, user denial), not a failure (#241)."""
+        return bool(re.match(r"^\[(?:OWNED|DELEGATE|RUN DENIED|RUN DISABLED|GIT DISABLED|READ LIMIT|WRITE LIMIT)\]",
+                             res or ""))
+
+    _TOOL_ERRORS = ("[FS ERROR]", "[RUN ERROR]", "[GIT ERROR]", "[SHOT ERROR]", "[SHOW ERROR]", "[FETCH ERROR]",
+                    "[SEARCH ERROR]", "[SERVE ERROR]", "[WEB ERROR]", "[CONSULT ERROR]", "[NOTE ERROR]", "[TOOL ERROR]")
+
+    def _report_tool_error(self, name: str, res: str):
+        if not self.reporter or not name or not isinstance(res, str): return
+        if self._refusal(res) or not res.startswith(self._TOOL_ERRORS): return
+        self._file_issue(self.reporter.tool_error(name, self._agent_model(name), res))
+
     def _on_turn(self, name: str, verdict: str, reply: str = ""):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
         daily limit: the number of requests that *worked* in the 24 hours before (failed ones, e.g. an upstream
@@ -3005,6 +3023,7 @@ class SwarmOrchestrator:
             fb.append(res); return
         try: res = self.ws.write_file(path, body + "\n")
         except Exception as e: res = f"[FS ERROR] {e}"
+        self._report_tool_error(target, res)
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
             task["files"].append(wm.group(1))
@@ -3014,24 +3033,36 @@ class SwarmOrchestrator:
         """@EDIT:path + SEARCH/REPLACE hunks (body None: the hunks were missing)."""
         task, tid, target, is_lead, fb = ctx.task, ctx.m.tid, ctx.m.target, ctx.is_lead, ctx.fb
         path = MARKUP_RE.sub("", raw_path).strip()
-        if body is None:
-            res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
-                   f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
-        elif task and (busy := self._owner(task, path, target)):
+        # Refusals first: an owned or over-budget file isn't an edit-format error even if its hunks are missing (#241).
+        if task and (busy := self._owner(task, path, target)):
             res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
                   "Wait for its report instead of editing it yourself."
         elif is_lead and not self._lead_may_write(task, target, path):
             res = self._write_limit(path)
             self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
             fb.append(res); return
+        elif body is None:
+            res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
+                   f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
         else: res = self._edit(path, body)
         if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
             self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
+            if self.reporter and res.startswith("[EDIT ERROR]") and not self._refusal(res):
+                self._file_issue(self.reporter.edit_format(target, self._agent_model(target), res))
+            self._report_tool_error(target, res)
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
         fb.append(res)
 
     async def _do_cmd(self, ctx: "TurnCtx", cmd: str, arg: str):
+        before = len(ctx.fb)
+        try:
+            return await self._do_cmd_impl(ctx, cmd, arg)
+        finally:
+            for res in ctx.fb[before:]:
+                self._report_tool_error(ctx.m.target, res)
+
+    async def _do_cmd_impl(self, ctx: "TurnCtx", cmd: str, arg: str):
         """Every other command (@READ, @RUN, @SPLIT, @DONE…): results go to ctx.fb, effects to ctx's flags."""
         m, task, tid, target, sender, goal = ctx.m, ctx.task, ctx.m.tid, ctx.m.target, ctx.m.sender, ctx.m.goal
         is_lead, is_helper, fb, reply = ctx.is_lead, ctx.is_helper, ctx.fb, ctx.reply
@@ -3047,7 +3078,9 @@ class SwarmOrchestrator:
                 self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
                 return
             path, lo, hi = split_range(arg)
-            fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
+            text = self.ws.read_file(path, lo, hi)
+            self._report_tool_error(target, text)   # wrapped as "FILE …", so the _do_cmd wrapper can't see the marker
+            fb.append(f"FILE {arg}:\n{BT3}\n{text}\n{BT3}")
             if task and m.sub and (sub := self._sub(task, m.sub)) is not None:   # #103: a review shows what it read
                 sub.setdefault("read", []).append(arg[:120])
                 del sub["read"][:-20]
@@ -3647,6 +3680,9 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✅ Verify gate passed:\n{text}", tid)
             return "", ""
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
+        if self.reporter and task.get("lead"):
+            lead = task["lead"]
+            self._file_issue(self.reporter.gate(lead, self._agent_model(lead), text))
         n = task["verify_held"] = task.get("verify_held", 0) + 1
         tail = results[-1][2][-3000:]
         if n <= verify.MAX_HOLDS:
