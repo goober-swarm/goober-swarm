@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import evalset, goober_tools, repo_memory, spans
+import asks, egress, evalset, goober_tools, repo_memory, sites, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from devices import MEDIA, Devices
@@ -579,8 +579,9 @@ async def api_status():
             "devices": devices.view(),
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "enabled": swarm.enabled, "settings": swarm.settings,
-            "pending_runs": list(swarm.pending_runs.values()),
-            "network": {"on": swarm.net.on, "asked": swarm.net.asked},
+            "pending_runs": [{**r, "ask": asks.run(r, swarm.tasks, bool(swarm.settings.get("sandbox")))} for r in list(swarm.pending_runs.values())],
+            "network": {"on": swarm.net.on, "asked": [{**a, "ask": asks.site(a, swarm.tasks)} for a in swarm.net.asked],
+                        "unanswered": [asks.site(a, swarm.tasks) for a in swarm.net.unanswered]},
             "env": agent_mgr.env_summary(),
             "registry": agent_mgr.registry.summary()}
 
@@ -923,6 +924,8 @@ class SettingsReq(BaseModel):
     net_filter: Optional[str] = None           # a resolver that refuses known bad sites (#350)
     safe_search: Optional[bool] = None
     web_guard: Optional[bool] = None           # ask before risky steps once a task has read a stranger's text (#352)
+    questions: Optional[str] = None            # who answers what the person would be asked: all|fishy|none (#361)
+    ask_minutes: Optional[int] = None          # a question nobody answers is a no after this long; 0: it waits
     net_sites: Optional[List[str]] = None
     net_denied: Optional[List[str]] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
@@ -1033,7 +1036,8 @@ async def api_settings(req: SettingsReq):
     `run_sites` (sites every sandboxed command may reach: "example.com", "*.example.com" or "*"),
     `net_mode` and `net_browse` (listed|open: what the VM's programs and its browser may reach, #347), `net_sites` (sites added
     to the VM's list), `net_denied` (sites refused without asking), `net_filter` (off|malware|family: a DNS resolver that refuses known bad
-    sites), `safe_search` (bool), `web_guard` (bool, #352),
+    sites), `safe_search` (bool), `web_guard` (bool, #352), `questions` (all: ask the person; fishy: another Goober judges, and
+    the person is asked when it isn't sure; none: the same, but then it is refused), `ask_minutes` (0|5|15|60|240, #361),
     `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
@@ -1050,7 +1054,7 @@ async def api_settings(req: SettingsReq):
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
                                     req.tool_goobers, req.run_sites, req.net_mode, req.net_browse, req.net_sites, req.net_denied,
-                                    req.net_filter, req.safe_search, req.web_guard)
+                                    req.net_filter, req.safe_search, req.web_guard, req.questions, req.ask_minutes)
     except ValueError as e: raise HTTPException(400, str(e))
     await asyncio.to_thread(swarm.net.sync)
     # Apply live to the shared search object if accessible
@@ -1069,6 +1073,12 @@ async def api_network_site(req: SiteDecisionReq):
     except ValueError as e: raise HTTPException(400, str(e))
     except OSError as e: raise HTTPException(503, f"the VM's network proxy is not answering: {e}")
     return {"ok": True}
+
+
+@app.get("/api/network/default")
+async def api_network_default():
+    """The sites the VM may reach without a setting, and the ones that are known trackers or places to drop data (#361)."""
+    return {"sites": sorted({*egress.BASE_SITES, *sites.SERVICES}), "tracking": sorted(sites.names("tracking")), "drop": sorted(sites.names("drop"))}
 
 
 @app.get("/api/network/log")

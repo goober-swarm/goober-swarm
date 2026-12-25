@@ -9,9 +9,11 @@ from typing import Callable, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit
 
 import egress
+import sites
 from task_sandbox import REGISTRIES
 
 POLL = 3   # seconds between two looks at what was refused
+QUIET = 24 * 3600   # a site the person didn't answer about isn't asked about again for this long
 MAX_ASKED = 50   # sites waiting for an answer from sandboxed commands; the oldest go first
 
 
@@ -30,6 +32,11 @@ class Network:
         self._proxy: List[dict] = []            # those of `asked` that the proxy refused, and those the command sandbox did (#358)
         self._commands: Dict[str, dict] = {}
         self._hour: Dict[str, float] = {}       # sites every sandboxed command may reach until then
+        self._since: Dict[str, float] = {}      # when each site was first refused: its question expires from then (#361)
+        self._quiet: Dict[str, float] = {}      # sites nobody answered about: no new question until then
+        self._judged: Dict[str, str] = {}       # sites a judge didn't allow, and why: the person is asked
+        self.unanswered: List[dict] = []        # those of _quiet, for Settings
+        self.to_judge: List[dict] = []          # sites a judge looks at before the person is asked
         self._sent: Optional[dict] = None
         self._lock = threading.Lock()   # the poll and an answer run in different threads
         self._n = 0
@@ -37,10 +44,10 @@ class Network:
     def rules(self) -> dict:
         """The person's settings as the proxy wants them."""
         s = self.settings()
-        sites = {*egress.BASE_SITES, *s["net_sites"], *host_of(s.get("searxng_url", "")),
+        allowed = {*egress.BASE_SITES, *sites.SERVICES, *s["net_sites"], *host_of(s.get("searxng_url", "")),
                  *host_of(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", ""))}
-        if not s["sandbox"]: sites |= {*REGISTRIES, *s["run_sites"]}    # then commands run as the VM's user and use its list
-        return {"mode": s["net_mode"], "browse": s["net_browse"], "filter": s["net_filter"], "sites": sorted(sites), "denied": s["net_denied"]}
+        if not s["sandbox"]: allowed |= {*REGISTRIES, *s["run_sites"]}    # then commands run as the VM's user and use its list
+        return {"mode": s["net_mode"], "browse": s["net_browse"], "filter": s["net_filter"], "sites": sorted(allowed), "denied": s["net_denied"]}
 
     def sync(self) -> bool:
         """Send the rules if they (or the proxy) changed, and read what was refused. Blocking, a few ms."""
@@ -62,7 +69,30 @@ class Network:
         """One row per site, the newest last. What the person allowed or refused meanwhile isn't asked anymore."""
         allowed, denied = self.command_sites(), self.settings()["net_denied"]
         for h in [h for h in self._commands if h in denied or egress.site_allowed(h, 443, allowed)]: self._commands.pop(h)
-        self.asked = sorted({**{a["host"]: a for a in self._proxy}, **self._commands}.values(), key=lambda a: a.get("t", 0))
+        rows = {**{a["host"]: a for a in self._proxy}, **self._commands}
+        now, s = time.time(), self.settings()
+        for d in (self._since, self._quiet, self._judged):
+            for h in [h for h in d if h not in rows]: d.pop(h)             # answered, or allowed: a later question is a new one
+        minutes, asked, waiting, quiet = s["ask_minutes"], [], [], []
+        for h, a in sorted(rows.items(), key=lambda x: x[1].get("t", 0)):
+            since = self._since.setdefault(h, now)
+            a = {**a, "about": sites.about(h), "at": since, "expires": since + minutes * 60 if minutes else 0, "fishy": self._judged.get(h, "")}
+            if self._quiet.get(h, 0) > now: quiet.append(a)
+            elif s["questions"] != "all" and sites.tracking(h): continue    # refused without a question; the log has it
+            elif s["questions"] != "all" and h not in self._judged: waiting.append(a)
+            else: asked.append(a)
+        self.asked, self.to_judge, self.unanswered = asked, waiting, quiet
+
+    def judged(self, host: str, why: str):
+        """A judge didn't allow it: the person is asked, from now on."""
+        with self._lock: self._judged[host] = why; self._since[host] = time.time(); self._merge()
+
+    def give_up(self, host: str):
+        """Nobody answered, or nobody is to be asked: it stays refused, without a question for a day."""
+        with self._lock: self._quiet[host] = time.time() + QUIET; self._judged.pop(host, None); self._merge()
+
+    def expired(self, now: Optional[float] = None) -> List[dict]:
+        return [a for a in self.asked if a["expires"] and a["expires"] <= (now or time.time())]
 
     def once(self, host: str):
         """For an hour, for whatever was refused: the VM's programs, sandboxed commands, or both."""
@@ -76,7 +106,7 @@ class Network:
         """What the person allowed every sandboxed command: their list, and the sites allowed for an hour."""
         return [*self.settings()["run_sites"], *(h for h, end in list(self._hour.items()) if end > time.time())]
 
-    def command_blocked(self, hosts: Iterable[str], who: str):
+    def command_blocked(self, hosts: Iterable[str], who: str, cmd: str = ""):
         """A command was refused these ("site:port"), which weren't named with it: ask the person, as for the VM's other programs."""
         with self._lock:
             for at in hosts:
@@ -84,14 +114,14 @@ class Network:
                 if port not in ("80", "443"): continue              # no answer opens another port
                 if not (h := egress.clean_site(h)) or "*" in h or h.rsplit(".", 1)[-1].isdigit(): continue   # names, not addresses
                 a = self._commands.pop(h, None) or {"host": h, "by": "command", "n": 0}
-                self._commands[h] = {**a, "who": who, "n": a["n"] + 1, "t": time.time()}
+                self._commands[h] = {**a, "who": who, "cmd": cmd[:500], "n": a["n"] + 1, "t": time.time()}
             while len(self._commands) > MAX_ASKED: self._commands.pop(next(iter(self._commands)))
             self._merge()
 
     def forget(self, hosts: Iterable[str]):
         """These sites are part of a command that asks the person now: one question is enough."""
         with self._lock:
-            for h in hosts: self._commands.pop(h, None)
+            for h in hosts: self._commands.pop(h, None); self._since.pop(h, None)
             self._merge()
 
     def from_command(self, host: str) -> bool: return host in self._commands
@@ -127,6 +157,9 @@ class Network:
         if host in self.settings()["net_denied"]: return f"The person said no to {host}. Do without it."
         if any(a["host"] == host for a in self.asked):
             return f"{host} is not on the list of allowed sites. The person has been asked; go on without it for now."
+        if any(a["host"] == host for a in self.unanswered): return f"The person didn't answer whether {host} is allowed. Do without it."
+        if any(a["host"] == host for a in self.to_judge): return f"{host} is not on the list of allowed sites. It is being looked at; go on without it for now."
+        if sites.tracking(host): return f"{host} is not allowed: it only collects usage data. Do without it."
         return ""
 
     async def loop(self):

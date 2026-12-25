@@ -95,3 +95,14 @@ Every message is one JSON object, sent as text over CORVAX. A message from a dev
 | `{t:"ok", id, d}` or `{t:"no", id, why}` | the answer to a `do` |
 
 Actions that read: `messages {tid, since}`, `thread {id, most}` (the end of a conversation with the help in it: `{n, entries, more?}`), `room {id, since}` (only what was said, for apps from before v2.13), `result {req, changes?}` (with `changes`, diffs instead of whole files), `image {src, from, size}` (a picture, video or sound in pieces). `messages` and `room` answer `{messages, more?}`; with `more`, ask again from the last one's time. Actions that change something: `task.start {goal}`, `task.write {tid, text}`, `task.pause`, `task.resume`, `task.cancel {tid}`, `run.allow`, `run.deny {rid}`, `site.allow` (for an hour), `site.deny {host}`, `verse.accept`, `verse.decline`, `invite.accept`, `invite.decline {id}`, `help.accept`, `help.decline`, `ask.apply`, `ask.dismiss {req}`, `ask.back {req, comment}`, `room.start {friend, topic}`, `room.say {id, text}`. Anything else is refused.
+
+What waits for the person is in the state, with everything needed to answer it:
+
+| | |
+|---|---|
+| `runs[rid]` | `{tid, agent, goal, cmd, at, expires?, why?, fishy?, yes, no}`: a command, push or post that waits. `why`: what the task has read. `fishy`: the judge's doubt |
+| `sites[host]` | `{at, expires?, agent?, tid?, goal?, by, cmd?, what, means, suggest?, fishy?, yes, no}`: a site that was stopped. `what` and `suggest` (`deny`, `once`, `always`) are the label |
+| `tasks[tid].asking` | `{agent, text, at, expires?}`: a Goober's question. The next `task.write` answers it |
+
+`yes` and `no` say what each answer leads to. `at` and `expires` are seconds since 1970; without `expires` the question waits until it is answered. After
+`expires` it counts as a no and leaves the state. An app must not take a missing answer for a yes.

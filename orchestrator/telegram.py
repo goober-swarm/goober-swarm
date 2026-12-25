@@ -17,6 +17,8 @@ import asyncio, json, logging, os, re, secrets, time, urllib.error, urllib.reque
 from pathlib import Path
 from typing import Dict, Optional
 
+import asks
+
 log = logging.getLogger("telegram")
 CONF = Path.home() / ".config/goober/telegram.json"
 API = os.environ.get("GOOBER_TELEGRAM_API", "https://api.telegram.org") + "/bot{token}/{method}"   # override: tests only
@@ -59,6 +61,9 @@ def _post(token: str, method: str, params: dict, timeout: float) -> dict:
 def _cut(s: str, n: int = MAX) -> str:
     s = str(s or "").strip()
     return s if len(s) <= n else s[:n - 1] + "…"
+
+
+SUGGEST = {"deny": "No", "once": "For an hour", "always": "Always"}
 
 
 class Telegram:
@@ -272,6 +277,13 @@ class Telegram:
         self._seen[kind] = ids
         return fresh
 
+    @staticmethod
+    def _facts(x: dict) -> str:
+        """What a yes and a no lead to, the judge's doubt, and until when it can be answered (asks.py)."""
+        left = round((x["expires"] - time.time()) / 60) if x["expires"] else 0
+        return ((f"\n· the judge: {x['fishy']}" if x["fishy"] else "") + f"\n· yes: {x['yes']}\n· no: {x['no']}"
+                + (f"\n⏳ No answer within {max(1, left)} min counts as a no." if x["expires"] else ""))
+
     async def _watch(self):
         """Approvals and Gooberverse events (polled: they have no callbacks)."""
         while True:
@@ -281,9 +293,10 @@ class Telegram:
                 runs = {r["id"]: r for r in self.swarm.pending_runs.values()}
                 for rid in self._new("runs", runs):
                     r = runs[rid]
+                    x = asks.run(r, self.swarm.tasks, bool(self.swarm.settings.get("sandbox")))
                     why = f"\n· asks because it read {r['why']}" if r.get("why") else ""
                     more = ("For this task", "run", (rid, "task")) if why else ("Always", "run", (rid, "always"))
-                    await self.send(f"🔐 {r['agent']} wants to run a command\n· task: {self._goal(r['tid'])}{why}\n\n$ {_cut(r['cmd'], 1500)}",
+                    await self.send(f"🔐 {r['agent']} wants to run a command\n· task: {self._goal(r['tid'])}{why}{self._facts(x)}\n\n$ {_cut(r['cmd'], 1500)}",
                                     tid=r["tid"], buttons=[[("Allow once", "run", (rid, "allow")), more,
                                                             ("Deny", "run", (rid, "deny"))]])
                 asked = {a["host"]: a for a in self.swarm.net.asked}
@@ -291,10 +304,11 @@ class Telegram:
                 if len(fresh) > 5: await self.send(f"🌐 {len(fresh)} sites were stopped, because they aren't on your list. Answer in the web app.")
                 else:
                     for host in sorted(fresh):
-                        tid, name, _ = f"{asked[host].get('who') or ''}~~".split(",")[0].split("~")[:3]
-                        await self.send(f"🌐 {name or 'A program in the VM'} tried to reach {host} and was stopped, because it isn't on your list."
-                                        + (f"\n· task: {self._goal(tid)}" if tid in self.swarm.tasks else ""), tid=tid if tid in self.swarm.tasks else "",
-                                        buttons=[[("For an hour", "site", (host, "once")), ("Always…", "site?", (host,)), ("No", "site", (host, "deny"))]])
+                        x = asks.site(asked[host], self.swarm.tasks)
+                        await self.send(f"🌐 {x['agent'] or 'A program in the VM'} tried to reach {host} and was stopped, because it isn't on your list."
+                                        + (f"\n· {x['what']}. {x['means']}" + (f" I'd say {SUGGEST[x['suggest']]}." if x["suggest"] else "") if x["what"] else "")
+                                        + (f"\n· task: {self._goal(x['tid'])}" if x["tid"] else "") + (f"\n· command: {_cut(x['cmd'], 300)}" if x["cmd"] else "") + self._facts(x),
+                                        tid=x["tid"], buttons=[[("For an hour", "site", (host, "once")), ("Always…", "site?", (host,)), ("No", "site", (host, "deny"))]])
                 v = self.verse.state()
                 reqs = {r["id"]: r for r in v.get("requests", [])}
                 for i in self._new("requests", reqs):

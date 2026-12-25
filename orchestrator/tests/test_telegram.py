@@ -1,8 +1,12 @@
 import asyncio
+import sys
+import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 from orchestrator import telegram as T
 
 
@@ -10,6 +14,7 @@ class FakeSwarm:
     def __init__(self):
         self.tasks = {}
         self.pending_runs = {}
+        self.settings = {"sandbox": True}
         self.enabled = True
         self.continued = []
         self.net = SimpleNamespace(asked=[])
@@ -112,7 +117,8 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
 
         async def sleep(_):
             looks.append(1)
-            if len(looks) == 2: self.swarm.net.asked = [{"host": "a.com", "who": "task-9~DERP~run"}]
+            if len(looks) == 2: self.swarm.net.asked = [{"host": "a.com", "who": "task-9~DERP~run", "by": "command", "cmd": "curl a.com", "expires": time.time() + 890,
+                                                              "about": {"what": "not a site I know", "suggest": "", "means": "Say yes only if it fits the task."}}]
             if len(looks) == 4: await real(3600)
             await real(0)
         with mock.patch.object(T, "_post", side_effect=self.post), mock.patch.object(T.asyncio, "sleep", sleep):
@@ -123,6 +129,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             watcher.cancel()
             [said] = [c[2] for c in self.calls if c[1] == "sendMessage"]
             self.assertIn("DERP tried to reach a.com", said["text"])
+            for part in ("Not a site I know", "command: curl a.com", "yes: Every command", "no: It stays refused", "within 15 min counts as a no"): self.assertIn(part, said["text"])
             press = lambda m, i: self.tg._button({"id": "1", "data": m["reply_markup"]["inline_keyboard"][0][i]["callback_data"]})
             await press(said, 1); self.assertEqual(self.swarm.sites, [], "Always asks for a confirmation")
             sure = [c[2] for c in self.calls if c[1] == "sendMessage"][-1]

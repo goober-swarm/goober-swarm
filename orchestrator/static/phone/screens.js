@@ -10,7 +10,7 @@
 //   thread(id, most) → the last `most` entries of a conversation: {n, entries, more?}, see Verse.thread in link.py
 //   image(src, {onpart, most}) → an address for an <img>, <video> or <audio>       result(req) → {summary, changes, deleted}
 //   attach(tid, file, text)   only with can.attach
-// state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], sites?: [{host, at, agent?, tid?}], verse?}
+// state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid, agent, cmd, at, expires?, …}], sites?: [{host, at, expires?, agent?, tid?, what, suggest?, …}], verse?}
 //
 // No inline scripts, handlers or styles: the app's content policy forbids them.
 
@@ -292,9 +292,9 @@ function swarmBubble(m, t) {
   const hd = `<div class="hd">${face(lead)}<span>${lead === 'ORCHESTRATOR' ? 'The swarm' : esc(lead)}${label ? ' · ' + label : ''}</span></div>`;
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
-    const open = last && last.runs.some(r => r.id === rid);
+    const run = last && last.runs.find(r => r.id === rid), open = !!run;
     return `<div class="b sw ask">${hd}<pre><code>${esc(cmd)}</code></pre>${open
-      ? `<div class="btns"><button class="pill go" data-do="act" data-a="run.allow" data-b="${escA(rid)}">Allow once</button><button class="pill no" data-do="act" data-a="run.deny" data-b="${escA(rid)}">Deny</button></div>`
+      ? `${rows([['The judge', run.fishy], ['Yes', run.yes], ['No', run.no]])}${ring(run.at, run.expires)}<div class="btns"><button class="pill go" data-do="act" data-a="run.allow" data-b="${escA(rid)}">Allow once</button><button class="pill no" data-do="act" data-a="run.deny" data-b="${escA(rid)}">Deny</button></div>`
       : '<div class="hd">Decided</div>'}</div>`;
   }
   if (k === 'SHOT') {
@@ -405,7 +405,7 @@ function renderChat() {
   box.innerHTML = html + mine; paint(box);
   // 💬 on: expand thinking details. Default (off) stays collapsed — issue #147.
   if (chatter) for (const d of box.querySelectorAll('details.thinking')) d.open = true;
-  showMedia(box, playing);
+  showMedia(box, playing); turnRings();
   if (stick) box.scrollTop = box.scrollHeight;
   else { box.scrollTop = keep; if (grew) $('newpill').style.display = 'block'; }
 }
@@ -431,22 +431,45 @@ async function loadThread() {
 const FILTERS = {active: t => ['RUNNING', 'PAUSED'].includes(t.status) || !!t.asking, all: () => true,
                  done: t => !['RUNNING', 'PAUSED'].includes(t.status)};
 let skey = '', forGood = '';                         // `forGood`: the site whose Always was tapped once
-/** Sites that were stopped because they aren't on the person's list. */
-function renderSites(sites) {
+/** How long a question still waits: a ring that empties. Nothing when it doesn't expire. */
+const ring = (at, expires) => expires ? `<span class="ring" data-at="${+at}" data-ex="${+expires}"><i></i><span></span></span>` : '';
+function turnRings() {
+  for (const e of document.querySelectorAll('.ring')) {
+    const left = Math.max(0, e.dataset.ex - Date.now() / 1000);
+    e.style.setProperty('--p', `${Math.min(100, left / (e.dataset.ex - e.dataset.at) * 100)}%`); e.classList.toggle('soon', left < 60);
+    e.lastElementChild.textContent = left >= 60 ? `${Math.ceil(left / 60)} min` : `${Math.ceil(left)} s`;
+  }
+}
+setInterval(turnRings, 1000);
+const SUGGEST = {deny:'I\'d say No', once:'I\'d say For an hour', always:'I\'d say Always'};
+const rows = l => { const h = l.filter(x => x[1]).map(([k, v, code]) => `<dt>${k}</dt><dd>${code ? `<code>${esc(v)}</code>` : esc(v)}</dd>`).join(''); return h ? `<dl>${h}</dl>` : ''; };
+const readTask = tid => last.tasks.some(t => t.id === tid) ? `<button class="pill" data-do="open" data-a="${escA(tid)}">Open the task</button>` : '';
+/** Everything the swarm waits for you with: commands, sites that were stopped, and the Goobers' own questions. The oldest first. */
+function renderAsks() {
+  const sites = last?.sites || [], runs = (last?.runs || []).filter(r => r.cmd), asked = (last?.tasks || []).filter(t => t.asking?.text);
   if (!sites.some(s => s.host === forGood)) forGood = '';
-  const html = sites.slice().sort((a, b) => b.at - a.at).slice(0, 5).map(s => `<div class="card need" role="group" aria-label="${escA(s.host)}">
-    <p><b>${esc(s.agent || 'A program in the swarm')}</b> tried to reach <b>${esc(s.host)}</b> and was stopped, because it isn't on your list.${forGood === s.host ? ' Allow it for every Goober, in every task, from now on?' : ''}</p>
-    <div class="btns">${forGood === s.host ? btn('Yes, always', 'site.always', s.host, 'go') + `<button class="pill" data-do="always" data-a="">Back</button>`
-      : btn('For an hour', 'site.allow', s.host, 'go') + (conn.can.always ? `<button class="pill" data-do="always" data-a="${escA(s.host)}">Always…</button>` : '') + btn('No', 'site.deny', s.host, 'no')
-        + (s.tid ? `<button class="pill" data-do="open" data-a="${escA(s.tid)}">Open the task</button>` : '')}</div></div>`).join('')
-    + (sites.length > 5 ? `<div class="empty">And ${sites.length - 5} more.</div>` : '');
-  if (html !== skey) { skey = html; $('sites').innerHTML = html; }
+  const all = [
+    ...runs.map(r => [r.at, `<div class="card need" role="group" aria-label="${escA(r.agent)} wants to run a command"><div class="hd">${face(r.agent)}<span><b>${esc(r.agent)}</b> wants to run a command</span>${ring(r.at, r.expires)}</div><pre><code>${esc(r.cmd)}</code></pre>
+      ${rows([['For', r.goal], ['Careful', r.why && `The task has read ${r.why}, which can hold instructions from a stranger.`], ['The judge', r.fishy], ['Yes', r.yes], ['No', r.no]])}
+      <div class="btns">${btn('Allow once', 'run.allow', r.id, 'go')}${btn('Deny', 'run.deny', r.id, 'no')}${readTask(r.tid)}</div></div>`]),
+    ...sites.map(s => [s.at, `<div class="card need" role="group" aria-label="${escA(s.host)}"><div class="hd">${s.agent ? face(s.agent) : ''}<span><b>${esc(s.agent || 'A program in the swarm')}</b> wants to reach <b>${esc(s.host)}</b></span>${ring(s.at, s.expires)}</div>
+      ${s.suggest ? `<span class="hint ${escA(s.suggest)}">${SUGGEST[s.suggest] || ''}</span>` : ''}
+      ${rows([['What it is', s.what && `${s.what}. ${s.means || ''}`], ['For', s.goal], ['Command', s.cmd, 1], ['The judge', s.fishy], ['Yes', s.yes], ['No', s.no]])}
+      ${forGood === s.host ? '<p>Allow it for every Goober, in every task, from now on?</p>' : ''}
+      <div class="btns">${forGood === s.host ? btn('Yes, always', 'site.always', s.host, 'go') + `<button class="pill" data-do="always" data-a="">Back</button>`
+        : btn('For an hour', 'site.allow', s.host, 'go') + (conn.can.always ? `<button class="pill" data-do="always" data-a="${escA(s.host)}">Always…</button>` : '') + btn('No', 'site.deny', s.host, 'no') + readTask(s.tid)}</div></div>`]),
+    ...asked.map(t => [t.asking.at || 0, `<div class="card need" role="group" aria-label="${escA(t.asking.agent)} asks you"><div class="hd">${face(t.asking.agent)}<span><b>${esc(t.asking.agent)}</b> asks you</span>${ring(t.asking.at, t.asking.expires)}</div><p>${esc(t.asking.text)}</p>
+      ${rows([['For', firstLine(t.goal)], ['No answer', t.asking.expires && `${t.asking.agent} then decides alone, and says so.`]])}
+      <div class="btns"><button class="pill go" data-do="open" data-a="${escA(t.id)}">Answer</button></div></div>`]),
+  ].sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  const html = all.slice(0, 6).join('') + (all.length > 6 ? `<div class="empty">And ${all.length - 6} more after these.</div>` : '');
+  if (html !== skey) { skey = html; $('sites').innerHTML = html; paint($('sites')); turnRings(); }
 }
 function renderTasks() {
-  if (!last) { renderSites([]); $('swarmline').textContent = 'Not connected yet'; $('filters').innerHTML = ''; $('tasks').innerHTML = `<div class="empty">Your tasks show up here when the swarm answers.</div>`; return; }
+  if (!last) { renderAsks(); $('swarmline').textContent = 'Not connected yet'; $('filters').innerHTML = ''; $('tasks').innerHTML = `<div class="empty">Your tasks show up here when the swarm answers.</div>`; return; }
   const all = last.tasks.slice().reverse();
   const sites = last.sites || [], needYou = all.filter(t => t.asking || t.pending.length).length + sites.length;
-  renderSites(sites);
+  renderAsks();
   $('ncnt').hidden = !(needYou && screen !== 'tasks');
   const running = all.filter(t => t.status === 'RUNNING').length;
   $('swarmline').innerHTML = `${last.enabled ? '' : '<span class="flag">Swarm is off · </span>'}${running} running${last.ready === undefined ? '' : ` · ${last.ready} Goobers ready`}`;

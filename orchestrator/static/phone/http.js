@@ -41,8 +41,8 @@ export const http = {
 
 async function tick() {
   let d; try { d = await call('/api/status'); } catch (e) { return; }
-  http.onstate({enabled:d.enabled, ready:d.agents.filter(a => a.auth_status === 'READY').length, names:d.agents.map(a => a.name), tasks:d.tasks, runs:d.pending_runs,
-    sites:((d.network && d.network.asked) || []).map(a => { const [tid, agent] = (a.who || '').split(',')[0].split('~'); return {host:a.host, at:a.t, agent, tid}; }),
+  http.onstate({enabled:d.enabled, ready:d.agents.filter(a => a.auth_status === 'READY').length, names:d.agents.map(a => a.name), tasks:d.tasks, runs:d.pending_runs.map(r => ({...r.ask, id:r.id, tid:r.tid})),
+    sites:((d.network && d.network.asked) || []).map(a => ({...a.ask, host:a.host})),
     verse:d.verse && {...d.verse, invites:d.verse.plaza.invites}});
 }
 

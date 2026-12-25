@@ -333,6 +333,19 @@
   .cm.bid { align-self:center; max-width:94%; background:var(--surface); border:1px dashed #6e40c9; font-size:11.5px; }
   .cm.run { align-self:center; max-width:94%; background:none; border:none; font-size:11px; color:var(--muted); }
   .cm.approve { align-self:center; max-width:94%; border:1px solid var(--warn-text); background:#2a2213; }
+  .qa { margin-top:8px; padding-top:8px; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+  .qa .qh { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .qa dl, .cm.approve dl { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; margin:6px 0 0; font-size:12px; }
+  .qa dt, .cm.approve dt { color:var(--muted); } .cm.approve dl { margin-bottom:6px; } .qa dd, .cm.approve dd { margin:0; min-width:0; overflow-wrap:anywhere; }
+  .qa .btns { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center; }
+  .qa summary { cursor:pointer; color:var(--link); font-size:12px; margin-top:4px; }
+  .chip .linkb { color:var(--link); }
+  .hint { border:1px solid var(--border); border-radius:10px; padding:0 8px; font-size:11px; color:var(--text-2); }
+  .hint.deny { border-color:var(--bad-text); color:var(--bad-text); } .hint.once, .hint.always { border-color:var(--ok-text); color:var(--ok-text); }
+  button.mini.best { outline:2px solid var(--text); outline-offset:1px; }
+  .ring { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); white-space:nowrap; vertical-align:middle; }
+  .ring i { width:16px; height:16px; border-radius:50%; background:conic-gradient(var(--warn-text) var(--p,100%), var(--surface-2) 0); -webkit-mask:radial-gradient(circle,transparent 4.5px,#000 5px); mask:radial-gradient(circle,transparent 4.5px,#000 5px); }
+  .ring.soon { color:var(--bad-text); } .ring.soon i { background:conic-gradient(var(--bad-text) var(--p,100%), var(--surface-2) 0); }
   .cm.approve .btns { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
   .files { margin-top:5px; display:flex; flex-wrap:wrap; gap:4px; font-size:11px; }
   .files a { color:var(--link); text-decoration:none; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 8px; }
@@ -2007,16 +2020,40 @@ async function setRunMode(value) {
   setSetting('run_mode', value);
 }
 function delNet(k, p) { setSetting(k, last.settings[k].filter(x => x !== p)); }
+// How long a question still waits (#361). `at` and `expires` are seconds; no expiry shows nothing.
+const ring = (at, expires) => expires ? `<span class="ring" data-at="${+at}" data-ex="${+expires}" title="No answer by then counts as a no"><i></i><span aria-hidden="true"></span></span>` : '';
+function turnRings() {
+  for (const e of document.querySelectorAll('.ring')) {
+    const left = Math.max(0, e.dataset.ex - Date.now() / 1000), all = e.dataset.ex - e.dataset.at;
+    e.style.setProperty('--p', `${Math.min(100, left / all * 100)}%`); e.classList.toggle('soon', left < 60);
+    e.lastElementChild.textContent = left >= 60 ? `${Math.ceil(left / 60)} min` : `${Math.ceil(left)} s`;
+  }
+}
+setInterval(turnRings, 1000);
+const SUGGEST = {deny: 'I\'d say No', once: 'I\'d say For an hour', always: 'I\'d say Always'};
+async function setQuestions(value) {
+  if (value !== 'all' && !await ask({title: value === 'fishy' ? 'Ask you only when something looks fishy?' : 'Never ask you?', ok: value === 'fishy' ? 'Let a Goober judge' : 'Never ask me',
+    text: `Another Goober, without tools, looks at each step you would be asked about. An ordinary step towards your task happens without a question. ${value === 'fishy' ? 'You are asked about the rest.' : 'The rest is refused, and the Goober finds another way.'} `
+      + 'Known trackers are always refused, and downloads that run at once, keys, uploads and force pushes are never up to the judge. It can still be wrong: every decision is in the task.'})) {
+    $('setbody').dataset.key = ''; return renderSettings(last);
+  }
+  setSetting('questions', value);
+}
+async function defaultSites(el) {
+  if (!el.open || el.dataset.got) return;
+  const d = await (await fetch('/api/network/default')).json(); el.dataset.got = 1;
+  el.querySelector('div').innerHTML = `<p><b>Allowed</b>: ${d.sites.map(esc).join(', ')}</p><p><b>Trackers</b>: ${d.tracking.map(esc).join(', ')}</p><p><b>Places to drop data</b>: ${d.drop.map(esc).join(', ')}</p>`;
+}
 const siteFor = a => (a.who || '').split(',')[0].split('~')[1] || '';      // the Goober a refused site was for
 async function decideSite(hosts, decision) {
   const a = (last.network.asked || []).find(x => x.host === hosts[0]) || {};
   if (decision === 'always' && !await ask({title: `Always allow ${hosts[0]}?`, ok: 'Always allow',
-    text: `${siteFor(a) || 'A program in the VM'} tried to reach it. From now on every Goober can, in every task, without asking you. You can take it off the list in Settings.`})) return;
+    text: `${siteFor(a) || 'A program in the VM'} tried to reach it.${a.ask ? ` What it is: ${a.ask.what}.` : ''} From now on every Goober can, in every task, without asking you. You can take it off the list in Settings.`})) return;
   for (const host of hosts) if (!await api('/api/network/site', {host, decision})) return;
   toast(decision === 'deny' ? 'Refused' : 'Allowed: the Goober reaches it on its next try');
 }
 function renderSites(d) {
-  const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify(net.asked.map(a => [a.host, a.who, a.by]));
+  const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify([s.questions, net.asked.map(a => a.ask)]);
   $('netask').hidden = !(net.on && s.net_ask) || !!s.sandbox_ask;      // one question at a time
   $('guardask').hidden = !s.guard_ask || !!s.sandbox_ask || !$('netask').hidden;
   const box = $('siteask');
@@ -2025,13 +2062,21 @@ function renderSites(d) {
   box.dataset.key = key;
   const hosts = net.asked.map(a => a.host), js = x => escA(JSON.stringify(x));
   box.innerHTML = `<b>${hosts.length > 1 ? `${hosts.length} sites were` : 'A site was'} stopped, because ${hosts.length > 1 ? 'they aren\'t' : 'it isn\'t'} on your list</b> ${q('security.html#sites')}
-    ${net.asked.slice(-5).reverse().map(a => { const [tid] = a.who.split(',')[0].split('~'), name = siteFor(a);
-      return `<div class="srow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
-      <span style="overflow-wrap:anywhere">${name ? `<b>${esc(name)}</b>` : a.by === 'browser' ? 'A page in the browser' : 'A program in the VM'} tried to reach <code>${esc(a.host)}</code>${a.by === 'command' ? ' with a command' : ''}${/^task-/.test(tid) ? ` · <a href="#" style="color:var(--link)" onclick="openTask(${js(tid)});return false">task</a>` : ''}</span>
-      <button class="mini" onclick="decideSite([${js(a.host)}], 'once')">For an hour</button>
-      <button class="mini warn" onclick="decideSite([${js(a.host)}], 'always')">Always</button>
-      <button class="mini bad" onclick="decideSite([${js(a.host)}], 'deny')">No</button></div>`; }).join('')}
-    ${hosts.length > 1 ? `<div style="margin-top:8px"><button class="mini sec" onclick="decideSite(${js(hosts)}, 'deny')">No to all ${hosts.length}</button></div>` : ''}`;
+    ${net.asked.slice(-5).reverse().map(a => { const x = a.ask, best = k => x.suggest === k ? ' best' : '';
+      return `<div class="qa" role="group" aria-label="${esc(x.host)}"><div class="qh"><span><b>${esc(x.agent || (x.by === 'browser' ? 'A page in the browser' : 'A program in the VM'))}</b> wants to reach <code>${esc(x.host)}</code></span>
+        ${x.suggest ? `<span class="hint ${x.suggest}">${SUGGEST[x.suggest]}</span>` : ''}${ring(x.at, x.expires)}</div>
+      <dl><dt>What it is</dt><dd>${esc(x.what)}. ${esc(x.means)}</dd>
+        ${x.goal ? `<dt>For</dt><dd><a href="#" style="color:var(--link)" onclick="openTask(${js(x.tid)});return false">${esc(x.goal)}</a></dd>` : ''}
+        ${x.cmd ? `<dt>Command</dt><dd><code>${esc(x.cmd)}</code></dd>` : ''}
+        ${x.fishy ? `<dt>The judge</dt><dd>⚖ ${esc(x.fishy)}</dd>` : ''}
+        <dt>Yes</dt><dd>${esc(x.yes)}</dd><dt>No</dt><dd>${esc(x.no)}</dd></dl>
+      <div class="btns"><button class="mini${best('once')}" onclick="decideSite([${js(a.host)}], 'once')">For an hour</button>
+      <button class="mini warn${best('always')}" onclick="decideSite([${js(a.host)}], 'always')">Always</button>
+      <button class="mini bad${best('deny')}" onclick="decideSite([${js(a.host)}], 'deny')">No</button></div></div>`; }).join('')}
+    ${hosts.length > 5 ? `<div class="meta" style="margin-top:8px">And ${hosts.length - 5} more after these.</div>` : ''}
+    ${hosts.length > 1 ? `<div style="margin-top:8px"><button class="mini sec" onclick="decideSite(${js(hosts)}, 'deny')">No to all ${hosts.length}</button></div>` : ''}
+    ${s.questions === 'all' ? '<div class="meta" style="margin-top:8px">Too many questions? <button class="linkb" onclick="setQuestions(\'fishy\')">Let a Goober judge, and ask me only when something looks fishy</button></div>' : ''}`;
+  turnRings();
 }
 let netTask = '', netLast = 0;
 const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -2221,7 +2266,7 @@ function taskCard(t, d, full) {
     run && act.length ? `<span class="working">${faces(act, 6)} working${!d.enabled ? ' (swarm OFF)' : ''}</span>` : '',
     t.phase ? `<span class="working">🗳 ${esc(t.phase)}…</span>` : '',
     (t.pending || []).length ? `<span style="color:#d29922">⚠ ${t.pending.length} to approve</span>` : '',
-    t.asking ? `<span style="color:#58a6ff">❓ ${esc(t.asking.agent)} asks you</span>` : '',
+    t.asking ? `<span style="color:#58a6ff">❓ ${esc(t.asking.agent)} asks you</span> ${ring(t.asking.at, t.asking.expires)}` : '',
   ].filter(Boolean).join('<span>·</span>');
   const sublist = subs.map(s => `<div class="sb">
         <span class="ic" style="color:${SUB_COL[s.status]}" title="${s.status}">${SUB_IC[s.status] || '?'}</span>
@@ -2311,7 +2356,8 @@ function bubble0(m) {
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
     const run = last && last.pending_runs.find(r => r.id === rid), open = !!run, why = run && run.why, site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
-    return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run${site ? ` this, and let it reach <b>${esc(site.split(' ').join(', '))}</b>` : ''} · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(site ? cmd.slice(cmd.indexOf('] ') + 2) : cmd)}</code></pre>
+    return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run${site ? ` this, and let it reach <b>${esc(site.split(' ').join(', '))}</b>` : ''} · ${time} ${q('webapp.html#run-approvals')} ${run ? ring(run.ts, run.expires) : ''}</div><pre><code>${esc(site ? cmd.slice(cmd.indexOf('] ') + 2) : cmd)}</code></pre>
+      ${run && run.ask ? `<dl>${run.ask.fishy ? `<dt>The judge</dt><dd>⚖ ${esc(run.ask.fishy)}</dd>` : ''}<dt>Yes</dt><dd>${esc(run.ask.yes)}</dd><dt>No</dt><dd>${esc(run.ask.no)}</dd></dl>` : ''}
       ${why ? `<div class="meta">You are asked because this task read ${esc(why)}, which can hold instructions from a stranger. Allow it only if it fits what you asked for. ${q('security.html#reading')}</div>` : ''}
       ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
       ${why ? `<button class="mini warn" onclick="decideRun('${rid}','task','')">✓ Allow everything in this task</button>` : ''}
@@ -2443,7 +2489,7 @@ function renderChat(d, fromThread) {
 }
 
 function renderSettings(d) {
-  const s = d.settings, net = d.network || {on: false}, key = JSON.stringify([s, net.on]);
+  const s = d.settings, net = d.network || {on: false}, key = JSON.stringify([s, net.on, net.unanswered]);
   $('sandboxask').hidden = !s.sandbox_ask;
   if ($('setbody').dataset.key === key) return;
   $('setbody').dataset.key = key;
@@ -2477,6 +2523,17 @@ function renderSettings(d) {
         <option value="on" ${s.web_guard ? 'selected' : ''}>✋ Ask me before commands and GitHub</option>
         <option value="off" ${!s.web_guard ? 'selected' : ''}>⚠ Don't ask: a web page can then steer what a Goober runs and publishes</option></select>
       ${q('security.html#reading')}</div>
+    <div class="srow"><label>Questions</label>
+      <select aria-label="Questions" onchange="setQuestions(this.value)">
+        <option value="all" ${s.questions === 'all' ? 'selected' : ''}>✋ Ask me about everything</option>
+        <option value="fishy" ${s.questions === 'fishy' ? 'selected' : ''}>⚖ A Goober judges, and asks me when it looks fishy</option>
+        <option value="none" ${s.questions === 'none' ? 'selected' : ''}>🤖 Never ask: a Goober judges, and fishy things are refused</option></select>
+      ${q('security.html#questions')}</div>
+    <div class="srow"><label>No answer from me</label>
+      <select aria-label="No answer from me" onchange="setSetting('ask_minutes', +this.value)">
+        ${[[5, 'counts as a no after 5 minutes'], [15, 'counts as a no after 15 minutes'], [60, 'counts as a no after an hour'], [240, 'counts as a no after 4 hours'], [0, '⚠ The task waits until I answer']]
+          .map(([v, t]) => `<option value="${v}" ${s.ask_minutes === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${q('security.html#questions')}</div>
     <div class="srow"><label>SearXNG for goober_web (tried before DuckDuckGo)</label>
       <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="http://127.0.0.1:8888 is the VM's own; empty: DuckDuckGo only"></div>
     <div class="srow"><label>Web search results</label>
@@ -2513,7 +2570,10 @@ function renderSettings(d) {
       ${s.net_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delNet('net_sites', ${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
       ${s.net_denied.map(p => `<span class="chip" title="Refused without asking">⛔ ${esc(p)}<button aria-label="Ask about this site again" onclick="delNet('net_denied', ${escA(JSON.stringify(p))})" title="Ask again">×</button></span>`).join('')}
       <input id="netin" aria-label="Site the VM may reach" placeholder="e.g. example.com  or  *.example.com" style="width:220px;flex:none" onkeydown="if(event.key==='Enter')addNet()">
-      <button class="mini" onclick="addNet()">Add</button></div>` : ''}
+      <button class="mini" onclick="addNet()">Add</button></div>
+    ${(net.unanswered || []).length ? `<div class="srow"><label>Stopped, without an answer</label>
+      ${net.unanswered.map(x => `<span class="chip" title="${esc(x.what)}">${esc(x.host)} <button class="linkb" onclick="decideSite([${escA(JSON.stringify(x.host))}], 'once')">an hour</button> <button class="linkb" onclick="decideSite([${escA(JSON.stringify(x.host))}], 'always')">always</button></span>`).join('')}</div>` : ''}
+    <details class="srow meta" ontoggle="defaultSites(this)"><summary>The default list</summary><div>…</div></details>` : ''}
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove pattern" onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
       <input id="allowin" aria-label="Always allow pattern" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">
@@ -2769,7 +2829,7 @@ function watchSites(d) {
   for (const a of fresh) {
     const name = siteFor(a);
     notifyInfo({kind: 'needs_you', iconName: name || 'ORCHESTRATOR', tag: 'goober-site-' + a.host, clickUrl: '#site',
-      title: `${name || 'A program in the VM'} tried to reach ${a.host}`, body: 'It was stopped, because the site isn\'t on your list. Allow it?'});
+      title: `${name || 'A program in the VM'} wants to reach ${a.host}`, body: `${a.ask ? a.ask.what + '. ' : ''}It was stopped, because the site isn't on your list. Allow it?`});
   }
 }
 function watch(d) {
@@ -2801,7 +2861,7 @@ function watch(d) {
 function render(d) {
   for (const t of d.tasks) t.pending = d.pending_runs.filter(r => r.tid === t.id);
   warmFaces(d);
-  pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); renderSites(d); watch(d);
+  pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); renderSites(d); watch(d); turnRings();
   const n = d.pending_runs.length;
   $('approvec').hidden = !n; $('approvec').textContent = `⚠ ${n} to approve`;
 }
