@@ -710,6 +710,8 @@
     <picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="authlogo" src="/brand/logo-dark-animated-256.webp" width="160" height="160" alt="" /></picture>
     <h2 id="serviceAuthTitle" style="margin:0 0 8px">Goober Swarm login</h2>
     <p id="serviceAuthText" class="meta">Enter your swarm password.</p>
+    <p id="serviceAuthRisks" class="meta" hidden>⚠ Goobers are AI models that run commands and read the web from your internet connection. A page can trick them.
+      <a href="https://goober.supernihil.party/docs/security.html" target="_blank" rel="noopener" style="color:#58a6ff">Read what the swarm stops, and what is up to you</a>.</p>
     <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
     <input id="servicePassword" aria-label="Password" type="password" autocomplete="current-password" required maxlength="256" placeholder="Password" style="width:100%;margin:8px 0">
     <input id="servicePassword2" aria-label="Repeat the password" type="password" autocomplete="new-password" maxlength="256" placeholder="Repeat the password" style="width:100%;margin:0 0 8px;display:none">
@@ -763,6 +765,7 @@ function setServiceAuthMode(mode) {
   }[mode];
   $('serviceAuthTitle').textContent = mode === 'setup' ? 'Set up Goober Swarm' : 'Goober Swarm login';
   $('serviceAuthText').textContent = text;
+  $('serviceAuthRisks').hidden = mode !== 'setup';
   pw.placeholder = mode === 'token' ? 'Service token' : mode === 'setup' ? 'New password' : 'Password';
   pw.autocomplete = mode === 'setup' ? 'new-password' : mode === 'token' ? 'off' : 'current-password';
   pw.maxLength = mode === 'token' ? 128 : 256;
@@ -1995,6 +1998,14 @@ function addNet() {
   const el = $('netin'), p = el.value.trim(); if (!p) return;
   setSetting('net_sites', [...last.settings.net_sites, p]); el.value = '';
 }
+async function setRunMode(value) {
+  if (value === 'all' && !await ask({title: 'Allow every command?', ok: 'Allow every command', danger: true,
+    text: 'Goobers then run commands without asking you. A Goober can make mistakes, and a web page or an issue can trick it. '
+      + 'What it does on the internet comes from your address. Security and risks in the docs says more.'})) {
+    $('setbody').dataset.key = ''; return renderSettings(last);   // shows the old choice again
+  }
+  setSetting('run_mode', value);
+}
 function delNet(k, p) { setSetting(k, last.settings[k].filter(x => x !== p)); }
 async function decideSite(hosts, decision) {
   for (const host of hosts) if (!await api('/api/network/site', {host, decision})) return;
@@ -2450,11 +2461,13 @@ function renderSettings(d) {
         <option value="never" ${s.paid === 'never' ? 'selected' : ''}>Never (unless I pick one)</option></select>
       ${q('goobers.html#cost', 'Which Goobers are free and which are paid')}</div>
     <div class="srow"><label>Running commands</label>
-      <select aria-label="Running commands" onchange="setSetting('run_mode', this.value)">
+      <select aria-label="Running commands" onchange="setRunMode(this.value)">
         <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>${s.sandbox ? '⚠ Allow every command (a new site still asks)' : '⚠ Allow everything (inside the VM)'}</option></select>
       ${q('webapp.html#run-approvals')}</div>
+    ${s.run_mode === 'all' ? `<div class="srow meta">⚠ Nobody looks at what a Goober runs. ${s.web_guard ? 'Only a task that has read a stranger\'s text still asks.' : 'A web page it reads can steer it.'}
+      <a href="${DOCS}security.html" target="_blank" rel="noopener" style="color:#58a6ff">The risks, and what you can do</a></div>` : ''}
     <div class="srow"><label>After reading a stranger's text</label>
       <select aria-label="After reading a stranger's text" onchange="setSetting('web_guard', this.value === 'on')">
         <option value="on" ${s.web_guard ? 'selected' : ''}>✋ Ask me before commands and GitHub</option>

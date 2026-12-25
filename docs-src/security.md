@@ -1,12 +1,58 @@
-# What the swarm may connect to
+# Security and risks
 
-Goobers read text from strangers: web pages, issues, code. A page can try to trick one into connecting to a place you never
-chose. So the VM has one way out, and the swarm keeps a list and a log of what goes through it (#347, #348).
+Goobers are AI models that run commands and read text from strangers: web pages, issues, code. A page can try to trick one into doing
+something you never asked for. This page says what the swarm stops, what it doesn't, and what is up to you.
 
-You need a VM built after this was added: run `./vm.sh rebuild` once. Before that, Settings says so, and programs in the VM
-connect directly to any site.
+## The short version {#short}
+
+- **Your files stay outside.** Goobers work in a virtual machine and can't open the files on your computer.
+- **Your internet connection is shared.** What a Goober connects to, it connects to from your home address. To a website it looks like
+  you did it. The swarm limits and logs this, but doesn't hide it.
+- **No defence against tricked AI models is complete.** The swarm makes it harder, asks you at the risky moments, and keeps a log. What
+  you say yes to is yours to judge.
+
+## Who does what {#who}
+
+| Risk | Goober Swarm | You |
+|---|---|---|
+| A Goober reads or deletes files on your computer | The VM can't open them | Don't put private files in the workspace |
+| A page tricks a Goober into running or publishing something | [Asks you](#reading) once a task has read a stranger's text | Read what you allow. Keep *Ask me* on |
+| A tricked program connects to somewhere bad | [Allowed sites](#sites), and a [log](#log) | Say no to sites you don't know |
+| A page with illegal or harmful content is opened | [Nothing is kept](#browser), pictures aren't loaded when a page is read, filters you can turn on | Give Goobers work whose sources you trust |
+| Something looks as if you did it | Your address is used, and that can't be solved in software. The log says which task it was | A separate network or a VPN, if this worries you |
+| A changed program slips into the VM | Everything is [pinned with a checksum](#pins) | Merge or install updates |
+| Your logins or keys are stolen | Commands in the [sandbox](concepts.html#sandbox) can't see them | Use separate accounts and keys with few rights |
+| Someone uses your swarm | A password, and only your computer and your tailnet can open it | A good password. Share neither the tailnet nor the computer |
+
+Tor is not the answer to the address problem. Sites and AI providers block it, it moves the traffic to somebody else's address, and a tricked
+Goober does the same harm through it.
+
+## What you can do {#advice}
+
+1. **Keep *Ask me* on** for commands, or at least the question after reading a stranger's text. *Allow everything* means that nobody looks.
+2. **Keep the sandbox and the list of sites on.** New installs start that way.
+3. **Use accounts made for the swarm**, with access to only the repositories it works on. A GitHub token for one repository is better than your
+   own login. The same goes for AI keys: set a spending limit at the provider.
+4. **Keep strangers' work out.** Don't accept help requests from swarms you don't know, and don't let the
+   [issue bridge](development.html#bridge-own-repo) take issues that you haven't read.
+5. **Use a separate network if your address matters to you:** a guest network, or a VPN on the computer that runs the VM. The VPN provider then
+   sees the traffic instead of your internet provider.
+6. **Encrypt the disk** of the computer that runs the VM. The VM's own disk holds your logins and isn't encrypted by itself.
+7. **Update.** `./vm.sh rebuild` keeps your work and logins and brings newer, checked programs.
+
+## If something looks wrong {#wrong}
+
+1. Press **⏻ SWARM ON**. That stops every Goober at once. `./vm.sh down` turns the whole VM off.
+2. Open Settings → **Connections**, and **Save** the log. The task's own page shows every command and page.
+3. Take back what the swarm could use: sign the CLIs out at their providers, and make new keys and a new GitHub token.
+4. `./vm.sh backup`, then `./vm.sh reset-state` starts with an empty VM. Nothing from inside the old one is kept.
+5. Tell us in [an issue](https://github.com/goober-swarm/goober-swarm/issues), without your keys or private content.
 
 ## Allowed sites {#sites}
+
+The VM has one way out, and the swarm keeps a list and a log of what goes through it (#347, #348).
+You need a VM built after this was added: run `./vm.sh rebuild` once. Before that, Settings says so, and programs in the VM
+connect directly to any site.
 
 | Who | May reach | Change it |
 |---|---|---|
@@ -90,6 +136,24 @@ that isn't built yet.
 Some providers can search the web on their own servers. Such a search doesn't come from your address and isn't in the log. What
 it finds is still a stranger's text.
 
+## What the VM is built from {#pins}
+
+Every program in the VM has a fixed version and a checksum in [`scripts/pins`](https://github.com/goober-swarm/goober-swarm/tree/main/scripts/pins) (#353).
+A file that doesn't match stops the build. Every week a job proposes newer versions as a pull request. It waits three days with new npm and
+Python packages, because a hijacked one is usually found before that. The Gooberverse program has to match the checksum that our release
+workflow wrote.
+
+The AI CLIs belong to root, so neither a Goober nor the CLI itself can replace them, and looking for updates is off:
+
+| Would update itself | Now |
+|---|---|
+| Claude Code, Copilot, Grok, Amp, Antigravity, OpenCode, Kilo | Off, with the switch each CLI has for it |
+| Kiro | Off, with its own setting |
+| Codex, Rovo Dev, Mistral Vibe, Venice | Never replace themselves. Some of them say that there is a newer version |
+
+Not pinned: packages from Ubuntu, GitHub, Tailscale, Node.js and Google Chrome come as the newest version, because they bring security fixes.
+They are signed, and the signing keys are pinned.
+
 ## The connection log {#log}
 
 Settings → *Sites the VM may reach* → **Connections** shows what the VM connected to, newest first. A task has the same button for its
@@ -133,3 +197,4 @@ Some parts of the VM have their own way out, because they aren't Goober work:
 - **Goobers' CLIs share one user with the orchestrator** (`aiuser`). A CLI that was taken over completely could change the
   swarm's own settings, this list too.
 - **It is still your internet connection.** Sites see your address. See the [questions on the front page](https://goober.supernihil.party/#faq).
+- **A checksum says that a program is the one we pinned,** not that its maker is honest.

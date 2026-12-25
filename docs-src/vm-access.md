@@ -76,8 +76,8 @@ turned off after the build so it can't add users later. The build checks all of 
 before it saves the image, and refuses to save one that fails.
 
 Without sudo, `aiuser` can't stop or change the proxy or the firewall, install system packages, or read other accounts' files.
-It can still write the host's `orchestrator/` folder through the 9p mount (that is how hot reload works), so the
-proxy deliberately does not run from there: changing `egress.py` takes a rebuild.
+It sees the host's `orchestrator/` folder read-only: you change the code on your computer, and the swarm reloads it. The proxy
+runs from a copy in the image, so changing `egress.py` takes a rebuild.
 
 ### Developing with root {#dev-admin}
 

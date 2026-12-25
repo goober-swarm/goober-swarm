@@ -30,7 +30,7 @@ import agents, browser, protocol, registry  # noqa: E402  (stdlib-only modules)
 
 # Page order = sidebar order. (file stem, title)
 PAGES = [("index", "Overview"), ("install", "Install"), ("concepts", "How the swarm works"), ("webapp", "The web app"), ("phone-app", "The phone app"),
-         ("goobers", "The Goobers"), ("gooberverse", "The Gooberverse"), ("protocol", "UCP-1 protocol"), ("configuration", "Configuration & security"), ("security", "What the swarm may connect to"), ("command-sandbox", "The command sandbox"), ("vm-access", "The VM: access & recovery"),
+         ("goobers", "The Goobers"), ("gooberverse", "The Gooberverse"), ("protocol", "UCP-1 protocol"), ("configuration", "Configuration & security"), ("security", "Security and risks"), ("command-sandbox", "The command sandbox"), ("vm-access", "The VM: access & recovery"),
          ("providers", "Providers & discovery"), ("api", "HTTP API"), ("mcp", "MCP server"), ("development", "Development"), ("use-cases", "Use cases")]
 
 esc = html.escape

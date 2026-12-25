@@ -5,7 +5,8 @@ ones) open a key form; the others run their CLI's login and offer the key as an 
 Goober that uses it (one OpenRouter key for GLORP, WIBBLE and PLONK). A key whose prefix names another provider
 (`gsk_…` for Groq) is saved under that provider's name.
 
-Keys are saved inside the VM in `{{env_file}}` (mode 0600), outside the workspace, so no Goober can read them, and the
+Keys are saved inside the VM in `{{env_file}}` (mode 0600), outside the workspace. Commands in the [sandbox](concepts.html#sandbox) can't read them. With the sandbox off they can. The
+AI CLIs run as the same user as the file's owner, so one that was taken over could read it too. The
 Gooberverse guard never lets them out. Keys a CLI saved in its own file (Venice's `venice config init`, Vibe's setup)
 are moved there when the swarm starts. **🧰 Swarm tools → Saved keys & models** lists what is saved and removes it.
 
@@ -51,8 +52,8 @@ encrypted, with no ports opened on your router.
 **Disconnect** leaves the tailnet until you connect again (no new sign-in); **Sign out** removes the VM's login.
 The VM's own DNS isn't changed, and Goobers can't reach the other devices on your tailnet. The VM keeps working only while the computer it runs on is on and awake.
 
-> ⚠ The swarm has no password of its own: every device on your tailnet can use it. Keep the tailnet to your own
-> devices, and don't share the VM's machine with other people from the Tailscale admin console.
+> ⚠ Every device on your tailnet can open the swarm's login page. Keep the tailnet to your own devices, choose a good
+> [swarm password](#service-credential), and don't share the VM's machine with other people from the Tailscale admin console.
 
 VMs built before v2.6.0 don't have Tailscale: [rebuild the VM](vm-access.html#migration) (`./vm.sh rebuild`).
 
@@ -133,6 +134,8 @@ only `aiuser` and `goober-link` can enter. The orchestrator asks the kernel for 
 and accepts only `goober-link`; whatever the peer claims about itself doesn't count (#35).
 
 ## Security {#security}
+
+What the swarm protects, what it doesn't, and what is up to you: [Security and risks](security.html). This section has the technical details.
 
 > ⚠ The browser API, interactive terminal, and both MCP HTTP transports require the operator service credential.
 > The MCP listener still binds to all guest interfaces; its bearer check is application-level authentication, not

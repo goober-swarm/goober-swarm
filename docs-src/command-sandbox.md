@@ -137,7 +137,7 @@ No part of this proposal is implemented by this document.
 
 ### Unix identity and privilege boundary
 
-**Status: required architecture, not implemented.** The current VM does not have a separate task execution identity. Provisioning creates `aiuser` with passwordless sudo and a literal default password, enables password authentication, and configures the orchestrator and shared Chrome service to run as `aiuser`. The orchestrator is started from the writable host-backed `/mnt/orchestrator` 9p mount. The general `goober_run` and `goober_serve` command paths launch child commands directly from the orchestrator process. Consequently, owner-only permissions on orchestrator files, CLI state, browser data, or a future baseline store do not isolate task code running under that same UID.
+**Status: mostly implemented** (#33, #36, #349). Commands run as `goober-task`, a user of their own, on a copy of the repo. `aiuser` has no password and no sudo, and the VM mounts the host's `orchestrator/` folder read-only. Not implemented: the orchestrator, the AI CLIs and the shared Chrome still run as `aiuser` together. The text below is the original design.
 
 Do not attempt to solve this by changing only the systemd `User=` field or by adding a nominal task account while continuing to expose the live workspace or orchestrator-owned paths. The identity boundary must be designed together with snapshot mounts, cgroup ownership, service sockets, and recovery.
 
@@ -175,7 +175,7 @@ The current orchestrator systemd unit delegates cgroup-v2 CPU, memory, and PID c
 
 #### Operator SSH and default-credential migration
 
-The current cloud-init configuration provisions `aiuser` with a literal password, leaves password authentication enabled, and grants passwordless sudo. This is a separate operator-access risk; it must not be copied to the task account or repurposed as a broker credential.
+Done in #36: images no longer have a password for `aiuser`, password logins or passwordless sudo ([access](vm-access.html)). What follows is the original plan.
 
 Before changing operator SSH or sudo policy, define and test a recovery path on a disposable VM: unique operator authentication, host identity enrollment and pinned host keys, console or other break-glass access, and a verified rollback if provisioning or network access fails. Remove shared/default password authentication only as part of that tested migration. Keep administrative capability limited to the trusted operator or a separately authenticated broker; the task identity never receives it. Do not make an unvalidated cloud-init change that could lock out the only operator.
 

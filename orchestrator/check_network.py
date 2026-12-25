@@ -26,7 +26,9 @@ REFUSED = [
     ("only the web's ports work", TCP.format("140.82.121.4", 22)),
     ("this computer (the host) is out of reach", TCP.format("10.0.2.2", 22)),
     ("a home network is out of reach", TCP.format("192.168.1.1", 445)),
-    ("a tailnet is out of reach", TCP.format("100.100.100.100", 80)),
+    ("a tailnet is out of reach", TCP.format("100.100.100.100", 8080)),
+    # the web's ports are turned to the proxy, so a connection opens: what counts is that nothing is fetched
+    ("nor its web pages", CURL + "-f --noproxy '*' http://100.100.100.100/"),
     ("the sandbox's own port is closed to the rest", TCP.format("127.0.0.1", egress.COMMAND_PORT)),
     ("Tailscale can't be told to connect", "timeout 5 tailscale status --json"),
     ("the log can't be read or changed directly", "ls /var/lib/goober-egress"),
