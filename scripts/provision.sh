@@ -3,13 +3,14 @@
 # agent CLIs, the swarm's services and its root-owned files, then cleanup. The OS layer already set the dpkg no-docs
 # rules, purged snapd and installed the apt packages, Node.js, Chrome and uv.
 set -euxo pipefail
+source /tmp/pins/install.sh   # versions and checksums: scripts/pins (#353)
 
 export DEBIAN_FRONTEND=noninteractive
 
 echo "==> [STEP 1/7] Installing Shared Puppeteer, Egress Proxy, Task Runner & Chrome Service"
 
 # Persistent state (#171): the data disk (images/data.qcow2, kept by `./vm.sh rebuild`) holds /home/aiuser,
-# /var/lib/goober-link and /var/lib/goober-task. goober-persist mounts it before anything uses those folders, and the
+# /var/lib/goober-link, /var/lib/goober-task and /var/lib/goober-egress. goober-persist mounts it before anything uses those folders, and the
 # swarm's services require it: if a data disk is there but can't be mounted, they don't start on an empty home.
 sudo install -o root -g root -m 0755 /tmp/goober-persist.sh /usr/local/sbin/goober-persist
 rm -f /tmp/goober-persist.sh
@@ -18,7 +19,7 @@ cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-persist.service >/dev/n
 Description=Goober Swarm persistent state (data disk)
 DefaultDependencies=no
 After=local-fs.target
-Before=systemd-user-sessions.service ssh.service ssh.socket ai-orchestrator.service chrome-headless.service goober-link.service goober-task.service
+Before=systemd-user-sessions.service ssh.service ssh.socket ai-orchestrator.service chrome-headless.service goober-link.service goober-task.service goober-egress.service
 Wants=local-fs.target
 
 [Service]
@@ -30,11 +31,21 @@ ExecStart=/usr/local/sbin/goober-persist
 WantedBy=multi-user.target
 INNER_EOF
 sudo systemctl enable goober-persist.service
-sudo npm install -g puppeteer-core chrome-devtools-mcp
+# Every npm program in the VM, from one lock file with the checksum of each package they pull in. Root owns them, so they
+# can't be changed by the Goobers or update themselves.
+sudo install -d -o root -g root -m 0755 /opt/goober-npm
+sudo install -o root -g root -m 0644 "$PINS/package.json" "$PINS/package-lock.json" /opt/goober-npm/
+(cd /opt/goober-npm && sudo npm ci --no-audit --no-fund)
+sudo chmod -R a+rX /opt/goober-npm
+for bin in claude copilot kilo codex amp grok opencode venice chrome-devtools-mcp; do
+  sudo ln -sfn "/opt/goober-npm/node_modules/.bin/$bin" "/usr/local/bin/$bin"
+done
+sudo ln -sfn /opt/goober-npm/node_modules/puppeteer-core /usr/lib/node_modules/puppeteer-core   # where browser.py and shared-browser look
 
-# Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
-# refuses private, link-local and other non-public addresses at connection time and dials the address it checked.
-# If it is not running, Chrome reaches nothing (fail closed).
+# Egress boundary (#34, #347): everything Goobers do on the network goes through this proxy (orchestrator/egress.py), which
+# allows only listed sites, refuses private and other non-public addresses, dials the address it checked, and writes a
+# log of every connection (#348) that aiuser can't change. The firewall below refuses every other way out.
+# If it is not running, nothing gets out (fail closed).
 # It runs as its own user from a root-owned copy in the image (#36), so neither the Goobers (aiuser) nor anything that
 # can write the 9p-mounted source tree can change or stop it. Changing the proxy needs a rebuild.
 sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin goober-egress
@@ -43,15 +54,19 @@ sudo install -o root -g root -m 0644 /tmp/egress.py /usr/local/lib/goober/egress
 rm -f /tmp/egress.py
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-egress.service >/dev/null
 [Unit]
-Description=Goober browser egress proxy
-After=network-online.target
+Description=Goober egress proxy
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=goober-egress
 Group=goober-egress
-ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/egress.py --port 5763
+ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/egress.py
+StateDirectory=goober-egress
+StateDirectoryMode=0700
+ReadWritePaths=/run/goober-egress
 Restart=always
 RestartSec=1
 NoNewPrivileges=yes
@@ -77,7 +92,83 @@ SystemCallFilter=@system-service
 [Install]
 WantedBy=multi-user.target
 INNER_EOF
+echo "d /run/goober-egress 0750 goober-egress aiuser -" | sudo tee /etc/tmpfiles.d/goober-egress.conf >/dev/null
 sudo systemctl enable goober-egress.service
+
+# The firewall (#347): see scripts/goober-firewall.sh. The swarm's services require it, so they don't run without it. It is
+# not loaded while the image is built (the build itself downloads as aiuser).
+sudo install -o root -g root -m 0755 /tmp/goober-firewall.sh /usr/local/sbin/goober-firewall
+rm -f /tmp/goober-firewall.sh
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-firewall.service >/dev/null
+[Unit]
+Description=Goober firewall: work leaves the VM only through the egress proxy
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/goober-firewall
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-firewall.service
+# Two root services would connect or look names up for whoever asks them. aiuser can't ask them (#347):
+# Tailscale, whose control socket could dial any address, answers only the four words the web app needs...
+sudo mkdir -p /etc/systemd/system/tailscaled.service.d /etc/systemd/system/systemd-resolved.service.d
+printf '[Service]\nRuntimeDirectoryMode=0700\n' | sudo tee /etc/systemd/system/tailscaled.service.d/goober.conf >/dev/null
+cat << 'INNER_EOF' | sudo tee /usr/local/sbin/goober-tailscale >/dev/null
+#!/bin/bash
+# One request on stdin (a word), its output and then its exit code on stdout. Started by goober-tailscale.socket.
+read -r -t 10 word || exit 0
+case "$word" in
+  status) tailscale status --json 2>&1 ;;
+  up)     tailscale up --hostname=goober-swarm --accept-dns=false 2>&1 ;;
+  down)   tailscale down 2>&1 ;;
+  logout) tailscale logout 2>&1 ;;
+  *)      echo "unknown request"; false ;;
+esac
+code=$?
+printf '\n%s\n' "$code"
+INNER_EOF
+sudo chmod 0755 /usr/local/sbin/goober-tailscale
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-tailscale.socket >/dev/null
+[Unit]
+Description=Tailscale on and off for the web app
+
+[Socket]
+ListenStream=/run/goober-tailscale.sock
+SocketUser=aiuser
+SocketMode=0600
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target
+INNER_EOF
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-tailscale@.service >/dev/null
+[Unit]
+Description=One Tailscale request from the web app
+
+[Service]
+ExecStart=/usr/local/sbin/goober-tailscale
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=1800
+INNER_EOF
+sudo systemctl enable goober-tailscale.socket
+# ...and the system's name service answers aiuser only through DNS, which the firewall turns to the proxy.
+printf '[Service]\nExecStartPost=+/bin/sh -c "chmod 0600 /run/systemd/resolve/io.systemd.Resolve || true"\n' |
+  sudo tee /etc/systemd/system/systemd-resolved.service.d/goober.conf >/dev/null
+cat << 'INNER_EOF' | sudo tee /etc/dbus-1/system.d/goober-resolve.conf >/dev/null
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><policy user="aiuser"><deny send_destination="org.freedesktop.resolve1"/></policy></busconfig>
+INNER_EOF
 
 # @WEB's own search engine (#97): a private SearXNG on 127.0.0.1:8888, its own user, from root-owned files.
 sudo bash /tmp/install-searxng.sh
@@ -96,8 +187,8 @@ echo "d /run/goober-task 0750 goober-task aiuser -" | sudo tee /etc/tmpfiles.d/g
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-task.service >/dev/null
 [Unit]
 Description=Goober task runner (sandboxed @RUN and @SERVE)
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service goober-egress.service
 After=network-online.target
 Wants=network-online.target
 
@@ -143,8 +234,8 @@ sudo systemctl enable goober-task.service
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-headless.service >/dev/null
 [Unit]
 Description=Shared Headless Chrome Daemon for AI Agents
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service
 After=network.target goober-egress.service
 Wants=goober-egress.service
 
@@ -152,6 +243,8 @@ Wants=goober-egress.service
 Type=simple
 User=aiuser
 Environment="HOME=/home/aiuser"
+# Nothing the browser saw stays (#350). goober_fetch and goober_shot leave nothing here; other tools use this profile.
+ExecStartPre=/bin/rm -rf /home/aiuser/.chrome-shared
 ExecStart=/usr/bin/google-chrome-stable \
   --headless=new \
   --no-sandbox \
@@ -163,6 +256,8 @@ ExecStart=/usr/bin/google-chrome-stable \
   --proxy-bypass-list=<-loopback> \
   --disable-quic \
   --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+  --disk-cache-size=1 \
+  --media-cache-size=1 \
   --user-data-dir=/home/aiuser/.chrome-shared
 Restart=always
 RestartSec=2
@@ -183,39 +278,41 @@ sudo systemctl daemon-reload
 
 echo "==> [STEP 2/7] Installing the Orchestrator's Python Dependencies"
 # Orchestrator runtime. mcp>=2.3 is required (MCPServer API); uvicorn[standard] brings websockets for the terminals.
-sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" "mcp>=2.3,<3" pydantic
+sudo pip3 install --break-system-packages --ignore-installed --only-binary :all: --require-hashes -r "$PINS/orchestrator.txt"
 python3 -c "import fastapi, uvicorn, websockets, pydantic; from mcp.server.mcpserver import MCPServer" \
   || { echo "[!] Orchestrator Python dependencies are broken"; exit 1; }
 
 echo "==> [STEP 3/7] Installing Free AI CLIs Globally"
-# One package per npm call so a single failure doesn't skip the rest.
+# The npm ones came with step 1 (scripts/pins/package.json).
 # opencode-ai provides the `opencode` launcher; @xai-official/grok is xAI's Grok Build (published by xai-security).
 # Paid-only (optional, unused until signed in): @anthropic-ai/claude-code, @sourcegraph/amp, veniceai-cli
-for pkg in @openai/codex opencode-ai @github/copilot @kilocode/cli @xai-official/grok @anthropic-ai/claude-code @sourcegraph/amp veniceai-cli; do
-  sudo npm install -g "$pkg" || echo "[!] npm install $pkg failed"
-done
-# Mistral Vibe (Python): shared, world-readable tool dir so aiuser can run it (not root's ~/.local)
-sudo env UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv-python \
-  uv tool install --python 3.12 mistral-vibe || echo "[!] mistral-vibe install failed"
-sudo chmod -R a+rX /opt/uv-tools; [ -d /opt/uv-python ] && sudo chmod -R a+rX /opt/uv-python
-# Atlassian CLI (Rovo Dev lives under `acli rovodev`): official static Linux binary
-curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_$(dpkg --print-architecture)/acli" \
-  && sudo install -o root -g root -m 0755 /tmp/acli /usr/local/bin/acli && rm -f /tmp/acli \
-  || echo "[!] acli install failed"
-for bin in codex opencode copilot kilo grok vibe acli claude amp venice; do
+# Mistral Vibe (Python): its own world-readable environment, so aiuser can run it
+sudo uv venv --python /usr/bin/python3 /opt/goober-vibe
+sudo uv pip install --python /opt/goober-vibe/bin/python --only-binary :all: --require-hashes -r "$PINS/vibe.txt"
+sudo chmod -R a+rX /opt/goober-vibe
+sudo ln -sfn /opt/goober-vibe/bin/vibe /usr/local/bin/vibe
+# Three that come as one program each. If a publisher takes a version away the image is built without it; one with a
+# wrong checksum stops the build.
+dl=$(mktemp -d)
+# Atlassian CLI (Rovo Dev lives under `acli rovodev`)
+if pinned_file acli "$dl/acli.deb"; then
+  dpkg-deb -x "$dl/acli.deb" "$dl/acli" && sudo install -o root -g root -m 0755 "$dl/acli/usr/bin/acli" /usr/local/bin/acli
+fi
+# Antigravity CLI (agy), Google's successor to the deprecated Gemini CLI. It keeps its state in ~/.gemini/.
+if pinned_file agy "$dl/agy.tgz"; then
+  tar -xzf "$dl/agy.tgz" -C "$dl" antigravity && sudo install -o root -g root -m 0755 "$dl/antigravity" /usr/local/bin/agy
+fi
+# Kiro CLI (ex Amazon Q Developer)
+if pinned_file kiro-cli "$dl/kiro.zip"; then
+  unzip -q "$dl/kiro.zip" -d "$dl" && sudo install -o root -g root -m 0755 "$dl/kirocli/bin/kiro-cli" /usr/local/bin/kiro-cli
+fi
+rm -rf "$dl"
+for bin in codex opencode copilot kilo grok vibe acli claude amp venice agy kiro-cli; do
   command -v "$bin" >/dev/null || echo "[!] MISSING CLI: $bin"
 done
 
-# Antigravity CLI (agy), Google's successor to the deprecated Gemini CLI. Installed as aiuser into
-# ~/.local/bin (already on the orchestrator's PATH) so its background self-updater can write to it.
-# The installer verifies the binary's sha512 against Google's manifest. agy keeps its state in ~/.gemini/.
-sudo -u aiuser -H bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' || echo "[!] agy install failed"
-# Kiro CLI (ex Amazon Q Developer): self-updating, installs per-user into ~/.local/bin
-sudo -u aiuser -H bash -c 'curl -fsSL https://cli.kiro.dev/install | bash' || echo "[!] kiro-cli install failed"
-for bin in agy kiro-cli; do sudo -u aiuser -H test -x "/home/aiuser/.local/bin/$bin" || echo "[!] MISSING CLI: $bin"; done
-
 echo "==> [STEP 4/7] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
-mkdir -p /home/aiuser/workspace /home/aiuser/.chrome-shared
+mkdir -p /home/aiuser/workspace
 
 cat << 'INNER_EOF' | sudo tee /usr/local/bin/shared-browser >/dev/null
 #!/usr/bin/env node
@@ -257,8 +354,11 @@ sudo chmod +x /usr/local/bin/shared-browser
 # Pre-register chrome-devtools-mcp (connected to shared 127.0.0.1:9222 Chrome) for all AI CLIs
 mkdir -p /home/aiuser/.codex /home/aiuser/.config/opencode
 
+# Kiro CLI has no switch in its environment for this (orchestrator/agents.py: NO_UPDATES has the others)
+sudo -u aiuser -H kiro-cli settings app.disableAutoupdates true || echo "[!] kiro-cli setting failed"
+
 # agy (DERP) manages its own MCP config (~/.gemini/config/mcp_config.json)
-sudo -u aiuser -H /home/aiuser/.local/bin/agy mcp add chrome -- chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 \
+sudo -u aiuser -H agy mcp add chrome -- chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 \
   || echo "[!] agy mcp add chrome failed"
 
 cat << 'INNER_EOF' > /home/aiuser/.codex/config.toml
@@ -291,8 +391,8 @@ echo "==> [STEP 5/7] Creating Systemd Service for In-VM Orchestrator"
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/ai-orchestrator.service >/dev/null
 [Unit]
 Description=Goober Multi-AI Swarm Orchestrator
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service goober-egress.service
 After=network-online.target mnt-orchestrator.mount chrome-headless.service
 Wants=network-online.target chrome-headless.service
 
@@ -305,6 +405,9 @@ Environment="HOME=/home/aiuser"
 Environment="PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true"
 Environment="PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable"
 Environment="CHROME_DEBUG_URL=http://127.0.0.1:9222"
+Environment="HTTP_PROXY=http://127.0.0.1:5767" "HTTPS_PROXY=http://127.0.0.1:5767"
+Environment="http_proxy=http://127.0.0.1:5767" "https_proxy=http://127.0.0.1:5767"
+Environment="NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1" "NODE_USE_ENV_PROXY=1"
 # 9p mounts don't deliver inotify events for host-side edits: poll so --reload sees them.
 # Tests are excluded: adding or editing one on the host must not restart the swarm mid-task.
 Environment="WATCHFILES_FORCE_POLLING=true"
@@ -332,12 +435,15 @@ echo "==> [STEP 6/7] Installing the Gooberverse Link"
 # from the internet, so it runs as its own user (#35), locked down: no new privileges, read-only system, writes only its
 # own state folder (the swarm's identity key). It reaches the orchestrator only through /run/goober/link.sock, where the
 # orchestrator accepts nothing but this user's UID (SO_PEERCRED): a Goober can't pose as the daemon.
-if sudo curl -fsSL -o /usr/local/bin/goober-link \
-     "https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-$(uname -m)"; then
-  sudo chmod 755 /usr/local/bin/goober-link
+# It has to match SHA256SUMS, which the release workflow writes next to it (#353); if it doesn't, the build stops.
+LINK_URL="https://github.com/goober-swarm/goober-swarm/releases/latest/download"
+if curl -fsSL --retry 3 -o /tmp/SHA256SUMS "$LINK_URL/SHA256SUMS" && curl -fsSL --retry 3 -o /tmp/goober-link "$LINK_URL/goober-link-$(uname -m)"; then
+  matches /tmp/goober-link sha256 "$(awk -v f="goober-link-$(uname -m)" '$2 == f {print $1}' /tmp/SHA256SUMS)"
+  sudo install -o root -g root -m 0755 /tmp/goober-link /usr/local/bin/goober-link
 else
   echo "    (goober-link not downloaded: the Gooberverse stays off until it's installed)"
 fi
+rm -f /tmp/SHA256SUMS /tmp/goober-link
 sudo useradd --system --no-create-home --home-dir /var/lib/goober-link --shell /usr/sbin/nologin goober-link
 # The socket's directory: the orchestrator (aiuser) creates the socket, the daemon's group may enter, nobody else.
 echo "d /run/goober 0750 aiuser goober-link -" | sudo tee /etc/tmpfiles.d/goober.conf >/dev/null

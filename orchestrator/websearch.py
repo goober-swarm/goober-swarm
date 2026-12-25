@@ -76,8 +76,10 @@ def _http_get(url: str) -> Tuple[int, str]:
 
 class WebSearch:
     def __init__(self, get: Callable[[str], Tuple[int, str]] = _http_get, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, searxng_url: str = ""):
+                 sleep: Callable[[float], None] = time.sleep, searxng_url: str = "",
+                 safe: Callable[[], bool] = lambda: True):
         self.get, self.clock, self.sleep = get, clock, sleep
+        self.safe = safe       # leave explicit results out? (the person's setting, #350)
         self.lock = threading.Lock()
         self.last = -MIN_GAP
         self.blocked_until = 0.0
@@ -90,16 +92,19 @@ class WebSearch:
         parsed = urllib.parse.urlparse(url)
         self.searxng_url = url if parsed.scheme in ("http", "https") and parsed.hostname else ""
 
+    def _key(self, q: str) -> str: return f"{self.safe()} {q.lower()}"
+
     def _cache_results(self, q: str, results: List[dict], backend: str = "DuckDuckGo") -> str:
         text = format_results(q, results, backend)
-        self.cache[q.lower()] = (self.clock(), text)
+        self.cache[self._key(q)] = (self.clock(), text)
         if len(self.cache) > 200: self.cache.pop(next(iter(self.cache)))
         return text
 
     def _searxng(self, q: str) -> Tuple[List[dict], str, str]:
         """(results, engines that answered, error). The swarm's own SearXNG runs in the VM on loopback, so it needs no
         pacing of ours; it spreads each query over several engines and drops the ones that refuse."""
-        url = self.searxng_url + "/search?" + urllib.parse.urlencode({"q": q, "format": "json"})
+        url = self.searxng_url + "/search?" + urllib.parse.urlencode({"q": q, "format": "json",
+                                                                         "safesearch": 2 if self.safe() else 0})
         try:
             status, body = self.get(url)
             if status != 200: return [], "", f"HTTP {status}"
@@ -130,7 +135,7 @@ class WebSearch:
         if (wait := self.last + MIN_GAP - now) > 0: self.sleep(wait)
         self.last = self.clock()
         try:
-            status, page = self.get(DDG_URL + "?" + urllib.parse.urlencode({"q": q}))
+            status, page = self.get(DDG_URL + "?" + urllib.parse.urlencode({"q": q, "kp": 1 if self.safe() else -2}))
         except Exception as e:   # network down, timeout, HTTP error
             return [], f"search failed: {type(e).__name__}: {str(e)[:200]}"
         results, blocked = parse_ddg(page)
@@ -146,7 +151,7 @@ class WebSearch:
         q = " ".join((query or "").split())[:MAX_QUERY]
         if not q: return "[WEB ERROR] give a query: @WEB:python unittest mock"
         with self.lock:
-            if (hit := self.cache.get(q.lower())) and self.clock() - hit[0] < CACHE_TTL: return hit[1]
+            if (hit := self.cache.get(self._key(q))) and self.clock() - hit[0] < CACHE_TTL: return hit[1]
             errors = []
             if self.searxng_url:
                 results, engines, err = self._searxng(q)

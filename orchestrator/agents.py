@@ -61,6 +61,7 @@ DEVICE_CODE_RE = re.compile(r"(?i)(?:code|kode)[^A-Za-z0-9\n]{1,20}([A-Z0-9]{4}-
 ENV_FILE = Path.home() / ".config" / "goober" / ".env"
 SESSIONS_FILE = Path.home() / ".config" / "goober" / "sessions.json"
 COOLDOWNS_FILE = Path.home() / ".config" / "goober" / "cooldowns.json"   # name -> until: survives restarts  # persistent conversation ids per agent
+SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|_HEADERS$")
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login required", "unauthorized", "401",
@@ -127,6 +128,7 @@ class AgentConfig:
     tier_note: str = ""
     # --- registry identity (issue #7): who this Goober is, and what its turns run on. The registry
     # (registry.py) owns provider/runtime records and cost classification; these ids point into it.
+    own_tools: str = ""         # why this CLI may still act by itself, shown in the app ("": its own tools are off, #351)
     runtime_id: str = ""        # RuntimeRecord id; defaults to cmd[0] when empty
     provider_id: str = ""       # ProviderRecord id: the service that owns auth, quotas and pricing
     role: str = ""              # specialist role (registry.ROLE_CATALOG): sage, scout, quill, ...
@@ -186,7 +188,8 @@ def ensure_slim_agent():
         goober = {"description": "A Goober in Goober Swarm (works through the swarm's goober tools)", "mode": "primary",
                   # deny (the model is told no) rather than ask: an ask in a headless run is auto-rejected and ends
                   # the turn with an error; doom_loop asks when a model retries a refused tool
-                  "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "external_directory": "deny",
+                  "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "websearch": "deny",
+                                 "codesearch": "deny", "external_directory": "deny",
                                  "doom_loop": "deny"},
                   "prompt": want["prompt"]}
         _ensure_kilo_agent(goober)
@@ -250,13 +253,60 @@ def oc(name, provider, talents, model, **kw):
 
 
 AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
+# Goobers act only through the swarm's tools, so the run setting, the proxy's rules and the log cover what they do (#351). Each CLI
+# below is started with its own tools off, in the way it documents. Reading stays on where a CLI needs it to look at a
+# screenshot, but not in the folders with logins.
+CLI_DIR = Path.home() / ".config" / "goober" / "cli"       # settings files we write for CLIs that take one
+LOGIN_DIRS = [".config", ".local/share", ".ssh", ".codex", ".claude", ".gemini", ".grok", ".copilot", ".kiro", ".rovodev", ".amp",
+              ".vibe", ".venice", ".aws", ".gnupg"]
+# The CLIs are pinned in the image (scripts/pins, #353) and owned by root. These stop them from trying to update themselves.
+# Codex and Rovo Dev only say that there is a newer version. Kiro has a setting, which scripts/provision.sh writes.
+NO_UPDATES = {"DISABLE_AUTOUPDATER": "1", "COPILOT_AUTO_UPDATE": "false", "GROK_DISABLE_AUTOUPDATER": "1", "AMP_SKIP_UPDATE_CHECK": "1",
+              "AGY_CLI_DISABLE_AUTO_UPDATE": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "KILO_DISABLE_AUTOUPDATE": "1",
+              "NO_UPDATE_NOTIFIER": "1"}
+UNCHECKED = ("Its own tools are told to stay off, but we couldn't check that it obeys: that takes an account. The VM's sites "
+             "list and connection log cover it either way.")
+AGY_SETTINGS = json.dumps({"permissions": {"deny": [
+    "command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)",
+    *(f"read_file({Path.home() / d})" for d in LOGIN_DIRS)]}})
+AGY_STREAM = ["agy", "--settings", AGY_SETTINGS, *AGY_STREAM[1:]]
+READ_DENY = [f"Read(~/{d}/**)" for d in LOGIN_DIRS]
 # Codex's own shell is turned off: in `codex exec` it runs in a read-only sandbox, so a Goober that used it instead of
 # the @ tags got "read-only filesystem" errors and blocked (task-1797017927608). approval_policy=never stops the
 # "this thread asks a human for approval" banner a non-interactive run can't answer.
 CODEX_EXEC = ["codex", "exec", "--skip-git-repo-check", "--disable", "shell_tool", "--disable", "unified_exec",
-              "-c", "approval_policy=never"]
+              "-c", "approval_policy=never", "-c", 'web_search="disabled"', "-c", "features.apps=false",
+              "-c", "features.browser_use=false", "-c", "features.computer_use=false"]
+ROVO_CONFIG = """# Written by Goober Swarm: Rovo Dev works through the swarm's tools, not its own (#351).
+toolPermissions:
+  default: deny
+  bash:
+    default: deny
+    commands: []
+""" + "".join(f"  {t}: deny\n" for t in ("create_file", "delete_file", "move_file", "find_and_replace_code", "open_files",
+    "expand_code_chunks", "expand_folder", "grep", "createTechnicalPlan", "createJiraIssue", "updateJiraIssue", "getJiraIssue",
+    "createConfluencePage", "updateConfluencePage", "getConfluencePage"))
+CLI_FILES = {
+    CLI_DIR / "amp.json": json.dumps({"amp.tools.disable": ["builtin:*"], "amp.mcpPermissions": [
+        {"matches": {"command": "*"}, "action": "reject"}, {"matches": {"url": "*"}, "action": "reject"}]}, indent=2) + "\n",
+    CLI_DIR / "rovodev.yml": ROVO_CONFIG,
+    Path.home() / ".kiro" / "agents" / "goober.json": json.dumps({
+        "name": "goober", "description": "A Goober in Goober Swarm: works through the swarm's tools", "tools": [],
+        "allowedTools": [], "mcpServers": {}, "includeMcpJson": False}, indent=2) + "\n"}
+
+
+def ensure_cli_files():
+    for path, text in CLI_FILES.items():
+        try:
+            if path.exists() and path.read_text() == text: continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        except OSError as e: print(f"cli settings {path}: {e}")
+
+
 ROSTER = [
-    AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
+    AgentConfig("DERP", "Antigravity CLI", ["agy", "--settings", AGY_SETTINGS, "-p", "{prompt}"], ["agy"],
+                "Whole-repo reasoning & architecture", own_tools=UNCHECKED,
                 session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60, runtime_id="agy",
                 provider_id="google-antigravity", role="sage",
                 tier="free tier", tier_note="Google account, Antigravity's free quota",
@@ -404,32 +454,37 @@ ROSTER = [
                           "(Pro/Team monthly allowance or prepaid credits). Mistral may use input and output for training unless you "
                           "opt out, so don't send secrets to BLORP: "
                           "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models"),
-    AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
+    AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}", "--tools", "read_file", "--disallowed-tools", "search_tool,use_tool",
+                                                     "--disable-web-search", "--no-subagents", "--no-memory",
+                                                     *(x for d in READ_DENY for x in ("--deny", d))], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
                 runtime_id="grok", provider_id="xai", role="sage",
                 key_env="XAI_API_KEY",
                 tier="free tier", tier_note="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more",
                 auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
-    AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
-                "Jira/Confluence-aware development", tier="free tier", runtime_id="acli",
+    AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "--config-file",
+                                                    str(CLI_DIR / "rovodev.yml"), "{prompt}"], ["acli", "rovodev", "auth", "login"],
+                "Jira/Confluence-aware development", own_tools=UNCHECKED, tier="free tier", runtime_id="acli",
                 provider_id="atlassian-rovo", role="relay",
                 tier_note="Rovo Dev credits on your Atlassian site",
                 auth_hint="Create a Rovo Dev scoped API token at https://go.atlassian.com/rovo-dev-api-token, then "
                           "click Auth and enter your Atlassian email + that token. Your site needs Rovo Dev activated."),
-    AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
-                ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development",
+    AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "--agent", "goober",
+                                                                 "--trust-tools=", "{prompt}"],
+                ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development", own_tools=UNCHECKED,
                 runtime_id="kiro-cli", provider_id="kiro", role="relay",
                 tier="free tier", tier_note="Kiro Free: 50 credits a month (AWS Builder ID)",
                 auth_hint="Device-code flow with AWS Builder ID (free)."),
     # --- Paid only: no free tier. Only used once you sign in, and by default only when no free Goober fits ---
-    AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}"], ["claude", "auth", "login"],
+    AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}", "--tools", "Read", "--strict-mcp-config",
+                                               "--setting-sources", "user", "--disallowedTools", *READ_DENY], ["claude", "auth", "login"],
                 "Careful multi-file engineering & code review", tui_cmd=["claude"], max_turns=30,
                 runtime_id="claude", provider_id="anthropic", role="forge",
                 tier="paid", tier_note="Claude Pro/Max subscription or Anthropic API credits; not on Claude Free",
                 key_env="ANTHROPIC_API_KEY",
                 auth_hint="Click Auth, open the link, sign in with a Claude Pro or Max account and paste the code it "
                           "shows back here. Or save ANTHROPIC_API_KEY (pay per token)."),
-    AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "-x", "{prompt}"], ["amp", "login"],
-                "Agentic coding with frontier models", tui_cmd=["amp"], runtime_id="amp",
+    AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "--settings-file", str(CLI_DIR / "amp.json"), "-x", "{prompt}"], ["amp", "login"],
+                "Agentic coding with frontier models", own_tools=UNCHECKED, tui_cmd=["amp"], runtime_id="amp",
                 provider_id="sourcegraph-amp", role="forge",
                 tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
                 key_env="AMP_API_KEY",
@@ -561,7 +616,7 @@ class AgentState:
             "last_url": self.last_url, "last_code": self.last_code, "auth_hint": self.config.auth_hint,
             "has_tui": bool(self.config.tui_cmd), "conversation_id": self.conversation_id,
             "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
-            "tier": self.config.tier, "tier_note": self.config.tier_note,
+            "own_tools": self.config.own_tools, "tier": self.config.tier, "tier_note": self.config.tier_note,
             "key_env": self.config.api_key_env, "key_only": self.config.key_only,
             "account_env": self.config.account_env,
             "signin_optional": self.config.provider_id == "opencode-pool",   # OpenCode's keyless free pool
@@ -803,7 +858,7 @@ class AgentManager:
         self.live_models: set = set()
         self._models_at = 0.0
         self._migrate_env()
-        ensure_slim_agent()
+        ensure_slim_agent(); ensure_cli_files()
         saved = db.load_agents()
         self.agents: Dict[str, AgentState] = {}
         for c in ROSTER + self.dynamic_roster:
@@ -858,7 +913,7 @@ class AgentManager:
         cmd = list(a.config.session_cmd)
         if a.conversation_id: cmd[1:1] = [a.config.resume_flag, a.conversation_id]
         p = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                 stderr=asyncio.subprocess.PIPE, cwd=cwd, env=self._load_env(),
+                                                 stderr=asyncio.subprocess.PIPE, cwd=cwd, env=self._load_env(a),
                                                  start_new_session=True, limit=64 * 1024 * 1024)
         a.session = StreamSession(a, p, cwd, lambda cid: self._save_conversation(a, cid))
         return a.session
@@ -899,7 +954,7 @@ class AgentManager:
         cmd.append(prompt)
         cmd += self._image_args(a, images)   # after the prompt: -f takes several values
         p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                                                 cwd=cwd, env={**self._load_env(), **(getattr(a, "turn_env", None) or {})},
+                                                 cwd=cwd, env={**self._load_env(a), **(getattr(a, "turn_env", None) or {})},
                                                  start_new_session=True, limit=64 * 1024 * 1024)
         a.proc = p
         texts: List[str] = []
@@ -1025,18 +1080,29 @@ class AgentManager:
         return env
 
     def _opencode_env(self, a: AgentState) -> dict:
-        env = {**self._load_env(), **(getattr(a, "turn_env", None) or {})}
-        if not env.get("GOOGLE_GENERATIVE_AI_API_KEY") and env.get("GEMINI_API_KEY"):
-            env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
-        return env
+        return {**self._load_env(a), **(getattr(a, "turn_env", None) or {})}
 
-    def _load_env(self, interactive: bool = False) -> dict:
+    @staticmethod
+    def own_keys(c: AgentConfig, env: Dict[str, str]) -> Dict[str, str]:
+        """`env` without other providers' keys (#351): a CLI that is tricked can't hand out what it never had."""
+        mine = {c.requires_env, c.key_env, c.account_env}
+        if "GEMINI_API_KEY" in mine: mine.add("GOOGLE_GENERATIVE_AI_API_KEY")
+        names = {c.cmd[0], c.runtime_id, c.provider_id}
+        prefixes = tuple({re.split(r"[^a-z0-9]", n)[0].upper() + "_" for n in names if n} | ({"GH_"} if "copilot" in names else set()))
+        others = {k for o in ROSTER for k in (o.requires_env, o.key_env, o.account_env)}
+        others = (others | {"GOOGLE_GENERATIVE_AI_API_KEY"}) - mine
+        return {k: v for k, v in env.items() if k in mine or
+                not (k in others or SECRET_ENV_RE.search(k) and not k.startswith(prefixes))}
+
+    def _load_env(self, a: Optional[AgentState] = None, interactive: bool = False) -> dict:
+        """The environment for `a`'s CLI, or for the orchestrator's own questions (which models are there)."""
         local_bin = str(Path.home() / ".local" / "bin")
         path = os.environ.get("PATH", "")
         env = {**os.environ, **self.read_env_file(),
-               "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1"}
+               "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1", **NO_UPDATES}
         if not env.get("GOOGLE_GENERATIVE_AI_API_KEY") and env.get("GEMINI_API_KEY"):
             env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
+        if a: env = self.own_keys(a.config, env)
         if interactive:
             env.update({"NO_BROWSER": "true", "BROWSER": "echo"})  # print OAuth URLs instead of trying to open a browser
         return env
@@ -1155,7 +1221,7 @@ class AgentManager:
         return self.live_models
 
     def command_for(self, a: AgentState, prompt: str, images=()) -> Tuple[List[str], dict]:
-        env = {**self._load_env(), **(getattr(a, "turn_env", None) or {})}
+        env = {**self._load_env(a), **(getattr(a, "turn_env", None) or {})}
         template = a.config.cmd
         model = self.model_for(a)
         cmd = [part.replace("{prompt}", prompt).replace("{model}", model) for part in template]
@@ -1393,7 +1459,7 @@ class AgentManager:
         a.note(f"=== [INTERACTIVE {mode.upper()}: {' '.join(cmd)}] ===")
         if mode == "auth" and a.config.auth_hint: a.note(f"Hint: {a.config.auth_hint}", "90")
         try:
-            p, mfd = await self._spawn(a, cmd, self._load_env(interactive=True), self.ws_dir)
+            p, mfd = await self._spawn(a, cmd, self._load_env(a, interactive=True), self.ws_dir)
         except Exception as e:
             a.status, a.interactive = "ERROR", False
             a.note(f"[ERR] {e}", "31")

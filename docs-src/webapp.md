@@ -57,6 +57,8 @@ In review reviewed — limits, preflight checks and recent events, see
 - **Review before done**: a second Goober reviews changed files before a task finishes ([details](concepts.html#review)).
 - **Running commands**: off / ask me / allow everything, plus the **always allowed** list; type a pattern and
   press Add, × removes one ([details](concepts.html#running)).
+- **Sites the VM may reach**, **Sites the browser may reach**, **Your sites**, **Refuse known bad sites** and **Connections**: what the swarm may connect to, and
+  the log of what it did ([details](security.html)).
 - **Paid Goobers**: only when no free Goober fits (default), like any other, or never ([details](goobers.html#cost)).
 - **📱 Open it from anywhere**: **Connect Tailscale** puts the VM on your own tailnet and shows the swarm's address
   there ([details](configuration.html#tailscale)).
@@ -134,7 +136,8 @@ caption. The lead gets it; Goobers that can see get the image itself.
 - **❓ asks you**: a Goober needs something only you know. Your next message in the task goes to it.
 - **wants to run**: a command waiting for your OK ([running commands](concepts.html#running)). **✓ Allow once**,
   **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
-  says "and let it reach example.com", you also allow that [site](concepts.html#sandbox): once, or always.
+  says "and let it reach example.com", you also allow that [site](concepts.html#sandbox): once, or always. When it says what the task read, see
+  [after reading a stranger's text](security.html#reading).
 
 ### Messaging {#messaging}
 

@@ -1,0 +1,54 @@
+name: pins
+# What the VM downloads is pinned in scripts/pins (#353). Every week this proposes newer versions as a pull request, and
+# starts the checks on it (a pull request made by a workflow doesn't start them by itself).
+on:
+  schedule: [{cron: "17 5 * * 1"}]
+  workflow_dispatch:
+  pull_request:
+    paths: ["scripts/pins/**", ".github/workflows/pins.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every pinned file is there and matches its checksum
+        run: python3 scripts/pins/update.py --check
+      - name: The AppImage builds with the pinned tool
+        run: scripts/build_appimage.sh test && ./dist/GooberSwarm-x86_64.AppImage --appimage-extract >/dev/null && test -f squashfs-root/usr/share/goober-swarm/vm.sh
+  update:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions: {contents: write, pull-requests: write, actions: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          pip install --only-binary :all: --require-hashes -r scripts/pins/uv.txt
+          python3 scripts/pins/update.py
+      - name: Propose it
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          git diff --quiet -- scripts/pins && { echo "Nothing newer."; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C pins/update
+          git commit -qam "Newer versions of what the VM downloads"
+          git push -qf origin pins/update
+          {
+            echo "Made by the \`pins\` workflow (\`scripts/pins/update.py\`). It leaves out npm and Python versions younger than three days."
+            echo; echo '```diff'
+            git diff -U0 HEAD~ -- scripts/pins/package.json scripts/pins/pins.json | grep -E '^[+-] .*("version"|"rust"|: "[0-9])' || true
+            echo '```'; echo
+            echo "Merge it when the \`platforms\` checks on this branch are green. The next \`./vm.sh rebuild\` installs it."
+          } > "$RUNNER_TEMP/body.md"
+          gh pr view pins/update --json state -q .state 2>/dev/null | grep -q OPEN \
+            && gh pr edit pins/update --body-file "$RUNNER_TEMP/body.md" \
+            || gh pr create --title "Newer versions of what the VM downloads" --body-file "$RUNNER_TEMP/body.md" --head pins/update --base main
+          gh workflow run platforms.yml --ref pins/update
+          gh workflow run tests.yml --ref pins/update

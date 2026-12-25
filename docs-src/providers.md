@@ -418,7 +418,7 @@ For each connection the proxy resolves the name once, refuses it if any answer i
 (private, link-local, CGNAT/tailnet, multicast, reserved, the QEMU host `10.0.2.2`, IPv4-mapped, NAT64, 6to4 and
 Teredo forms), then dials exactly the address it checked. Chrome never resolves names itself, so DNS rebinding has
 nothing to swap. Local dev servers stay reachable on loopback ports 1024 and up, except the orchestrator (5700), MCP
-(5762), the proxy (5763), the `goober_web` tool's SearXNG (8888) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `goober_shot`'s
+(5762), the proxy (5763 to 5768), the `goober_web` tool's SearXNG (8888) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `goober_shot`'s
 failed requests. If the proxy is down, Chrome reaches nothing.
 
 Checked: the unit suite (`test_egress.py`: address policy, CONNECT and plain HTTP, rebinding, mixed answers,
@@ -426,8 +426,8 @@ malformed requests) and a real Chromium run against a page that tries private, m
 and WebSocket targets: all refused at the proxy, none reached directly.
 
 Known limits: any page may reach loopback dev servers on allowed ports (and other local services on high ports, such
-as a CLI's login callback while it runs). Since #36 the Goobers (`aiuser`) have no sudo and can't stop or change the
-proxy. `goober_run` commands (curl, pip, CLIs) don't go through it: that is #33.
+as a CLI's login callback while it runs). Since #347 everything else the Goobers run goes through the same proxy, with a list of
+allowed sites: see [What the swarm may connect to](security.html).
 
 Check it in the VM after `./vm.sh rebuild` (`./vm.sh ssh`):
 

@@ -4,6 +4,7 @@ on:
     paths: ["orchestrator/**", "link/**", "vm.sh", "packer/**", "scripts/**", ".github/workflows/tests.yml"]
   pull_request:
     paths: ["orchestrator/**", "link/**", "vm.sh", "packer/**", "scripts/**", ".github/workflows/tests.yml"]
+  workflow_dispatch:   # the pins workflow starts it on its pull request
 permissions:
   contents: read
 jobs:

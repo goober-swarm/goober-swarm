@@ -9,10 +9,12 @@ import asyncio, ipaddress, json, os, re, shutil, socket, time
 from pathlib import Path
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
+import egress
 
 HERE = Path(__file__).resolve().parent
 SHOT_TIMEOUT = 90
-BLOCKED_PORTS = {5700, 5762, 5763, 5764, 9222, 9223}   # the orchestrator UI/MCP, the egress proxy and Chrome's debug port
+FETCH_LIMIT = 25_000_000   # bytes one @FETCH may load
+BLOCKED_PORTS = {5700, 5762, 5763, 5764, 5765, 5766, 5767, 5768, 9222, 9223}   # the orchestrator UI/MCP, the egress proxy and Chrome's debug port
 STEP_VERBS = {"click", "hover", "type", "press", "scroll", "wait", "mouse", "shot", "record",
               "waitfor", "waittext", "idle", "tab"}
 SIZE_RE = re.compile(r"^(\d{2,4})x(\d{2,4})$")
@@ -54,6 +56,9 @@ def check_url(url: str, allow_remote: bool) -> Optional[str]:
     if _local_host(host):
         return f"port {port} is off limits" if (port or (443 if u.scheme == "https" else 80)) in BLOCKED_PORTS else None
     if not allow_remote: return "@SHOT takes workspace files or local dev servers (http://localhost:PORT); use @FETCH for the web"
+    if os.path.exists(egress.CONTROL):   # the proxy looks the name up and refuses private addresses; nobody else may (#347)
+        try: return None if ipaddress.ip_address(host).is_global else "non-public addresses are off limits"
+        except ValueError: return None if egress.parse_host_port(host, 443) and "." in host else f"cannot resolve {host}"
     try:  # reject every special-use, reserved, private, and otherwise non-global destination
         infos = socket.getaddrinfo(host, port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
         if not infos: return f"cannot resolve {host}"
@@ -168,7 +173,10 @@ async def _node(spec: dict) -> dict:
     try:
         out, err = await asyncio.wait_for(p.communicate(), SHOT_TIMEOUT)
     except asyncio.TimeoutError:
-        p.kill(); return {"error": f"browser timed out after {SHOT_TIMEOUT}s"}
+        p.terminate()                     # it closes its browser context first
+        try: await asyncio.wait_for(p.wait(), 5)
+        except asyncio.TimeoutError: p.kill()
+        return {"error": f"browser timed out after {SHOT_TIMEOUT}s"}
     try: return json.loads(out.decode().strip().splitlines()[-1])
     except (ValueError, IndexError): return {"error": (err.decode() or "no output from shot.js")[-300:]}
 
@@ -183,7 +191,7 @@ async def shoot(url: str, out_prefix: Path, size=(1280, 800), steps=(), full=Fal
 
 
 async def fetch(url: str) -> dict:
-    return await _node({"url": url, "mode": "fetch", "settle": 900, "allow_remote": True})
+    return await _node({"url": url, "mode": "fetch", "settle": 900, "byte_limit": FETCH_LIMIT, "allow_remote": True})
 
 
 def digest_of(res: dict) -> dict:

@@ -19,6 +19,7 @@ from typing import Callable, List, Optional, Tuple
 
 import selfdev
 import project_board
+import webguard
 
 WRITERS = ("admin", "maintain", "write")
 # Defaults for the bridge settings (#238): any repository, Project board, labels and columns can be configured.
@@ -325,9 +326,12 @@ class IssueBridge:
         for e in events:
             if isinstance(e, dict) and e.get("event") == "labeled" and (e.get("label") or {}).get("name") == self.ready_label:
                 who = (e.get("actor") or {}).get("login", "")
+        return await self._can_write(who, r)
+
+    async def _can_write(self, who: str, repo: str) -> bool:
         if not who: return False
-        ok, perm = await self._api("GET", f"repos/{r}/collaborators/{who}/permission")
-        return ok and isinstance(perm, dict) and perm.get("permission") in WRITERS
+        ok, perm = await self._api("GET", f"repos/{repo}/collaborators/{who}/permission")
+        return bool(ok and isinstance(perm, dict) and perm.get("permission") in WRITERS)
 
     # ------------------------------------------------------------ the loop body
     async def tick(self) -> str:
@@ -500,9 +504,11 @@ class IssueBridge:
                     f"Report concrete findings with file/line or source URL, or say it looks right.")
         else:
             goal = self._goal(issue, owner_label=owner_label, repo=repo)
+        # a writer picked the issue, but somebody else may have written it (#352)
+        read = {} if await self._can_write((issue.get("user") or {}).get("login", ""), repo) else {"untrusted": [webguard.ISSUE]}
         try:
             tid = await self.swarm.submit_task(goal, free_only=True, source=f"{'review' if kind == 'review' else 'issue'} #{n}",
-                                               limits={"turns": 80}, repo=repo)   # one issue = a small change (#117)
+                                               limits={"turns": 80}, repo=repo, **read)   # one issue = a small change (#117)
         except Exception:
             if project_mode:
                 await self._relabel(n, [self.progress_label],

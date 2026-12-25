@@ -139,7 +139,7 @@ class OtherCLIsTests(unittest.TestCase):
         for name in ("KILO_CONFIG", "OC_CONFIG"):
             p = mock.patch.object(A, name, Path(self.tmp.name) / f"{name}.json"); p.start(); self.addCleanup(p.stop)
         self.am = A.AgentManager.__new__(A.AgentManager)
-        self.am._load_env = lambda: {"PATH": "/usr/bin"}
+        self.am._load_env = lambda *a, **k: {"PATH": "/usr/bin"}
         self.am.model_for = lambda a: a.config.model or "m"
 
     def cmd(self, name, token="tok123"):

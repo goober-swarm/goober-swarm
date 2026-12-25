@@ -33,6 +33,7 @@ import asyncio, difflib, hashlib, json, os, random, re, secrets, shutil, subproc
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import webguard
 from link_socket import LineConnection
 
 from git_fs import WorkspaceManager
@@ -797,7 +798,7 @@ class Verse:
 
     async def _work_on(self, req: str, goal: str) -> str:
         h = self.s["help"][req]
-        tid = h["tid"] = await self.swarm.submit_task(goal, None, kind="help", root=h["folder"], verse_req=req, verse_from=self._fname(h["from"]))
+        tid = h["tid"] = await self.swarm.submit_task(goal, None, kind="help", root=h["folder"], untrusted=[webguard.SWARM], verse_req=req, verse_from=self._fname(h["from"]))
         await self._deliver(h["from"], {"t": "help_status", "req": req, "round": h.get("round", 0), "status": "working"}, self._event(h, "working"), h["room"])
         return f"Accepted: your swarm is on it (task {tid})."
 

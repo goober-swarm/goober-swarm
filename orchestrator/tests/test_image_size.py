@@ -46,7 +46,7 @@ class TestImageSize(unittest.TestCase):
         os_cleanup = self.os_prov.index("sudo rm -rf /var/lib/apt/lists/*")
         self.assertGreater(os_cleanup, self.os_prov.rindex("apt-get install"))
         cleanup = self.prov.index("sudo rm -rf /var/lib/apt/lists/* /root/.npm")
-        self.assertGreater(cleanup, self.prov.rindex("npm install -g"))
+        self.assertGreater(cleanup, self.prov.rindex("npm ci"))
 
     def test_every_cli_stays_preinstalled(self):
         # #61: smaller, but no install-on-first-use. The missing-CLI check list must still be there.

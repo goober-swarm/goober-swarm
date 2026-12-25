@@ -136,6 +136,12 @@ source "qemu" "ai_base" {
 build {
   sources = ["source.qemu.ai_base"]
 
+  # Versions and checksums of everything the script below downloads (#353).
+  provisioner "file" {
+    source      = "${path.root}/../scripts/pins"
+    destination = "/tmp"
+  }
+
   # The egress proxy runs from the image, root-owned, not from the writable 9p mount (#36).
   provisioner "file" {
     source      = "${path.root}/../orchestrator/egress.py"
@@ -146,6 +152,12 @@ build {
   provisioner "file" {
     source      = "${path.root}/../scripts/goober-persist.sh"
     destination = "/tmp/goober-persist.sh"
+  }
+
+  # The firewall (#347), installed by provision.sh.
+  provisioner "file" {
+    source      = "${path.root}/../scripts/goober-firewall.sh"
+    destination = "/tmp/goober-firewall.sh"
   }
 
   # @WEB's private SearXNG (#97), installed by provision.sh.

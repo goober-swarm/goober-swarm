@@ -1,7 +1,6 @@
 """The command sandbox by default, and which sites it may reach (#349): the lists, the questions to the person, the
 commit gates, and (where bubblewrap works) real sandboxed commands."""
 import asyncio
-import functools
 import json
 import os
 import shutil
@@ -174,7 +173,7 @@ class Swarm(unittest.TestCase):
     def ask(self, sw, cmd, port=0):
         calls = []
 
-        async def run(c, tid="", sites=()):
+        async def run(c, tid="", sites=(), agent=""):
             calls.append((c, list(sites))); return f"RUN {c} -> exit 0"
         with mock.patch.object(sw, "_run", run):
             res = asyncio.run(sw._request_run("t1", "DERP", cmd, "", port))
@@ -196,7 +195,7 @@ class Swarm(unittest.TestCase):
             self.ask(sw, "[sites a.com] make")
             got = []
 
-            async def run(c, tid="", sites=()):
+            async def run(c, tid="", sites=(), agent=""):
                 got.append((c, list(sites))); return "RUN make -> exit 0"
             with mock.patch.object(sw, "_run", run): asyncio.run(sw.decide_run(next(iter(sw.pending_runs)), decision))
             self.assertEqual(got, [("make", ["a.com"])])
@@ -265,7 +264,7 @@ class RealSandbox(unittest.TestCase):
         import sandbox_cgroup
         self._t = tempfile.TemporaryDirectory(); self.addCleanup(self._t.cleanup)
         self.base = Path(self._t.name)
-        self.seen = []
+        self.seen, self.log = [], []
 
         async def resolve(host, port): self.seen.append(host); return ["93.184.216.34"]
 
@@ -274,20 +273,23 @@ class RealSandbox(unittest.TestCase):
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\npackge"); await writer.drain(); writer.close()
 
         async def opener(ip, port): return await asyncio.open_connection("127.0.0.1", self.port)
-        real_argv = R.bwrap_argv
+        real_argv, real_upstream = R.bwrap_argv, E.Upstream
 
         def argv(*a, **k):   # the image keeps sandbox_inner.py under /usr, which every sandbox sees; a checkout doesn't
             out = real_argv(*a, **k); i = out.index("--")
             return out[:i] + ["--ro-bind", str(R.INNER), str(R.INNER)] + out[i:]
         for p in (mock.patch.object(R, "bwrap_argv", argv), mock.patch.object(R, "STATE", self.base / "state"), mock.patch.object(R, "CGROUP_ROOT", "x"),
                   mock.patch.object(sandbox_cgroup, "SandboxCgroup", FakeCgroup),
-                  mock.patch.object(E, "Egress", functools.partial(E.Egress, resolve=resolve, opener=opener))):
+                  mock.patch.object(E, "Upstream", lambda *a: real_upstream(*a, port=self.vm_proxy))):
             p.start(); self.addCleanup(p.stop)
         sock, up = str(self.base / "r.sock"), threading.Event()
         self.loop = asyncio.new_event_loop()
 
         async def start():
             self.port = (await asyncio.start_server(web, "127.0.0.1", 0)).sockets[0].getsockname()[1]
+            vm = E.Egress(resolve, opener, lambda p: False)       # the VM's own proxy, which looks names up
+            vm.kind, vm.log = "command", self.log.append
+            self.vm_proxy = (await vm.serve(port=0)).sockets[0].getsockname()[1]
             await asyncio.start_unix_server(R.Runner(os.getuid()).handle, sock, limit=1 << 20)
             up.set()
 
@@ -299,7 +301,7 @@ class RealSandbox(unittest.TestCase):
         self.repo = self.base / "ws" / "r"; self.repo.mkdir(parents=True)
 
     def sh(self, cmd, sites=()):
-        return asyncio.run(S.run_command(self.client, self.base / "ws", self.repo, "t", cmd, 60, sites))
+        return asyncio.run(S.run_command(self.client, self.base / "ws", self.repo, "t", cmd, 60, sites, who="t~DERP~run"))
 
     FETCH = ("python3 -c \"import urllib.request as u; print(u.urlopen('http://{}/').read())\"")
 
@@ -309,6 +311,7 @@ class RealSandbox(unittest.TestCase):
         self.assertEqual(self.seen, [])
         out = self.sh(self.FETCH.format("pypi.org"), ["pypi.org"])
         self.assertIn("-> exit 0", out); self.assertIn("packge", out); self.assertNotIn("[NETWORK]", out)
+        self.assertEqual([(r["host"], r["who"], r["ok"]) for r in self.log], [("pypi.org", "t~DERP~run", True)])
         self.assertIn("Refused: other.org:80", self.sh(self.FETCH.format("other.org"), ["pypi.org"]))
 
     def test_no_way_around_the_proxy(self):

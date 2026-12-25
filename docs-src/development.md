@@ -26,8 +26,8 @@ Running tasks [carry on by themselves](concepts.html#restarts), but the turn tha
 save in batches while the swarm is busy.
 
 Logs: `./vm.sh ssh journalctl -u ai-orchestrator -f` (key-only; see [the VM](vm-access.html#login)).
-The egress proxy is the exception to hot reload: it runs from a root-owned copy in the image, so changing
-`egress.py` takes `./vm.sh rebuild`.
+The proxy, the firewall and the command sandbox's runner are the exception to hot reload: they run from root-owned copies in the
+image, so changing `egress.py`, `task_runner.py` or `scripts/goober-firewall.sh` takes `./vm.sh rebuild`.
 
 ## Adding a Goober {#add-goober}
 

@@ -22,7 +22,7 @@ class Fake:
     def _show_prompt(self, a, p): pass
     def model_for(self, a): return "opencode/some-free-model"
     def _image_args(self, a, images): return []
-    def _load_env(self): return dict(os.environ)
+    def _load_env(self, *a, **k): return dict(os.environ)
 
     def _save_conversation(self, a, cid):
         a.conversation_id = cid

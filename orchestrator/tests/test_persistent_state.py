@@ -52,10 +52,10 @@ class TestImage(unittest.TestCase):
         self.assertIn("Type=oneshot", unit(self.provision, "goober-persist"))
 
     def test_state_services_require_it(self):
-        for name in ("ai-orchestrator", "chrome-headless", "goober-link", "goober-task"):
+        for name in ("ai-orchestrator", "chrome-headless", "goober-link", "goober-task", "goober-egress"):
             lines = unit(self.provision, name).splitlines()
-            self.assertIn("Requires=goober-persist.service", lines, name)
-            self.assertIn("After=goober-persist.service", lines, name)
+            for key in ("Requires", "After"):
+                self.assertTrue(any(ln.startswith(f"{key}=goober-persist.service") for ln in lines), (name, key))
         # strict makes /run read-only: the runner must still be able to create its socket there
         task = unit(self.provision, "goober-task").splitlines()
         self.assertIn("ProtectSystem=strict", task)

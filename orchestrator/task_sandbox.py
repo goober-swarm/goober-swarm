@@ -345,12 +345,13 @@ def _skipped(skipped: list) -> str:
         (" …" if len(skipped) > 8 else "")
 
 
-async def run_command(client: Client, ws_root, repo, tid: str, command: str, timeout: int, sites: Iterable[str] = ()) -> str:
+async def run_command(client: Client, ws_root, repo, tid: str, command: str, timeout: int, sites: Iterable[str] = (),
+                      who: str = "") -> str:
     """@RUN in the sandbox. Returns the text the Goober sees, in the same shape as an unsandboxed run."""
     repo, sites = Path(repo), list(sites)
     try:
         key, baseline, _skipped_in = await _prepare(client, tid, repo)
-        r, _ = await client.call({"op": "run", "space": key, "command": command, "timeout": timeout, **_net(sites)},
+        r, _ = await client.call({"op": "run", "space": key, "command": command, "timeout": timeout, "who": who, **_net(sites)},
                                  timeout=timeout + 60)
         note = await _harvest(client, ws_root, repo, key, baseline, r.get("changes", []))
     except SandboxError as e:
@@ -363,12 +364,13 @@ async def run_command(client: Client, ws_root, repo, tid: str, command: str, tim
     return f"RUN {command} -> exit {code} (sandboxed)\n{BT3}\n{text}\n{BT3}{note}{_blocked(r, sites)}"
 
 
-async def serve_command(client: Client, repo, tid: str, command: str, port: int, sites: Iterable[str] = ()) -> str:
+async def serve_command(client: Client, repo, tid: str, command: str, port: int, sites: Iterable[str] = (),
+                        who: str = "") -> str:
     """@SERVE in the sandbox: the runner relays the VM's 127.0.0.1:port into it."""
     sites = list(sites)
     try:
         key, _baseline, _sk = await _prepare(client, tid, Path(repo))
-        r, _ = await client.call({"op": "serve", "space": key, "command": command, "port": port, **_net(sites)},
+        r, _ = await client.call({"op": "serve", "space": key, "command": command, "port": port, "who": who, **_net(sites)},
                                  timeout=SERVE_WAIT + 30)
     except SandboxError as e:
         return f"[SERVE ERROR] sandbox: {e}"

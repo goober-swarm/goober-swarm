@@ -245,9 +245,9 @@
   #askdlg .btns button { padding:6px 14px; font-size:12px; } #askdlg #askyes.danger { background:#da3633; border-color:var(--bad-text); }
   #keydlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:41; padding:80px 14px; }
   #keydlg.open { display:flex; } #keydlg .box { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 16px; width:100%; }
-  #setdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
-  #setdlg.open, #gitdlg.open { display:flex; }
-  #setdlg, #gitdlg, #keydlg { overflow-y:auto; }   /* a dialog taller than the screen scrolls instead of being cut off */ #setdlg .box, #gitdlg .box { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
+  #setdlg, #netdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
+  #setdlg.open, #netdlg.open, #gitdlg.open { display:flex; }
+  #setdlg, #gitdlg, #netdlg, #keydlg { overflow-y:auto; }   /* a dialog taller than the screen scrolls instead of being cut off */ #setdlg .box, #gitdlg .box, #netdlg .box { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
   .cm { position:relative; }
   .cm .cp { position:absolute; top:3px; right:4px; background:var(--surface-2); border:1px solid var(--border); color:var(--muted); font-size:11px;
             padding:0 5px; border-radius:5px; opacity:0; font-weight:normal; }
@@ -338,8 +338,8 @@
   .files a { color:var(--link); text-decoration:none; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 8px; }
   .settings { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:4px 12px; }
   .settings summary { cursor:pointer; color:var(--muted); padding:5px 0; }
-  #sandboxask { margin:10px auto 0; max-width:900px; padding:10px 14px; border:1px solid #d29922; border-radius:8px; font-size:13px; }
-  #sandboxask .btns { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  #sandboxask, #netask, #guardask, #siteask { margin:10px auto 0; max-width:900px; padding:10px 14px; border:1px solid #d29922; border-radius:8px; font-size:13px; }
+  #sandboxask .btns, #netask .btns, #guardask .btns { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
   .settings .srow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; font-size:12.5px; }
   .settings label { color:var(--muted); min-width:120px; }
   .chip { display:inline-flex; gap:4px; align-items:center; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 4px 1px 8px; font-size:11.5px; }
@@ -400,6 +400,21 @@
   <a class="q" data-doc="concepts.html#sandbox"></a>
   <div class="btns"><button class="mini" onclick="setSetting('sandbox', true)">Turn on the sandbox</button>
     <button class="mini sec" onclick="setSetting('sandbox', false)">Keep it off</button></div></div>
+
+<div id="netask" role="region" aria-label="Allow listed sites only?" hidden><b>Let the swarm connect to listed sites only?</b>
+  Now every program in the VM may reach any public site. With the list it reaches the AI providers, GitHub and the sites you add;
+  another site is refused, and asks you here. New installs start this way. Goobers can still read the web with the browser.
+  <a class="q" data-doc="security.html#sites"></a>
+  <div class="btns"><button class="mini" onclick="setSetting('net_mode', 'listed')">Listed sites only</button>
+    <button class="mini sec" onclick="setSetting('net_mode', 'open')">Keep every site open</button></div></div>
+<div id="guardask" role="region" aria-label="Ask after reading the web?" hidden><b>Ask you after a Goober has read a stranger's text?</b>
+  A web page can hold hidden instructions for the Goober that reads it. With this on, a task that has read the web, or something
+  written by people you don't know, asks you before it runs commands or puts anything on GitHub. Tasks that work while you are away
+  then wait for you. New installs start this way.
+  <a class="q" data-doc="security.html#reading"></a>
+  <div class="btns"><button class="mini" onclick="setSetting('web_guard', true)">Ask me</button>
+    <button class="mini sec" onclick="setSetting('web_guard', false)">Don't ask</button></div></div>
+<div id="siteask" role="region" aria-label="Sites the swarm wants to reach" aria-live="polite" hidden></div>
 
 <div class="pane" id="pane-tasks"><div class="wrap"><h2 class="sr">Tasks</h2>
   <div class="newtask">
@@ -624,6 +639,13 @@
   <div class="row"><input id="gmsg" aria-label="Commit message" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button></div>
   <div id="gout" style="font-size:11px;color:#8b949e;white-space:pre-wrap;max-height:120px;overflow:auto"></div>
 </div></div>
+<div id="netdlg" class="dlg" onclick="if(event.target===this)closeDlg('netdlg')"><div class="box" role="dialog" aria-modal="true" aria-labelledby="nettitle" tabindex="-1">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="nettitle">🌐 Connections</b>
+    <span><a class="mini sec" id="netsave" download style="color:var(--link)">⬇ Save</a> <button class="mini sec" onclick="closeDlg('netdlg')">Close</button></span></div>
+  <div class="meta" id="netnote"></div>
+  <div style="overflow:auto;max-height:65vh"><table id="nettable" style="font-size:12px;border-spacing:10px 3px;margin-left:-10px;text-align:left"></table></div>
+  <button class="mini sec" id="netmore" hidden onclick="netLog(netTask, netLast)">Older</button>
+</div></div>
 <div id="setdlg" onclick="if(event.target===this)closeDlg('setdlg')"><div class="box" role="dialog" aria-modal="true" aria-labelledby="settitle" tabindex="-1">
   <div style="display:flex;justify-content:space-between;align-items:center"><b id="settitle">⚙ Settings</b>
     <button class="mini sec" onclick="closeDlg('setdlg')">Close</button></div>
@@ -688,6 +710,8 @@
     <picture><source media="(prefers-reduced-motion: reduce)" srcset="/brand/logo-dark-256.png" /><source type="image/avif" srcset="/brand/logo-dark-animated-256.avif" /><img class="authlogo" src="/brand/logo-dark-animated-256.webp" width="160" height="160" alt="" /></picture>
     <h2 id="serviceAuthTitle" style="margin:0 0 8px">Goober Swarm login</h2>
     <p id="serviceAuthText" class="meta">Enter your swarm password.</p>
+    <p id="serviceAuthRisks" class="meta" hidden>⚠ Goobers are AI models that run commands and read the web from your internet connection. A page can trick them.
+      <a href="https://goober.supernihil.party/docs/security.html" target="_blank" rel="noopener" style="color:#58a6ff">Read what the swarm stops, and what is up to you</a>.</p>
     <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
     <input id="servicePassword" aria-label="Password" type="password" autocomplete="current-password" required maxlength="256" placeholder="Password" style="width:100%;margin:8px 0">
     <input id="servicePassword2" aria-label="Repeat the password" type="password" autocomplete="new-password" maxlength="256" placeholder="Repeat the password" style="width:100%;margin:0 0 8px;display:none">
@@ -741,6 +765,7 @@ function setServiceAuthMode(mode) {
   }[mode];
   $('serviceAuthTitle').textContent = mode === 'setup' ? 'Set up Goober Swarm' : 'Goober Swarm login';
   $('serviceAuthText').textContent = text;
+  $('serviceAuthRisks').hidden = mode !== 'setup';
   pw.placeholder = mode === 'token' ? 'Service token' : mode === 'setup' ? 'New password' : 'Password';
   pw.autocomplete = mode === 'setup' ? 'new-password' : mode === 'token' ? 'off' : 'current-password';
   pw.maxLength = mode === 'token' ? 128 : 256;
@@ -832,7 +857,7 @@ async function api(u, body, okMsg, method) {
 function dm() { const m = v('dmi'); if (!m) return; $('dmi').value = ''; api('/api/message', {agent_name:v('dma'), message:m}, 'Message queued'); }
 async function saveEnv() { if (await api('/api/env', {key:v('envk') + '_MODEL', value:v('envv')}, 'Saved')) $('envv').value = ''; }
 // ---------- modal dialogs (#69): Escape closes, focus moves in, stays in, and returns to where it was ----------
-const DIALOGS = ['keydlg', 'setdlg', 'gitdlg'];   // topmost first
+const DIALOGS = ['keydlg', 'netdlg', 'setdlg', 'gitdlg'];   // topmost first
 function openDlg(id) {
   const d = $(id); if (!d.classList.contains('open')) d._before = document.activeElement;
   d.classList.add('open');
@@ -1461,6 +1486,7 @@ function renderDex(a, i) {
         <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.startsWith('Working on:') ? (ml.length > 80 ? ml.slice(0, 80) + '…' : ml) : ml.split(':')[0])}</span></span></div>
       <div class="types">${types}</div>
       <div class="flavor">${esc(a.talents)}</div>
+      ${a.own_tools ? `<div class="meta" title="${escA(a.own_tools)}">⚠ Could act by itself ${q('security.html#clis', 'What this means')}</div>` : ''}
       ${a.tier_note ? `<div class="meta">${a.tier === 'paid' ? '💸' : a.tier === 'free' ? '🆓' : '🎟'} ${esc(a.tier_note)}</div>` : ''}
       <div class="recent">${recent || '<div>No work yet.</div>'}</div>
       ${a.last_error ? `<div class="err" title="${escA(a.last_error)}">Last error: ${esc(a.last_error.slice(0, 140))}</div>` : ''}
@@ -1825,7 +1851,8 @@ async function decideRun(rid, decision, cmd) {
     if (!await ask({title: 'Always allow this site?', ok: 'Always allow',
       text: `From now on every command the swarm runs may reach ${sites.split(' ').join(', ')}. You can take it back in Settings.`})) return;
   }
-  if (decision === 'always' && !(sites && last.settings.run_mode === 'all')) {
+  const run = last.pending_runs.find(r => r.id === rid);
+  if (decision === 'always' && !(sites && last.settings.run_mode === 'all' && !(run && run.why))) {
     const meta = /[;&|`$<>(){}\n]/.test(cmd), first = cmd.trim().split(/\s+/)[0];
     pattern = await ask({title: 'Always allow commands like this', ok: 'Always allow',
       text: 'The exact command, or a pattern with * (e.g. "pytest *"). Patterns never match commands that chain with ; && | and the like.',
@@ -1965,6 +1992,63 @@ function addAllow() {
 function addSite() {
   const el = $('sitein'), p = el.value.trim(); if (!p) return;
   setSetting('run_sites', [...last.settings.run_sites, p]); el.value = '';
+}
+// ---------- what the VM connects to (#347, #348) ----------
+function addNet() {
+  const el = $('netin'), p = el.value.trim(); if (!p) return;
+  setSetting('net_sites', [...last.settings.net_sites, p]); el.value = '';
+}
+async function setRunMode(value) {
+  if (value === 'all' && !await ask({title: 'Allow every command?', ok: 'Allow every command', danger: true,
+    text: 'Goobers then run commands without asking you. A Goober can make mistakes, and a web page or an issue can trick it. '
+      + 'What it does on the internet comes from your address. Security and risks in the docs says more.'})) {
+    $('setbody').dataset.key = ''; return renderSettings(last);   // shows the old choice again
+  }
+  setSetting('run_mode', value);
+}
+function delNet(k, p) { setSetting(k, last.settings[k].filter(x => x !== p)); }
+async function decideSite(hosts, decision) {
+  for (const host of hosts) if (!await api('/api/network/site', {host, decision})) return;
+  toast(decision === 'deny' ? 'Refused' : 'Allowed: the Goober reaches it on its next try');
+}
+function renderSites(d) {
+  const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify(net.asked.map(a => [a.host, a.who]));
+  $('netask').hidden = !(net.on && s.net_ask) || !!s.sandbox_ask;      // one question at a time
+  $('guardask').hidden = !s.guard_ask || !!s.sandbox_ask || !$('netask').hidden;
+  const box = $('siteask');
+  box.hidden = !net.asked.length;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const hosts = net.asked.map(a => a.host), js = x => escA(JSON.stringify(x));
+  box.innerHTML = `<b>${hosts.length > 1 ? 'These sites were' : 'This site was'} refused. Allow ${hosts.length > 1 ? 'them' : 'it'}?</b> ${q('security.html#sites')}
+    ${net.asked.slice(-5).reverse().map(a => { const [tid, name] = a.who.split('~');
+      return `<div class="srow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><code>${esc(a.host)}</code>
+      <span class="meta">${name ? `for ${esc(name)}` : a.by === 'browser' ? 'a page in the browser' : 'a program in the VM'}${/^task-/.test(tid) ? `, <a href="#" style="color:var(--link)" onclick="openTask(${js(tid)});return false">task</a>` : ''}</span>
+      <button class="mini" onclick="decideSite([${js(a.host)}], 'once')">For an hour</button>
+      <button class="mini warn" onclick="decideSite([${js(a.host)}], 'always')">Always</button>
+      <button class="mini bad" onclick="decideSite([${js(a.host)}], 'deny')">No</button></div>`; }).join('')}
+    ${hosts.length > 1 ? `<div style="margin-top:8px"><button class="mini sec" onclick="decideSite(${js(hosts)}, 'deny')">No to all ${hosts.length}</button></div>` : ''}`;
+}
+let netTask = '', netLast = 0;
+const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+async function netLog(task = '', before = 0) {
+  netTask = task; openDlg('netdlg');
+  $('nettitle').textContent = task ? '🌐 Connections of this task' : '🌐 Connections';
+  $('netsave').href = `/api/network/log?download=true&task=${encodeURIComponent(task)}`;
+  if (!before) $('nettable').innerHTML = '';
+  $('netnote').textContent = 'Written by the VM\'s network proxy, where Goobers can\'t change it. "For" is what the program said about itself. The Gooberverse, Tailscale and web searches are not in it.';
+  let d; try { const r = await fetch(`/api/network/log?limit=200&task=${encodeURIComponent(task)}&before=${before}`); d = await r.json(); if (!r.ok) throw d.detail; }
+  catch (e) { $('netnote').textContent = last && last.network && !last.network.on ? 'This VM was built before the connection log. Rebuild it with ./vm.sh rebuild.' : String(e); return; }
+  if (task !== netTask) return;
+  if (!before) $('nettable').innerHTML = '<tr><th>Time</th><th>Site</th><th>Result</th><th>Sent</th><th>Received</th><th>For</th></tr>';
+  $('nettable').insertAdjacentHTML('beforeend', d.log.map(r => { const [tid, name, tool] = r.who.split('~'); return `<tr>
+    <td class="meta">${esc(new Date(r.t * 1000).toLocaleString())}</td><td title="${escA(r.ip || '')}">${esc(r.host)}${r.port === 443 || r.port === 53 ? '' : ':' + r.port}</td>
+    <td>${r.ok ? (r.open ? 'open now' : '✓') : `<span style="color:#f85149" title="${escA(r.why)}">✗ refused</span>`}</td>
+    <td>${r.ok ? size(r.up) : ''}</td><td>${r.ok ? size(r.down) : ''}</td>
+    <td class="meta">${esc([name, tool || r.by, task ? '' : tid].filter(Boolean).join(' · '))}</td></tr>`; }).join('')
+    || (before ? '' : '<tr><td colspan="6" class="meta">Nothing yet.</td></tr>'));
+  netLast = d.log.length ? Math.min(...d.log.map(r => r.t)) : 0;
+  $('netmore').hidden = d.log.length < 200;
 }
 function delSite(p) { setSetting('run_sites', last.settings.run_sites.filter(x => x !== p)); }
 function delAllow(p) { setSetting('run_allow', last.settings.run_allow.filter(x => x !== p)); }
@@ -2150,6 +2234,7 @@ function taskCard(t, d, full) {
       ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
       <span class="acts">
         ${full ? q('webapp.html#task-controls', 'Task controls') : ''}
+        ${full && d.network && d.network.on ? `<button class="mini sec" onclick="netLog('${t.id}')" title="What this task connected to">🌐 Connections</button>` : ''}
         ${live || chat ? `<button class="mini ${run ? 'warn' : ''}" onclick="toggleTask('${t.id}', event)" title="${run ? 'Pause: stop its running turns and hold its messages' : live ? 'Resume where it stopped' : 'Start the conversation again'}">${run ? '⏸ Pause' : live ? '▶ Resume' : '▶ Restart'}</button>` : ''}
         ${live ? `<button class="mini bad" onclick="cancelTask('${t.id}', event)">Cancel</button>` : ''}
         ${!live && !chat && t.status !== 'DONE' ? `<button class="mini warn" onclick="retryTask('${t.id}', event)" title="Hand it to a different lead, continuing from the current state">↻ Retry</button>` : ''}
@@ -2221,10 +2306,12 @@ function bubble0(m) {
   if (k === 'BID') return `<div class="cm bid">${linkifiedMd(m.body)} <span class="meta">· ${time}</span></div>`;
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
-    const open = last && last.pending_runs.some(r => r.id === rid), site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
+    const run = last && last.pending_runs.find(r => r.id === rid), open = !!run, why = run && run.why, site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
     return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run${site ? ` this, and let it reach <b>${esc(site.split(' ').join(', '))}</b>` : ''} · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(site ? cmd.slice(cmd.indexOf('] ') + 2) : cmd)}</code></pre>
+      ${why ? `<div class="meta">You are asked because this task read ${esc(why)}, which can hold instructions from a stranger. Allow it only if it fits what you asked for. ${q('security.html#reading')}</div>` : ''}
       ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
-      <button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>
+      ${why ? `<button class="mini warn" onclick="decideRun('${rid}','task','')">✓ Allow everything in this task</button>` : ''}
+      ${run.git ? '' : `<button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>`}
       <button class="mini bad" onclick="decideRun('${rid}','deny','')">✗ Deny</button></div>` : '<span class="meta">decided</span>'}</div>`;
   }
   if (k === 'RUN') {
@@ -2352,7 +2439,7 @@ function renderChat(d, fromThread) {
 }
 
 function renderSettings(d) {
-  const s = d.settings, key = JSON.stringify(s);
+  const s = d.settings, net = d.network || {on: false}, key = JSON.stringify([s, net.on]);
   $('sandboxask').hidden = !s.sandbox_ask;
   if ($('setbody').dataset.key === key) return;
   $('setbody').dataset.key = key;
@@ -2374,13 +2461,24 @@ function renderSettings(d) {
         <option value="never" ${s.paid === 'never' ? 'selected' : ''}>Never (unless I pick one)</option></select>
       ${q('goobers.html#cost', 'Which Goobers are free and which are paid')}</div>
     <div class="srow"><label>Running commands</label>
-      <select aria-label="Running commands" onchange="setSetting('run_mode', this.value)">
+      <select aria-label="Running commands" onchange="setRunMode(this.value)">
         <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>${s.sandbox ? '⚠ Allow every command (a new site still asks)' : '⚠ Allow everything (inside the VM)'}</option></select>
       ${q('webapp.html#run-approvals')}</div>
+    ${s.run_mode === 'all' ? `<div class="srow meta">⚠ Nobody looks at what a Goober runs. ${s.web_guard ? 'Only a task that has read a stranger\'s text still asks.' : 'A web page it reads can steer it.'}
+      <a href="${DOCS}security.html" target="_blank" rel="noopener" style="color:#58a6ff">The risks, and what you can do</a></div>` : ''}
+    <div class="srow"><label>After reading a stranger's text</label>
+      <select aria-label="After reading a stranger's text" onchange="setSetting('web_guard', this.value === 'on')">
+        <option value="on" ${s.web_guard ? 'selected' : ''}>✋ Ask me before commands and GitHub</option>
+        <option value="off" ${!s.web_guard ? 'selected' : ''}>⚠ Don't ask: a web page can then steer what a Goober runs and publishes</option></select>
+      ${q('security.html#reading')}</div>
     <div class="srow"><label>SearXNG for goober_web (tried before DuckDuckGo)</label>
       <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="http://127.0.0.1:8888 is the VM's own; empty: DuckDuckGo only"></div>
+    <div class="srow"><label>Web search results</label>
+      <select aria-label="Web search results" onchange="setSetting('safe_search', this.value === 'on')">
+        <option value="on" ${s.safe_search ? 'selected' : ''}>Without explicit content</option>
+        <option value="off" ${!s.safe_search ? 'selected' : ''}>Unfiltered</option></select></div>
     <div class="srow"><label>Where commands run</label>
       <select aria-label="Where commands run" onchange="setSetting('sandbox', this.value === 'on')">
         <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 In the sandbox: a copy of the repo, no logins or keys</option>
@@ -2391,6 +2489,27 @@ function renderSettings(d) {
       ${s.run_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delSite(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
       <input id="sitein" aria-label="Site commands may reach" placeholder="e.g. example.com  or  *.example.com" style="width:220px;flex:none" onkeydown="if(event.key==='Enter')addSite()">
       <button class="mini" onclick="addSite()">Add</button> ${q('concepts.html#sandbox')}</div>` : ''}
+    <div class="srow"><label>Sites the VM may reach</label>
+      ${net.on ? `<select aria-label="Sites the VM may reach" onchange="setSetting('net_mode', this.value)">
+        <option value="listed" ${s.net_mode === 'listed' ? 'selected' : ''}>🧱 Listed sites only: AI providers, GitHub and yours</option>
+        <option value="open" ${s.net_mode === 'open' ? 'selected' : ''}>⚠ Any public site</option></select>
+      <button class="mini sec" onclick="closeDlg('setdlg'); netLog()">Connections</button>`
+      : '<span class="meta">⚠ Any: this VM was built before the list. Rebuild it with <code>./vm.sh rebuild</code>.</span>'} ${q('security.html#sites')}</div>
+    ${net.on ? `<div class="srow"><label>Sites the browser may reach</label>
+      <select aria-label="Sites the browser may reach" onchange="setSetting('net_browse', this.value)">
+        <option value="open" ${s.net_browse === 'open' ? 'selected' : ''}>Any public site (Goobers can read the web)</option>
+        <option value="listed" ${s.net_browse === 'listed' ? 'selected' : ''}>🧱 Listed sites only</option></select></div>
+    <div class="srow"><label>Refuse known bad sites</label>
+      <select aria-label="Refuse known bad sites" onchange="setSetting('net_filter', this.value)">
+        <option value="off" ${s.net_filter === 'off' ? 'selected' : ''}>Off</option>
+        <option value="malware" ${s.net_filter === 'malware' ? 'selected' : ''}>Malware and phishing</option>
+        <option value="family" ${s.net_filter === 'family' ? 'selected' : ''}>Malware, phishing and adult sites</option></select>
+      <span class="meta">asks Cloudflare's filter about every site</span> ${q('security.html#browser')}</div>
+    <div class="srow"><label>Your sites</label>
+      ${s.net_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delNet('net_sites', ${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
+      ${s.net_denied.map(p => `<span class="chip" title="Refused without asking">⛔ ${esc(p)}<button aria-label="Ask about this site again" onclick="delNet('net_denied', ${escA(JSON.stringify(p))})" title="Ask again">×</button></span>`).join('')}
+      <input id="netin" aria-label="Site the VM may reach" placeholder="e.g. example.com  or  *.example.com" style="width:220px;flex:none" onkeydown="if(event.key==='Enter')addNet()">
+      <button class="mini" onclick="addNet()">Add</button></div>` : ''}
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove pattern" onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
       <input id="allowin" aria-label="Always allow pattern" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">
@@ -2667,7 +2786,7 @@ function watch(d) {
 function render(d) {
   for (const t of d.tasks) t.pending = d.pending_runs.filter(r => r.tid === t.id);
   warmFaces(d);
-  pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); watch(d);
+  pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); renderSites(d); watch(d);
   const n = d.pending_runs.length;
   $('approvec').hidden = !n; $('approvec').textContent = `⚠ ${n} to approve`;
 }

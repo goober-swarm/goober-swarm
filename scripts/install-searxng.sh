@@ -36,9 +36,9 @@ if [[ ! -f "$VENV/.complete" ]]; then
   git -C "$tmp/src" -c advice.detachedHead=false checkout -q FETCH_HEAD
   rm -rf "$VENV" && install -d -m 0755 "$PREFIX" && python3 -m venv "$VENV"
   pip=("$VENV/bin/pip" install --no-cache-dir --disable-pip-version-check -q)
-  "${pip[@]}" -U pip setuptools wheel pyyaml msgspec typing-extensions pybind11
+  "${pip[@]}" --only-binary :all: --require-hashes -r "${PINS:-/tmp/pins}/searxng.txt"   # made by pins/update.py (#353)
   # The same steps as SearXNG's own install script (utils/searxng.sh), but not editable: the source goes away.
-  "${pip[@]}" --use-pep517 --no-build-isolation "$tmp/src" "granian[pname]==$GRANIAN_VERSION"
+  "${pip[@]}" --use-pep517 --no-build-isolation --no-deps "$tmp/src"
   "$VENV/bin/python" -c "import searx, granian"
   chown -R root:root "$VENV" && chmod -R go-w "$VENV"
   touch "$VENV/.complete"
@@ -57,7 +57,7 @@ general:
   instance_name: "goober-search"
   enable_metrics: false
 search:
-  safe_search: 0
+  safe_search: 2   # the default; the orchestrator says what the person chose with every search (#350)
   formats: [html, json]     # @WEB reads JSON
 server:
   bind_address: "127.0.0.1"

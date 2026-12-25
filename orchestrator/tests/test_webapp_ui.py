@@ -29,8 +29,10 @@ class WebAppUIContract(unittest.TestCase):
         broken = [h for h in re.findall(r'\son[a-z]+="([^"]*)"', self.html) if h.count("(") != h.count(")")]
         self.assertEqual(broken, [], f"inline handlers cut short: {broken}")
         self.assertIsNone(re.search(r'\son[a-z]+="[^"]*\saria-label=$', self.html, re.M))
-        for key in ("bidding", "review", "paid", "run_mode", "sandbox"):
+        for key in ("bidding", "review", "paid", "sandbox"):
             self.assertRegex(self.html, rf"onchange=\"setSetting\('{key}', this\.value")
+        self.assertIn('onchange="setRunMode(this.value)"', self.html)   # asks first when it is "all", then the same setting
+        self.assertIn("setSetting('run_mode', value)", self.script)
 
     def test_swarm_switch_asks_before_switching_off(self):
         body = self.script.split("async function togglePower()", 1)[1].split("\n}\n", 1)[0]

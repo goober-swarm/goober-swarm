@@ -132,6 +132,12 @@ source "qemu" "ai_os" {
 build {
   sources = ["source.qemu.ai_os"]
 
+  # Versions and checksums of everything the script below downloads (#353).
+  provisioner "file" {
+    source      = "${path.root}/../scripts/pins"
+    destination = "/tmp"
+  }
+
   provisioner "shell" {
     script = "../scripts/provision-os.sh"
   }
