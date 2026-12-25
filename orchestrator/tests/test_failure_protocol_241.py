@@ -64,11 +64,15 @@ class ProtocolFailureReporterTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(ctx.fb[-1].startswith("[OWNED]"))
             await h.swarm._do_edit(ctx, "owned.py", "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE")
             self.assertTrue(ctx.fb[-1].startswith("[OWNED]"))
+            await h.swarm._do_edit(ctx, "owned.py", None)   # refusal wins even with missing hunks
+            self.assertTrue(ctx.fb[-1].startswith("[OWNED]"))
             # DELEGATE: the lead has used its own write budget
             task["lead_writes"] = ["f1", "f2", "f3", "f4"]
             await h.swarm._do_write(ctx, "new.py", "x = 1")
             self.assertTrue(ctx.fb[-1].startswith("[DELEGATE]"))
             await h.swarm._do_edit(ctx, "new.py", "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE")
+            self.assertTrue(ctx.fb[-1].startswith("[DELEGATE]"))
+            await h.swarm._do_edit(ctx, "new.py", None)
             self.assertTrue(ctx.fb[-1].startswith("[DELEGATE]"))
             # a denied approval is a working refusal, not a tool error
             with mock.patch.object(h.swarm, "_request_run",
@@ -92,6 +96,24 @@ class ProtocolFailureReporterTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(h.ws, "write_file", side_effect=OSError("disk full")):
                 await h.swarm._do_write(ctx, "x.py", "x = 1")
             self.assertEqual(h.swarm.reporter.calls[-1][0], "tool_error")
+
+    async def test_read_errors_report_tool_error(self):
+        async with Harness() as h:
+            h.agents.agents["BLOOP"].config.model = "m-read"
+            h.swarm.reporter = RecordingReporter()
+            tid = h.task()
+            task = h.swarm.tasks[tid]
+            ctx = P.TurnCtx(P.Msg(tid, "USER", "BLOOP", task["goal"], ""), task, True, False, "")
+            for _ in range(F.THRESHOLD):
+                await h.swarm._do_cmd(ctx, "READ", "missing/file.py")
+            self.assertEqual([c[0] for c in h.swarm.reporter.calls], ["tool_error"] * F.THRESHOLD)
+            self.assertTrue(all(c[1] == "BLOOP" and c[2] == "m-read" for c in h.swarm.reporter.calls))
+            self.assertIn("[FS ERROR]", ctx.fb[-1])
+            # A file whose contents mention [FS ERROR] is not itself a tool error (we check read_file's return,
+            # not a substring of the wrapped "FILE …" result)
+            (Path(h.ws.active_repo) / "note.txt").write_text("a quoted [FS ERROR] log line\n")
+            await h.swarm._do_cmd(ctx, "READ", "note.txt")
+            self.assertEqual(len(h.swarm.reporter.calls), F.THRESHOLD)
 
     async def test_gate_failure_reports_lead_and_model(self):
         async with Harness() as h:

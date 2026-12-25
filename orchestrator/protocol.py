@@ -2924,16 +2924,17 @@ class SwarmOrchestrator:
         """@EDIT:path + SEARCH/REPLACE hunks (body None: the hunks were missing)."""
         task, tid, target, is_lead, fb = ctx.task, ctx.m.tid, ctx.m.target, ctx.is_lead, ctx.fb
         path = MARKUP_RE.sub("", raw_path).strip()
-        if body is None:
-            res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
-                   f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
-        elif task and (busy := self._owner(task, path, target)):
+        # Refusals first: an owned or over-budget file isn't an edit-format error even if its hunks are missing (#241).
+        if task and (busy := self._owner(task, path, target)):
             res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
                   "Wait for its report instead of editing it yourself."
         elif is_lead and not self._lead_may_write(task, target, path):
             res = self._write_limit(path)
             self.log_msg(target, "ORCHESTRATOR", "WRITE", f"{path} (refused: lead write budget; split the work)", tid)
             fb.append(res); return
+        elif body is None:
+            res = (f"[EDIT ERROR] {path}: no change found after the @EDIT line, so nothing was edited. Put the hunks "
+                   f"right after it: <<<<<<< SEARCH, the exact old lines, =======, the new lines, >>>>>>> REPLACE.")
         else: res = self._edit(path, body)
         if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
             self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
@@ -2965,7 +2966,9 @@ class SwarmOrchestrator:
                 self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
                 return
             path, lo, hi = split_range(arg)
-            fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
+            text = self.ws.read_file(path, lo, hi)
+            self._report_tool_error(target, text)   # wrapped as "FILE …", so the _do_cmd wrapper can't see the marker
+            fb.append(f"FILE {arg}:\n{BT3}\n{text}\n{BT3}")
             if task and m.sub and (sub := self._sub(task, m.sub)) is not None:   # #103: a review shows what it read
                 sub.setdefault("read", []).append(arg[:120])
                 del sub["read"][:-20]

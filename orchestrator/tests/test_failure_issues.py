@@ -230,6 +230,22 @@ class ReporterTests(unittest.TestCase):
         self.assertFalse(any(drafts))
         self.assertEqual(self._issue_posts(), [])
 
+    def test_denied_approval_and_disabled_reasons_do_not_count(self):
+        # Production denial strings are prefixed [RUN DENIED]/[RUN DISABLED]/[GIT DISABLED], not [DENIED].
+        for reason in ("[RUN DENIED] The user did not allow `rm x`.",
+                       "[RUN DISABLED] Running commands is turned off by the user.",
+                       "[GIT DISABLED] Git commands are turned off by the user.",
+                       "[READ LIMIT] Not read: six files already.",
+                       "[WRITE LIMIT] Not written: lead write budget."):
+            drafts = [self.r.tool_error("ZORP", model="m4", reason=reason) for _ in range(F.THRESHOLD)]
+            self.assertFalse(any(drafts), reason)
+        self.assertEqual(self._issue_posts(), [])
+        # An anchored refusal, not the word [OWNED] somewhere in a gate's test output.
+        drafts = [self.r.gate("ZORP", model="m4",
+                              reason="test output mentioned [OWNED] but the verify gate really failed")
+                  for _ in range(F.THRESHOLD)]
+        self.assertEqual(len([d for d in drafts if d]), 1)
+
 
 class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_error_issue_carries_the_log_cause_and_not_a_model(self):

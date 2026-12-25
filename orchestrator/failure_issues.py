@@ -10,7 +10,7 @@ tool-error issues name no reason at all). It never carries a task's goal, messag
 can be the user's private work. Off with GOOBER_SELF_ISSUES=0.
 State: ~/.config/goober/failure_issues.json. GitHub access is the VM's signed-in `gh` (issue_bridge.GitHub).
 """
-import json, os, time
+import json, os, re, time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -84,11 +84,9 @@ class FailureReporter:
         return self._note(sig, title, "\n".join(lines), THRESHOLD)
 
     def _is_intended_refusal(self, reason: str) -> bool:
-        """Check if the reason indicates an intentional refusal."""
-        if not reason:
-            return False
-        refusal_indicators = ["[OWNED]", "[DELEGATE]", "[DENIED]", "denied approval"]
-        return any(indicator in reason for indicator in refusal_indicators)
+        """A result that worked as intended (ownership, delegation, user denial), not a failure (#241)."""
+        return bool(re.match(r"^\[(?:OWNED|DELEGATE|RUN DENIED|RUN DISABLED|GIT DISABLED|READ LIMIT|WRITE LIMIT)\]",
+                             reason or ""))
 
     def gate(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated verify-gate failures."""
