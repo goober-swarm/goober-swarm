@@ -1121,6 +1121,16 @@ class SwarmOrchestrator:
             else: s[k] = s.get(k, 0) + v
         self.db.save_stats(name, s)
 
+    def _model_of(self, name: str) -> str:
+        """The Goober's model, for the self-filed issue titles (privacy: name + model only)."""
+        a = self.agents.get(name) if self.agents else None
+        return getattr(getattr(a, "config", None), "model", "") or ""
+
+    def _self_issue(self, method: str, name: str):
+        """#241: one failure event for the self-filed issue reporter (threshold/limits apply there)."""
+        if not self.reporter: return
+        self._file_issue(getattr(self.reporter, method)(name, self._model_of(name)))
+
     def _on_turn(self, name: str, verdict: str, reply: str = ""):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
         daily limit: the number of requests that *worked* in the 24 hours before (failed ones, e.g. an upstream
@@ -2984,6 +2994,9 @@ class SwarmOrchestrator:
         elif kind == "write": await self._do_write(ctx, a, b)
         elif kind == "edit": await self._do_edit(ctx, a, b)
         else: await self._do_cmd(ctx, a, b)
+        for x in ctx.fb[before:]:          # #241: a tool result that is an error
+            if x.startswith("[FS ERROR]"):
+                self._self_issue("tool_error", ctx.m.target)
         if self.tracer:
             out = ctx.fb[before:]
             err = next((x[:120] for x in out if re.match(r"\[[A-Z ]*(ERROR|DENIED|LIMIT|OWNED|HELD|FAILED|DELEGATE)", x)), "")
@@ -3027,6 +3040,8 @@ class SwarmOrchestrator:
         else: res = self._edit(path, body)
         if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
             self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
+            if res.startswith("[EDIT ERROR]"):   # #241: repeated edit format errors -> one issue
+                self._self_issue("edit_format", target)
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
         fb.append(res)
@@ -3647,6 +3662,7 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✅ Verify gate passed:\n{text}", tid)
             return "", ""
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
+        self._self_issue("gate", task.get("lead", ""))   # #241: repeated gate failures -> one issue
         n = task["verify_held"] = task.get("verify_held", 0) + 1
         tail = results[-1][2][-3000:]
         if n <= verify.MAX_HOLDS:

@@ -179,5 +179,64 @@ class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("acme", str(posts[0][2]))
 
 
+class SelfIssueTests(unittest.TestCase):
+    """#241: the gate, edit-format and tool-error failures file one issue per pattern, with the same rules."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.now = 1_000_000.0
+        self.gh = FakeGitHub()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _reporter(self, name):
+        return F.FailureReporter(gh=self.gh, repo="o/r", path=Path(self.tmp.name) / f"{name}.json", clock=lambda: self.now)
+
+    def test_gate_failure_drafts_one_issue(self):
+        r = self._reporter("g")
+        drafts = [d for d in (r.gate("ZORP", "opencode/x") for _ in range(F.THRESHOLD + 1)) if d]
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["title"], "ZORP (opencode/x) verify gate keeps failing")
+        self.assertIn(f"{F.THRESHOLD} times", drafts[0]["body"])
+
+    def test_edit_format_failure_drafts_one_issue(self):
+        r = self._reporter("e")
+        drafts = [d for d in (r.edit_format("ZORP") for _ in range(F.THRESHOLD + 1)) if d]
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["title"], "ZORP edit format errors")
+        self.assertIn(f"{F.THRESHOLD} times", drafts[0]["body"])
+
+    def test_tool_error_failure_drafts_one_issue(self):
+        r = self._reporter("t")
+        drafts = [d for d in (r.tool_error("ZORP") for _ in range(F.THRESHOLD + 1)) if d]
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["title"], "ZORP tool errors")
+        self.assertIn(f"{F.THRESHOLD} times", drafts[0]["body"])
+
+    def test_below_the_threshold_no_draft(self):
+        for method in ("gate", "edit_format", "tool_error"):
+            r = self._reporter(method)
+            self.assertEqual(len([d for d in (getattr(r, method)("ZORP") for _ in range(F.THRESHOLD - 1)) if d]), 0)
+
+    def test_privacy_only_name_model_kind_and_count(self):
+        secret = "secret/path with spaces"
+        for method in ("gate", "edit_format", "tool_error"):
+            r = self._reporter(method)
+            drafts = [d for d in (getattr(r, method)("ZORP", "opencode/x") for _ in range(F.THRESHOLD)) if d]
+            self.assertEqual(len(drafts), 1)
+            for bad in (secret, "boom", "exit 1", "path/to/file.py"):
+                self.assertNotIn(bad, drafts[0]["title"])
+                self.assertNotIn(bad, drafts[0]["body"])
+            self.assertIn("ZORP (opencode/x)", drafts[0]["title"])
+
+    def test_one_issue_per_pattern_per_week(self):
+        r = self._reporter("w")
+        drafts = [d for d in (r.gate("ZORP") for _ in range(F.THRESHOLD)) if d]
+        self.assertEqual(len(drafts), 1)
+        # Calling again within the week should not produce a second issue
+        self.assertEqual(len([d for d in (r.gate("ZORP") for _ in range(F.THRESHOLD)) if d]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

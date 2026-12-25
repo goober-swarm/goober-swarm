@@ -89,6 +89,31 @@ class FailureReporter:
                 "retry a paused task by itself after a while, or wake the lead with a smaller prompt.")
         return self._note("stall", "Tasks pause when no Goober can take over", body, STALL_THRESHOLD)
 
+    def gate(self, name: str, model: str = "") -> Optional[dict]:
+        """A task's verify gate kept failing (the red path of _verify_gate)."""
+        m = f" ({model})" if model else ""
+        sig, title = f"gate:{name}", f"{name}{m} verify gate keeps failing"
+        body = (f"{name}{m} failed the repo's verify gate {{n}} times in the past 24 hours.\n\n"
+                "Ideas: fix the failing check (or @SPLIT the fix), or run the task without the gate.")
+        return self._note(sig, title, body, THRESHOLD)
+
+    def edit_format(self, name: str, model: str = "") -> Optional[dict]:
+        """An @EDIT result was a format error (missing/malformed hunks, unreadable file)."""
+        m = f" ({model})" if model else ""
+        sig, title = f"edit_format:{name}", f"{name}{m} edit format errors"
+        body = (f"{name}{m} edit results were format errors {{n}} times in the past 24 hours.\n\n"
+                "Ideas: send @EDIT with SEARCH/REPLACE hunks, each SEARCH matching exactly once, "
+                "or fix the edit the part sent.")
+        return self._note(sig, title, body, THRESHOLD)
+
+    def tool_error(self, name: str, model: str = "") -> Optional[dict]:
+        """A tool result was a tool error (a result starting with a marker such as [FS ERROR])."""
+        m = f" ({model})" if model else ""
+        sig, title = f"tool_error:{name}", f"{name}{m} tool errors"
+        body = (f"{name}{m} tool results were errors {{n}} times in the past 24 hours.\n\n"
+                "Ideas: check the tool's input (path or command) and retry, or hand the tool call to a teammate.")
+        return self._note(sig, title, body, THRESHOLD)
+
     def _note(self, sig: str, title: str, body: str, threshold: int) -> Optional[dict]:
         now = self.clock()
         ev = [t for t in self.state["events"].get(sig, []) if now - t < WINDOW] + [now]
