@@ -217,6 +217,13 @@ class Telegram:
                 rid, decision = args
                 await self.swarm.decide_run(rid, decision, "")
                 note = {"allow": "✅ Allowed once", "always": "✅ Always allowed", "task": "✅ Allowed for this task", "deny": "🚫 Denied"}[decision]
+            elif action == "site":
+                await asyncio.to_thread(self.swarm.decide_site, *args)
+                note = {"once": "✅ Allowed for an hour", "always": "✅ Always allowed", "deny": "🚫 Stays refused"}[args[1]]
+            elif action == "site?":                            # for good is one more tap
+                await self.send(f"Always allow {args[0]}? Every Goober can then reach it, in every task, until you take it off the list in Settings.",
+                                buttons=[[("Yes, always", "site", (args[0], "always")), ("Only for an hour", "site", (args[0], "once")), ("No", "site", (args[0], "deny"))]])
+                note = "Confirm below"
             elif action == "connect":
                 note = await self.verse.decide(args[0], args[1]) or ("✅ Accepted" if args[1] else "Declined")
             elif action == "help":
@@ -279,6 +286,15 @@ class Telegram:
                     await self.send(f"🔐 {r['agent']} wants to run a command\n· task: {self._goal(r['tid'])}{why}\n\n$ {_cut(r['cmd'], 1500)}",
                                     tid=r["tid"], buttons=[[("Allow once", "run", (rid, "allow")), more,
                                                             ("Deny", "run", (rid, "deny"))]])
+                asked = {a["host"]: a for a in self.swarm.net.asked}
+                fresh = self._new("sites", asked)
+                if len(fresh) > 5: await self.send(f"🌐 {len(fresh)} sites were stopped, because they aren't on your list. Answer in the web app.")
+                else:
+                    for host in sorted(fresh):
+                        tid, name, _ = f"{asked[host].get('who') or ''}~~".split(",")[0].split("~")[:3]
+                        await self.send(f"🌐 {name or 'A program in the VM'} tried to reach {host} and was stopped, because it isn't on your list."
+                                        + (f"\n· task: {self._goal(tid)}" if tid in self.swarm.tasks else ""), tid=tid if tid in self.swarm.tasks else "",
+                                        buttons=[[("For an hour", "site", (host, "once")), ("Always…", "site?", (host,)), ("No", "site", (host, "deny"))]])
                 v = self.verse.state()
                 reqs = {r["id"]: r for r in v.get("requests", [])}
                 for i in self._new("requests", reqs):

@@ -147,6 +147,7 @@ nav button { min-height:44px; }
 .card.need { border:1px solid var(--accent, #d97757); }
 .card .hd { font-size:13px; color:var(--dim); display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .card p { margin:0; white-space:pre-wrap; }
+#sites:not(:empty) { display:flex; flex-direction:column; gap:10px; padding:4px 14px 10px; flex-shrink:0; max-height:50%; overflow-y:auto; }
 .card .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
 .card details { margin-top:8px; }
 .card summary { font-size:14px; min-height:32px; }

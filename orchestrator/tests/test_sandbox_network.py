@@ -201,6 +201,23 @@ class Swarm(unittest.TestCase):
             self.assertEqual(got, [("make", ["a.com"])])
             self.assertEqual((sw.settings["run_sites"], sw.settings["run_allow"]), (kept, []))
 
+    def test_a_site_that_was_not_named_is_asked_about_afterwards(self):         # #358
+        sw = self.make(); sw.update_settings(run_mode="all", run_sites=[], net_sites=[], net_denied=[])
+        got = []
+
+        async def run(*a, tell=None, who="", **k):
+            got.append(list(a[6])); return "RUN" + S._blocked({"blocked": ["a.com:443", "b.com:443"]}, [], tell)
+        with mock.patch.object(S, "run_command", run), mock.patch.object(sw.net, "sync"):
+            self.assertIn("sees the refusal", asyncio.run(sw._run("make", "t1", agent="DERP")))
+            self.assertEqual([(a["host"], a["who"]) for a in sw.net.asked], [("a.com", "t1~DERP~run"), ("b.com", "t1~DERP~run")])
+            sw.decide_site("a.com", "always"); sw.decide_site("b.com", "deny"); sw.net._merge()
+            self.assertEqual((sw.settings["run_sites"], sw.settings["net_sites"], sw.settings["net_denied"]), (["a.com"], [], ["b.com"]))
+            self.assertEqual(sw.net.asked, [])
+            asyncio.run(sw._run("make", "t1", agent="DERP")); self.assertEqual(got[-1], ["a.com"]); self.assertEqual(sw.net.asked, [])
+            sw.update_settings(net_denied=[]); asyncio.run(sw._run("make", "t1", agent="DERP"))
+            self.assertEqual([a["host"] for a in sw.net.asked], ["b.com"])
+        self.assertIsNone(self.ask(sw, "[sites b.com] make")[0]); self.assertEqual(sw.net.asked, [], "the command itself asks now")
+
     def test_outside_the_sandbox_sites_mean_nothing(self):
         sw = self.make(); sw.update_settings(run_mode="all", sandbox=False)
         self.assertEqual(self.ask(sw, "[sites a.com] make")[1], [("make", [])])

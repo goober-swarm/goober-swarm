@@ -63,8 +63,11 @@ connect directly to any site.
 Only ports 80 and 443 work. Your home network, your tailnet and the computer that runs the VM are refused for all of them,
 also when a listed name points there.
 
-When something is refused because the site isn't on the list, the web app asks you: **For an hour**, **Always**, or **No** (it stays
-refused and isn't asked about again). Some AI CLIs also try to send usage statistics to other companies. *No* is a fine answer
+When something is stopped because the site isn't on the list, the web app says which Goober tried to reach which site, and asks you:
+**For an hour**, **Always** (it asks you to confirm, since every Goober can then reach the site), or **No** (it stays refused and isn't
+asked about again). This is also so for a [sandboxed](concepts.html#sandbox) command that didn't say which site it needs: your answer then
+counts for commands. You get a desktop notification when the web app is in the background, and a [Telegram](configuration.html#telegram)
+message with the same buttons if you use that. The [phone app](phone-app.html) shows the question too, without *Always*. Some AI CLIs also try to send usage statistics to other companies. *No* is a fine answer
 there.
 
 A swarm from before this keeps every public site open, and the web app asks once whether to switch to the list. Listed names are

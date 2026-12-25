@@ -9,7 +9,7 @@ const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'pla
 const [, , one, two, pictures] = process.argv, STATIC = new URL('../../static/', import.meta.url).pathname;
 const TYPES = {html:'text/html', js:'text/javascript', css:'text/css', png:'image/png', svg:'image/svg+xml', ico:'image/x-icon', avif:'image/avif', webp:'image/webp', webmanifest:'application/manifest+json'};
 let build = one; const asked = [], posted = [];
-const http = {agents:[{name:'Claude', auth_status:'READY'}], enabled:true, pending_runs:[{id:'r1', tid:'t1'}],
+const http = {agents:[{name:'Claude', auth_status:'READY'}], enabled:true, pending_runs:[{id:'r1', tid:'t1'}], network:{on:true, asked:[{host:'pypi.example', who:'t1~Claude~run', by:'command', t:Date.now() / 1000}]},
   tasks:[{id:'t1', goal:'Fix #12 <b>now</b>', status:'RUNNING', lead:'Claude', active:['Claude'], created_at:Date.now() / 1000}]};
 const server = createServer(async (q, r) => {
   const path = new URL(q.url, 'http://x').pathname; asked.push(q.url);
@@ -67,6 +67,8 @@ const tests = {
   async 'sample data: tasks and the Gooberverse'() {
     const page = await open(null); await see(page, 'Your swarm, on this device'); await fits(page, 'welcome');
     await tap(page, 'Try it with sample data'); await see(page, 'Claude asks you'); await fits(page, 'tasks');
+    await see(page, 'docs.example.org'); assert.equal(await page.getByRole('button', {name:'Always…'}).count(), 0, 'only the owner allows for good');
+    await tap(page, 'For an hour'); await see(page, 'docs.example.org may be reached'); await page.locator('#sites .card').waitFor({state:'detached'});
     await tap(page, /recipe site/); await see(page, 'Should the theme follow'); await page.getByAltText('Picture from the swarm').waitFor(); await fits(page, 'task');
     await page.locator('#msg').fill('Follow the phone'); await tap(page, 'Send'); await see(page, 'Follow the phone'); await see(page, 'Thanks, I\'ll use that');
     await tap(page, '✕ Cancel'); await tap(page, 'Tap again to cancel'); await see(page, 'cancelled');

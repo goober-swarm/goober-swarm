@@ -202,6 +202,18 @@ class Rules(unittest.TestCase):
         self.assertTrue(n.sync()); self.assertEqual([m["op"] for m in self.sent], ["status", "rules"])
         self.assertEqual(n.env("t~G~cli")["HTTPS_PROXY"], "http://t~G~cli:x@127.0.0.1:5767")
 
+    def test_a_refused_command_asks_the_person_too(self):                       # #358
+        n = self.net(net_denied=["no.example"], run_sites=["*.ok.example"])
+        n.command_blocked(["new.example:443", "new.example:22", "203.0.113.9:443", "a.ok.example:443", "no.example:443", "x y:443"], "task-1~DERP~run")
+        [q] = n.asked
+        self.assertEqual((q["host"], q["who"], q["by"], q["n"]), ("new.example", "task-1~DERP~run", "command", 1))
+        n.sync(); self.assertEqual([a["host"] for a in n.asked], ["new.example"], "the proxy's answer doesn't drop it")
+        self.sent.clear(); n.once("new.example")
+        self.assertEqual((n.asked, n.command_sites()), ([], ["*.ok.example", "new.example"]))
+        self.assertNotIn("once", [m["op"] for m in self.sent], "the VM's other programs weren't refused, so they aren't allowed")
+        n._hour["new.example"] = time.time() - 1; self.assertEqual(n.command_sites(), ["*.ok.example"])
+        n.command_blocked([f"s{i}.example:443" for i in range(80)], "t~D~run"); self.assertEqual(len(n.asked), network.MAX_ASKED)
+
     def test_a_swarm_from_before_keeps_every_site_and_is_asked(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(protocol, "STATE_FILE", Path(d) / "s.json") as f:
             load = protocol.SwarmOrchestrator._load_settings

@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import task_transfer as T
 from egress import clean_site, site_allowed
@@ -86,13 +86,16 @@ def _net(sites: List[str]) -> dict:
     return {"sites": sites, "net": "*" in sites}
 
 
-def _blocked(reply: dict, sites: List[str]) -> str:
+def _blocked(reply: dict, sites: List[str], tell: Optional[Callable[[List[str]], None]] = None) -> str:
+    """What the Goober reads about refused sites. `tell` hears of them too, to ask the person (#358)."""
     if "blocked" not in reply:
         return "\n[NETWORK] This VM's task runner is older and gives commands no network. A ./vm.sh rebuild updates it." if sites else ""
     hosts = [h for h in reply["blocked"] if isinstance(h, str)][:10]
     if not hosts: return ""
+    if tell: tell(hosts)
     return (f"\n[NETWORK] Refused: {', '.join(hosts)}. A command reaches only the sites named with it, on ports 80 and 443. If "
-            "you need one, run it again with sites=\"example.com\" (goober_run, goober_serve); the user may have to allow it.")
+            "you need one, run it again with sites=\"example.com\" (goober_run, goober_serve); the user may have to allow it."
+            + (" The user also sees the refusal in the app and can allow the site there." if tell else ""))
 
 
 def space_key(tid: str, repo) -> str:
@@ -346,7 +349,7 @@ def _skipped(skipped: list) -> str:
 
 
 async def run_command(client: Client, ws_root, repo, tid: str, command: str, timeout: int, sites: Iterable[str] = (),
-                      who: str = "") -> str:
+                      who: str = "", tell: Optional[Callable[[List[str]], None]] = None) -> str:
     """@RUN in the sandbox. Returns the text the Goober sees, in the same shape as an unsandboxed run."""
     repo, sites = Path(repo), list(sites)
     try:
@@ -361,11 +364,11 @@ async def run_command(client: Client, ws_root, repo, tid: str, command: str, tim
     if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
     if "not a git repository" in text:
         note += "\n(There is no .git in the sandbox: use goober_git and goober_diff, or run one plain read-only git command.)"
-    return f"RUN {command} -> exit {code} (sandboxed)\n{BT3}\n{text}\n{BT3}{note}{_blocked(r, sites)}"
+    return f"RUN {command} -> exit {code} (sandboxed)\n{BT3}\n{text}\n{BT3}{note}{_blocked(r, sites, tell)}"
 
 
 async def serve_command(client: Client, repo, tid: str, command: str, port: int, sites: Iterable[str] = (),
-                        who: str = "") -> str:
+                        who: str = "", tell: Optional[Callable[[List[str]], None]] = None) -> str:
     """@SERVE in the sandbox: the runner relays the VM's 127.0.0.1:port into it."""
     sites = list(sites)
     try:
@@ -376,9 +379,9 @@ async def serve_command(client: Client, repo, tid: str, command: str, port: int,
         return f"[SERVE ERROR] sandbox: {e}"
     if r.get("up"):
         return (f"SERVING `{command}` on http://localhost:{port} (sandboxed) — look at it with "
-                f"@SHOT:http://localhost:{port}\n{BT3}\n{r.get('log', '')}\n{BT3}{_blocked(r, sites)}")
+                f"@SHOT:http://localhost:{port}\n{BT3}\n{r.get('log', '')}\n{BT3}{_blocked(r, sites, tell)}")
     return (f"[SERVE ERROR] `{command}` did not start listening on port {port} within {SERVE_WAIT}s (sandboxed). "
-            f"Output:\n{BT3}\n{r.get('log', '')}\n{BT3}{_blocked(r, sites)}")
+            f"Output:\n{BT3}\n{r.get('log', '')}\n{BT3}{_blocked(r, sites, tell)}")
 
 
 async def end_task(client: Client, tid: str):

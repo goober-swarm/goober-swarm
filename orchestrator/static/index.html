@@ -2007,12 +2007,16 @@ async function setRunMode(value) {
   setSetting('run_mode', value);
 }
 function delNet(k, p) { setSetting(k, last.settings[k].filter(x => x !== p)); }
+const siteFor = a => (a.who || '').split(',')[0].split('~')[1] || '';      // the Goober a refused site was for
 async function decideSite(hosts, decision) {
+  const a = (last.network.asked || []).find(x => x.host === hosts[0]) || {};
+  if (decision === 'always' && !await ask({title: `Always allow ${hosts[0]}?`, ok: 'Always allow',
+    text: `${siteFor(a) || 'A program in the VM'} tried to reach it. From now on every Goober can, in every task, without asking you. You can take it off the list in Settings.`})) return;
   for (const host of hosts) if (!await api('/api/network/site', {host, decision})) return;
   toast(decision === 'deny' ? 'Refused' : 'Allowed: the Goober reaches it on its next try');
 }
 function renderSites(d) {
-  const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify(net.asked.map(a => [a.host, a.who]));
+  const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify(net.asked.map(a => [a.host, a.who, a.by]));
   $('netask').hidden = !(net.on && s.net_ask) || !!s.sandbox_ask;      // one question at a time
   $('guardask').hidden = !s.guard_ask || !!s.sandbox_ask || !$('netask').hidden;
   const box = $('siteask');
@@ -2020,10 +2024,10 @@ function renderSites(d) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const hosts = net.asked.map(a => a.host), js = x => escA(JSON.stringify(x));
-  box.innerHTML = `<b>${hosts.length > 1 ? 'These sites were' : 'This site was'} refused. Allow ${hosts.length > 1 ? 'them' : 'it'}?</b> ${q('security.html#sites')}
-    ${net.asked.slice(-5).reverse().map(a => { const [tid, name] = a.who.split('~');
-      return `<div class="srow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><code>${esc(a.host)}</code>
-      <span class="meta">${name ? `for ${esc(name)}` : a.by === 'browser' ? 'a page in the browser' : 'a program in the VM'}${/^task-/.test(tid) ? `, <a href="#" style="color:var(--link)" onclick="openTask(${js(tid)});return false">task</a>` : ''}</span>
+  box.innerHTML = `<b>${hosts.length > 1 ? `${hosts.length} sites were` : 'A site was'} stopped, because ${hosts.length > 1 ? 'they aren\'t' : 'it isn\'t'} on your list</b> ${q('security.html#sites')}
+    ${net.asked.slice(-5).reverse().map(a => { const [tid] = a.who.split(',')[0].split('~'), name = siteFor(a);
+      return `<div class="srow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+      <span style="overflow-wrap:anywhere">${name ? `<b>${esc(name)}</b>` : a.by === 'browser' ? 'A page in the browser' : 'A program in the VM'} tried to reach <code>${esc(a.host)}</code>${a.by === 'command' ? ' with a command' : ''}${/^task-/.test(tid) ? ` · <a href="#" style="color:var(--link)" onclick="openTask(${js(tid)});return false">task</a>` : ''}</span>
       <button class="mini" onclick="decideSite([${js(a.host)}], 'once')">For an hour</button>
       <button class="mini warn" onclick="decideSite([${js(a.host)}], 'always')">Always</button>
       <button class="mini bad" onclick="decideSite([${js(a.host)}], 'deny')">No</button></div>`; }).join('')}
@@ -2689,7 +2693,7 @@ function renderSettings(d) {
 })();
 // NOTIFY:END
 
-let prevStatus = {}, prevAsking = {}, seenRuns = new Set(), unseen = 0, warmedFaces = new Set(), notifLog = [];
+let prevStatus = {}, prevAsking = {}, seenRuns = new Set(), seenSites = null, unseen = 0, warmedFaces = new Set(), notifLog = [];
 const iconCache = {}, iconPending = {};
 const NOTIFY_WINDOW_MS = 10000, NOTIFY_LIMIT = 3;
 function askNotify() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); }
@@ -2730,6 +2734,7 @@ async function showNotification(info, tid) {
     window.focus();
     const url = info.clickUrl || '';
     if (/^https?:/i.test(url)) window.open(url, '_blank', 'noopener');
+    else if (url === '#site') $('siteask').scrollIntoView({block: 'nearest'});
     else if (url.indexOf('#task=') === 0) openTask(decodeURIComponent(url.slice(6)));
     else openTask(tid);
     n.close();
@@ -2758,7 +2763,17 @@ function notify(title, body, tid) {
       clickUrl: tid ? '#task=' + tid : '#tasks'}, tid);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { unseen = 0; document.title = 'Goober Swarm'; } });
+function watchSites(d) {
+  const asked = (d.network && d.network.asked) || [], fresh = seenSites ? asked.filter(a => !seenSites.has(a.host)) : [];   // the first look only remembers
+  seenSites = new Set(asked.map(a => a.host));
+  for (const a of fresh) {
+    const name = siteFor(a);
+    notifyInfo({kind: 'needs_you', iconName: name || 'ORCHESTRATOR', tag: 'goober-site-' + a.host, clickUrl: '#site',
+      title: `${name || 'A program in the VM'} tried to reach ${a.host}`, body: 'It was stopped, because the site isn\'t on your list. Allow it?'});
+  }
+}
 function watch(d) {
+  watchSites(d);
   const first = !Object.keys(prevStatus).length;
   if (first) {   // seed on page load: don't announce everything that is already true
     for (const t of d.tasks) { prevStatus[t.id] = t.status; prevAsking[t.id] = !!t.asking; }

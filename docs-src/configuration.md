@@ -78,7 +78,8 @@ Then, in the chat:
 | `/on`, `/off` | switches the swarm on or off |
 
 The bot tells you when a task is done or failed, and when a Goober writes to you in a task. It asks you, with buttons,
-when a Goober wants to run a command (**Allow once**, **Always**, **Deny**) and about Gooberverse events: a swarm
+when a Goober wants to run a command (**Allow once**, **Always**, **Deny**), when a site was stopped because it isn't on
+your list (**For an hour**, **Always…**, **No**), and about Gooberverse events: a swarm
 wants to connect, a friend asks for help, a friend finished your help request (**Apply to my repo**), a plaza invite.
 
 Only the paired chat can use the bot; every other chat is ignored, and pairing works once (the link's code is used
