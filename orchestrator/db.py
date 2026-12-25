@@ -6,7 +6,7 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "restart_resume", "errors", "lead_was_busy", "worktree", "pushed", "pr", "ship_held",
              "stalled_at", "stall_resumes", "branch",
              # the time budget (#117, #155, #169): without these a restart measured it from created_at again
-             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "repo")  # extra task fields kept in the JSON `meta` column
+             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "stall_count", "is_conductor", "repo")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [
@@ -40,6 +40,12 @@ class SwarmDB:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, provider TEXT, model TEXT,
                     verdict TEXT, tokens INTEGER DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS proposals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TIMESTAMP, action TEXT,
+                    task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+                    target TEXT DEFAULT '', reason TEXT DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_proposals_task_id ON proposals(task_id);
             """)
             for table, col, ddl in MIGRATIONS:
                 if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
@@ -119,6 +125,29 @@ class SwarmDB:
         with self._conn() as c:
             c.execute("INSERT INTO usage (ts, provider, model, verdict, tokens) VALUES (?,?,?,?,?)",
                       (time.time(), provider or "", model or "", verdict, max(0, int(tokens or 0))))
+
+    def save_proposal(self, action: str, task_id: str = None, target: str = "", reason: str = "",
+                      ts: float = None, task: str = None) -> int:
+        """Record one advisory conductor proposal (#183). Nothing applies it. `task` aliases `task_id`."""
+        tid = task_id if task_id is not None else task
+        with self._conn() as c:
+            cur = c.execute("INSERT INTO proposals (ts, action, task_id, target, reason) VALUES (?,?,?,?,?)",
+                            (time.time() if ts is None else ts, action or "", tid, target or "", reason or ""))
+            return cur.lastrowid
+
+
+
+    def load_proposals(self, task_id: str = None, limit: int = 300) -> List[dict]:
+        """Proposals, oldest first (newest `limit`); all tasks when `task_id` is None."""
+        q, args = "SELECT id, ts, action, task_id, target, reason FROM proposals", []
+        if task_id is not None:
+            q += " WHERE task_id=?"; args.append(task_id)
+        with self._conn() as c:
+            rows = c.execute(q + " ORDER BY id DESC LIMIT ?", args + [int(limit)]).fetchall()
+            return [dict(r) for r in reversed(rows)]
+
+    def load_task_proposals(self, tid: str, limit: int = 2000) -> List[dict]:
+        return self.load_proposals(task_id=tid, limit=limit)
 
     def usage_summary(self, hours: float = 24.0) -> Dict[str, dict]:
         """Per-provider rollup over a window: turns, outcomes and tokens. Quotas live per provider."""

@@ -260,6 +260,21 @@ async def gt_blocked(reason: str, ctx: Context) -> str:
     return await _gcall(ctx, "blocked", reason=reason)
 
 
+@gtools.tool(name="swarm_status", description="Return running tasks, lead, age, last activity, stall count, last failure verdict.")
+async def gt_swarm_status(ctx: Context, aim_at_target=None) -> str:
+    return await _gcall(ctx, "swarm_status", aim_at_target=aim_at_target)
+
+
+@gtools.tool(name="roster", description="Return each Goober's status, answer rate, rate-limit state and paid/free.")
+async def gt_roster(ctx: Context, aim_at_target=None) -> str:
+    return await _gcall(ctx, "roster", aim_at_target=aim_at_target)
+
+
+@gtools.tool(name="propose", description="Record a proposal (reassign_lead|cancel|split_hint|pick_issue) in the task feed and DB; nothing is applied.")
+async def gt_propose(ctx: Context, action: str, task: str, target: str = "", reason: str = "") -> str:
+    return await _gcall(ctx, "propose", action=action, task=task, target=target, reason=reason)
+
+
 _tools_server: Optional[uvicorn.Server] = None
 
 
@@ -916,6 +931,7 @@ class SettingsReq(BaseModel):
     sandbox: Optional[bool] = None
     searxng_url: Optional[str] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
+    conductor: Optional[bool] = None            # advisory conductor wake on repeated stalls/lead changes (#183)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
@@ -1034,7 +1050,7 @@ async def api_settings(req: SettingsReq):
         searxng_val = url
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
-                                    req.tool_goobers)
+                                    req.tool_goobers, req.conductor)
     except ValueError as e: raise HTTPException(400, str(e))
     # Apply live to the shared search object if accessible
     try:

@@ -61,7 +61,7 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           r"\bdenied (?:shell|terminal|file|write) access", re.I)
 # The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
 # used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
+CMD_RE = re.compile(r"^@(SWARM_STATUS|ROSTER|PROPOSE|TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
                     r"(?::[ \t]*|[ \t]*$)(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
@@ -177,7 +177,8 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
                     "sandbox": False,           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
                     "searxng_url": "http://127.0.0.1:8888",   # @WEB asks this SearXNG first, the VM's own (#97)
-                    "tool_goobers": ["*"]}      # Goobers that get the swarm's tools as tool calls (MCP, #116)
+                    "tool_goobers": ["*"],      # Goobers that get the swarm's tools as tool calls (MCP, #116)
+                    "conductor": False}         # advisory conductor turn on a stall/lead-replace (#183; off by default)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
@@ -227,6 +228,11 @@ LEAD_ORDER = ["DERP", "CHONK", "HONK", "GRONK", "SPLAT", "ZONK", "BLORP", "KLONK
 
 # Example tags are indented on purpose so an echoed prompt can never be parsed as commands.
 TAG_LINES = [
+        ("conductor", "  @SWARM_STATUS      running tasks: lead, age, last activity, stalls, last failure (read-only)\n"
+                          "                        conductor turns only; changes nothing"),
+        ("conductor", "  @ROSTER            each Goober: status, answer rate, rate-limit state, paid/free (read-only)"),
+        ("conductor", "  @PROPOSE:action|task|target|reason\n"
+                          "                        record an advisory proposal (reassign_lead|cancel|split_hint|pick_issue); nothing is applied"),
     ("all", "  @READ:path            file or directory; contents come back next turn. Big file: @READ:path:200-400\n"
             "                        (those lines, numbered). Nobody sends you files: read what you need yourself."),
     ("all", "  @EDIT:path            change part of a file: a fenced block with one or more hunks\n"
@@ -565,6 +571,7 @@ class Msg:
     sub: str = ""
     attempts: int = 0
     images: Tuple[str, ...] = ()   # screenshots for this turn (attached only for Goobers that can see)
+    conductor: bool = False        # advisory conductor turn (#183): swarm_status/roster/propose tools only, changes nothing
 
 
 @dataclass
@@ -581,6 +588,7 @@ class TurnCtx:
     forced: Dict[str, str] = field(default_factory=dict)
     looked: bool = False
     routed: bool = False
+    is_conductor: bool = False     # this turn is the advisory conductor (#183): only swarm_status/roster/propose; run_tool refuses mutations
     done: bool = False
     waiting: bool = False
     span: str = ""                   # this turn's trace span id: its tool calls are its children
@@ -654,7 +662,8 @@ class SwarmOrchestrator:
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
                         paid: Optional[str] = None, sandbox: Optional[bool] = None,
-                        searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None) -> dict:
+                        searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None,
+                        conductor: Optional[bool] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -675,6 +684,7 @@ class SwarmOrchestrator:
             self.settings["searxng_url"] = url
         if tool_goobers is not None:
             self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})   # "*": all
+        if conductor is not None: self.settings["conductor"] = bool(conductor)
         self._save_settings()
         return self.settings
 
@@ -1347,6 +1357,14 @@ class SwarmOrchestrator:
         base = intro + f"Repo tree:\n{self.ws.list_tree()}\n{self.tools_line}{summ}"
         if not task:
             return base + self._help(name, "helper") + f"FROM {m.sender}:\n{m.body}"
+        if m.conductor:   # advisory only (#183): no lead/helper work instructions, and nothing it does changes the task
+            return (base + "You are the CONDUCTOR for this turn: an advisor, not a worker. The swarm asks you to look at a stuck "
+                    "task and propose what to do next. Work only with goober_swarm_status and goober_roster, and record each "
+                    "recommendation with goober_propose(action, task, target, reason). Nothing you propose is applied "
+                    "automatically, and you must not edit, run, split, cancel or otherwise change the task yourself: the "
+                    "orchestrator keeps every mechanic. Finish with one short report of your proposals.\n"
+                    + self._help(name, "helper", m.goal, conductor=True)
+                    + f"GOAL: {m.goal}\nFROM {m.sender}:\n{m.body}")
         if name == task["lead"]:
             files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
             if task.get("branch"):
@@ -1646,6 +1664,7 @@ class SwarmOrchestrator:
         t["lead"] = lead
         self._note_lead(t, lead)
         self._save(t)
+        await self._maybe_conductor_wake(t)   # a retry with a new lead can be the 2nd change: conductor advice is due (#183)
         await self._post(Msg(tid, "USER", lead, t["goal"], body))
 
     async def retry_task(self, tid: str) -> str:
@@ -1919,7 +1938,7 @@ class SwarmOrchestrator:
     # ---------- per-agent parallel workers ----------
     async def _post(self, m: Msg):
         t = self.tasks.get(m.tid)
-        if t and t["status"] == "PAUSED":
+        if t and t["status"] == "PAUSED" and not m.conductor:   # a conductor turn runs now, even on a stalled (paused) task (#183)
             self.parked.setdefault(m.tid, []).append(m); return
         q = self.queues.setdefault(m.target, asyncio.Queue())
         await q.put(m)
@@ -1928,7 +1947,7 @@ class SwarmOrchestrator:
 
     def _coalesce(self, q: asyncio.Queue, m: Msg) -> Msg:
         """Merge other queued reports for the same task into this turn (a busy lead gets one turn, not five)."""
-        if m.sub: return m
+        if m.sub or m.conductor: return m   # a conductor turn is never merged away into somebody else's turn (#183)
         rest, merged = [], [m]
         while not q.empty():
             x = q.get_nowait()
@@ -1958,7 +1977,7 @@ class SwarmOrchestrator:
             await self.on.wait()
             m = self._coalesce(q, m)
             t = self.tasks.get(m.tid)
-            if t and t["status"] == "PAUSED":
+            if t and t["status"] == "PAUSED" and not m.conductor:   # conductor turns run on a stalled task too (#183)
                 self.parked.setdefault(m.tid, []).append(m); continue
             try:
                 async with sem:  # shared free pools (OpenCode, OpenRouter) get a few concurrent turns, not all
@@ -1967,7 +1986,7 @@ class SwarmOrchestrator:
                 traceback.print_exc()
                 self.log_msg("ORCHESTRATOR", "ALL", "ERROR", f"{type(e).__name__}: {e}", m.tid)
                 t = self.tasks.get(m.tid)
-                if t and t["status"] == "RUNNING":   # our bug, not the Goober's: tell it and carry on (a few times)
+                if t and t["status"] == "RUNNING" and not m.conductor:   # our bug, not the Goober's: tell it and carry on (a few times); a conductor turn is just dropped (#183)
                     t["errors"] = t.get("errors", 0) + 1
                     if t["errors"] <= 3:
                         await self._post(Msg(m.tid, "ORCHESTRATOR", m.target, m.goal,
@@ -2021,6 +2040,7 @@ class SwarmOrchestrator:
                 task["rate_handoffs"] = task.get("rate_handoffs", 0) + 1
             if self.tracer: self.tracer.span(m.tid, "handoff", time.time(), frm=m.target, to=alt, why=why)
             if self._limit_hit(task): return True
+            await self._maybe_conductor_wake(task)   # lead changed hands again: one advisory conductor turn at the 2nd change (#183)
             if not body.startswith(("[HANDOFF]", "You take over")):   # the new lead builds on what's there instead of starting over
                 running = ", ".join(f"{s['id']} ({s.get('to') or '?'})" for s in self._open_subs(task))
                 body = (f"[HANDOFF] You take over as LEAD from {m.target}, who {why}. Its finished work is in the repo "
@@ -2031,7 +2051,7 @@ class SwarmOrchestrator:
                         " @NOTE:progress|….\n" + body)
         if s := self._sub(task, m.sub): s["to"] = alt
         self._save(task)
-        await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
+        await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images, m.conductor))
         return True
 
     def _cooldown_left(self, name: str, now: Optional[float] = None) -> float:
@@ -2066,9 +2086,10 @@ class SwarmOrchestrator:
                      f"for {m.target} (about {wait}, until the provider's cooldown ends) instead of going to Goobers "
                      "less likely to answer. Press ▶ to carry on now.", task["id"])
 
-    def _help(self, name: str, role: str, goal: Optional[str] = None) -> str:
+    def _help(self, name: str, role: str, goal: Optional[str] = None, conductor: bool = False) -> str:
         """How this Goober uses the swarm's tools: MCP tool calls (#116), or the @ tags for scripted test Goobers."""
-        return goober_tools.tools_help(role) if self.uses_tools(name) else tags_help(role, goal)
+        return goober_tools.tools_help(role, conductor=conductor) if self.uses_tools(name) \
+            else tags_help("conductor" if conductor and role != "lead" else role, goal)
 
     async def consult(self, ctx: "TurnCtx", name: str, question: str) -> str:
         """goober_consult: a Goober asks a teammate something mid-turn, and the answer comes back as the tool's result.
@@ -2248,6 +2269,68 @@ class SwarmOrchestrator:
         hours = 2 ** min(resumes - STALL_RETRIES, 3)
         return min(STALL_BACKOFF * hours, STALL_BACKOFF_MAX)
 
+    # ---------- advisory conductor (#183): one short turn on a reliable free Goober when a task keeps stalling or
+    #            its lead keeps changing; it may only propose (swarm_status/roster/propose), nothing is applied ----------
+    def _conductor_due(self, task: dict) -> bool:
+        """A conductor wake is due: setting on, not woken yet for this task (task["is_conductor"] is the latch),
+        and the task stalled at least twice or its lead changed at least twice."""
+        if not self.settings.get("conductor") or task.get("kind") == "chat" or task.get("is_conductor"): return False
+        if max(task.get("stall_count", 0), task.get("stall_resumes", 0)) >= 2: return True
+        return max(0, len(task.get("leads") or []) - 1) >= 2
+
+    def _pick_conductor(self, task: dict) -> Optional[str]:
+        """The most reliable free (non-paid) Goober for the conductor turn: never the task's lead, nobody ruled out
+        for this task, nobody already failing on it or active on it; falls back to any usable non-paid Goober."""
+        ex = {task.get("lead")} | set(self._not_for(task)) | set(task.get("failed") or ()) | set(task.get("active") or ())
+        for ready_only in (True, False):
+            pool = [x for x, a in self.agents.agents.items()
+                    if x not in ex and self._usable(a) and not self._paid(x) and not self.stats_for(x)["benched"]
+                    and (a.auth_status == "READY" or not ready_only)]
+            if pool:
+                pool.sort(key=lambda x: (self._reliability(x), self._prescore(x, task.get("goal", ""), "lead")), reverse=True)
+                return pool[0]
+        return None
+
+    async def _conductor_wake(self, task: dict) -> bool:
+        """Run the one advisory conductor turn for a task that qualifies (see _conductor_due). Records nothing and
+        applies nothing itself: the Goober's goober_propose calls are stored by its handler (other part), and the
+        task's lead/status/steps are untouched (a conductor turn neither counts steps nor can trigger limits)."""
+        if not self._conductor_due(task): return False
+        name = self._pick_conductor(task)
+        if not name:
+            self.log_msg("ORCHESTRATOR", "USER", "CONDUCTOR",
+                         "A conductor turn is due for this task (it keeps stalling or changing lead), but no free "
+                         "non-paid Goober is available right now; it tries again at the next stall or lead change.", task["id"])
+            return False
+        task["is_conductor"] = True   # latch before any await: exactly one wake per task
+        stalls = max(task.get("stall_count", 0), task.get("stall_resumes", 0))
+        leads = task.get("leads") or []
+        prompt = (f"[CONDUCTOR] Task {task['id']} is stuck: it has stalled {stalls} time(s) and its lead changed "
+                  f"{max(0, len(leads) - 1)} time(s) ({' → '.join(leads[-6:]) or 'none'}); current lead: {task.get('lead') or '?'}, "
+                  f"status: {task.get('status')}. Status when it stalled: {task.get('result') or '(none recorded)'}.\n"
+                  "Look at the swarm as it is now: call goober_swarm_status and goober_roster, then record each "
+                  "recommendation with goober_propose(action, task, target, reason) where action is one of "
+                  "reassign_lead | cancel | split_hint | pick_issue, task is this task's id, target is who/what it "
+                  "concerns, and reason says why. Proposals are advisory only: nothing is applied automatically. "
+                  "Do not edit files, run commands, split parts or change this task yourself; finish with one short "
+                  "report of what you proposed and why.")
+        self.log_msg("ORCHESTRATOR", name, "CONDUCTOR",
+                     f"Conductor wake for {task['id']} ({name}): stalled {stalls}x, lead changed "
+                     f"{max(0, len(leads) - 1)}x; advisory only, proposals are recorded and nothing is applied.", task["id"])
+        await self._post(Msg(task["id"], "ORCHESTRATOR", name, task.get("goal", ""), prompt, conductor=True))
+        return True
+
+    async def _maybe_conductor_wake(self, task: Optional[dict]) -> bool:
+        return bool(task) and await self._conductor_wake(task)
+
+    def _schedule_conductor_wake(self, task: dict):
+        """Sync callers (e.g. _stall) ask for a wake: schedule it on the running loop when one is due."""
+        if not self._conductor_due(task): return
+        try:
+            asyncio.get_running_loop().create_task(self._conductor_wake(task))
+        except RuntimeError:
+            pass   # no loop (a sync caller/test): the latch is unset, so the next trigger tries again
+
     def _stall(self, task: dict, m: Msg, why: str):
         """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
         free then (the failed list is forgotten after half an hour)."""
@@ -2257,6 +2340,7 @@ class SwarmOrchestrator:
         if failed > 6: task.pop("failed")   # most have failed: give everyone another chance
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
         task["stalled_at"] = time.time()
+        task["stall_count"] = task.get("stall_count", 0) + 1   # the conductor wake counts stalls from here (#183)
         self._save(task)
         delay = self._stall_retry_delay(task.get("stall_resumes", 0))
         wait = f"{delay // 3600} h" if delay >= 3600 else f"{delay // 60} min"
@@ -2264,6 +2348,7 @@ class SwarmOrchestrator:
         self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}{detail}."
                                                       f" The swarm tries again by itself in {wait}. Press ▶ to carry on.",
                      task["id"])
+        self._schedule_conductor_wake(task)   # second stall (or later): one advisory conductor turn (#183)
 
     async def _retry_stalled(self, now: Optional[float] = None):
         """Retry stalled tasks with short initial intervals and an exponential backoff; a person-paused task has no
@@ -2294,6 +2379,7 @@ class SwarmOrchestrator:
             if not any(n not in excluded and self._usable(a) for n, a in self.agents.agents.items()):
                 continue
             t["stall_resumes"] = t.get("stall_resumes", 0) + 1
+            self._schedule_conductor_wake(t)   # resumed twice already (e.g. after a restart): conductor's advice is due (#183)
             t.pop("failed", None)   # everyone gets another chance; ranking prefers the ones that answer
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM",
                          f"↻ Continuing automatically after the stalled turn because no Goober could take it over "
@@ -2543,8 +2629,19 @@ class SwarmOrchestrator:
         if root not in self._task_ws: self._task_ws[root] = WorkspaceManager(root)
         return self._task_ws[root]
 
+    # commands a conductor turn may never run (#183): it advises with swarm_status/roster/propose (and may look, or report
+    # DONE/BLOCKED as a non-lead), but it changes nothing: no writes, edits, splits, cancels, runs, serves, asks or ships
+    CONDUCTOR_DENY = {"SPLIT", "CANCEL", "RUN", "SERVE", "ASK", "GIT", "TO", "NOTE", "DELEGATE", "HANDOFF",
+                      "SUBTASK", "APPROVE", "SHOT"}
+
     async def run_tool(self, ctx: "TurnCtx", kind: str, a: str, b):
         """Apply one command (a tag or a tool call) and trace it as a child of its turn."""
+        if getattr(ctx, "is_conductor", False) and (kind in ("write", "edit") or str(a).upper() in self.CONDUCTOR_DENY):
+            res = ("[CONDUCTOR] Refused: a conductor turn is advisory only. Use goober_swarm_status and goober_roster "
+                   "to look, and goober_propose to record what should happen; nothing you run changes the task.")
+            self.log_msg(ctx.m.target, "ORCHESTRATOR", kind.upper() if kind != "cmd" else str(a).upper(), res, ctx.m.tid)
+            ctx.fb.append(res)
+            return
         t1, before = time.time(), len(ctx.fb)
         if kind == "write": await self._do_write(ctx, a, b)
         elif kind == "edit": await self._do_edit(ctx, a, b)
@@ -2649,6 +2746,65 @@ class SwarmOrchestrator:
             res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
             if res is None: ctx.waiting = True
             else: fb.append(res)
+        elif cmd == "SWARM_STATUS":
+            if not getattr(ctx, "is_conductor", False):
+                fb.append("[CONDUCTOR] goober_swarm_status is only available in a conductor turn.")
+            else:
+                now = time.time()
+                live = [t for t in sorted(self.tasks.values(), key=lambda t: t.get("created_at") or 0)
+                        if t.get("status") in ("RUNNING", "PAUSED")]
+                def _ago(ts):
+                    if not ts: return "?"
+                    secs = max(0, int(now - ts))
+                    return f"{secs // 3600}h{secs % 3600 // 60}m" if secs >= 3600 else (f"{secs // 60}m" if secs >= 60 else f"{secs}s")
+                rows = []
+                for t in live:
+                    acts = [t.get("stalled_at") or 0]
+                    for n in ({t.get("lead")} | set(t.get("active") or [])):
+                        ag = self.agents.get(n) if n else None
+                        if ag is not None: acts.append(getattr(ag, "last_activity", 0) or 0)
+                    last_act = max(acts)
+                    verdict = (t.get("result") or "").strip()
+                    if not verdict:
+                        for fm in reversed(self.feed):
+                            if (getattr(fm, "task_id", "") or getattr(fm, "tid", "")) == t["id"] and getattr(fm, "kind", "") in ("BLOCKED", "ERROR", "PAUSED"):
+                                verdict = " ".join((getattr(fm, "body", "") or "").split())[:160]; break
+                    stalls = max(t.get("stall_count", 0) or 0, t.get("stall_resumes", 0) or 0)
+                    rows.append(f"- {t['id']} [{t.get('status')}] lead={t.get('lead') or '?'} age={_ago(t.get('created_at') or now)} "
+                                f"last_activity={_ago(last_act) if last_act else '?'} stalls={stalls} "
+                                f"last_failure={verdict or '(none)'} goal={' '.join((t.get('goal') or '').split())[:120]}")
+                fb.append("[SWARM STATUS] " + (f"{len(rows)} running/paused task(s):\n" + "\n".join(rows) if rows else "no running tasks."))
+                self.log_msg(target, "ORCHESTRATOR", "SWARM_STATUS", f"{len(rows)} task(s) reported", tid)
+        elif cmd == "ROSTER":
+            if not getattr(ctx, "is_conductor", False):
+                fb.append("[CONDUCTOR] goober_roster is only available in a conductor turn.")
+            else:
+                now = time.time(); rows = []
+                for n in sorted(self.agents.agents):
+                    a = self.agents.agents[n]
+                    limited = self._provider_rate_limited(n) or self._rate_now(n) or (getattr(a, "cooldown_until", 0) or 0) > now
+                    rows.append(f"- {n}: status={getattr(a, 'status', '?')} auth={getattr(a, 'auth_status', '?')} "
+                                f"answer_rate={self._answer_rate(n):.0%} rate_limit={'limited' if limited else 'ok'} "
+                                f"{'paid' if self._paid(n) else 'free'} reliability={self._reliability(n):.2f} busy={'yes' if self._busy(n) else 'no'}")
+                fb.append("[ROSTER] Goobers:\n" + ("\n".join(rows) or "(none)"))
+                self.log_msg(target, "ORCHESTRATOR", "ROSTER", f"{len(rows)} Goober(s) reported", tid)
+        elif cmd == "PROPOSE":
+            if not getattr(ctx, "is_conductor", False):
+                fb.append("[CONDUCTOR] goober_propose is only available in a conductor turn; nothing was recorded.")
+            else:
+                parts = (arg or "").split("|", 3) + ["", "", "", ""]
+                action, ptask, ptarget, reason = (parts[0].strip().lower(), parts[1].strip() or tid, parts[2].strip(), parts[3].strip())
+                if action not in ("reassign_lead", "cancel", "split_hint", "pick_issue"):
+                    fb.append(f"[PROPOSE ERROR] Unknown action {action!r}: use reassign_lead, cancel, split_hint or pick_issue. Nothing was recorded.")
+                else:
+                    try:
+                        pid = self.db.save_proposal(action, task_id=ptask, target=ptarget, reason=reason)
+                    except Exception as e:
+                        fb.append(f"[PROPOSE ERROR] Could not record the proposal: {e}")
+                    else:   # advisory only (#183): feed + DB record, and the task itself is untouched
+                        body = f"PROPOSE {action} task={ptask} target={ptarget}: {reason}"
+                        self.log_msg(target, "ORCHESTRATOR", "PROPOSE", body, ptask if ptask in self.tasks else tid)
+                        fb.append(f"[PROPOSE RECORDED #{pid}] {body} (advisory only; nothing was applied)")
         elif cmd == "TOOLS":
             fb.append("[TOOLS] Every tag you can use:\n" + tags_help("lead" if is_lead else "helper"))
         elif cmd == "NOTE":
@@ -2808,13 +2964,17 @@ class SwarmOrchestrator:
             # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
             fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
                       "(@RUN:cmd), read what comes back, then @DONE with what you found.")
-        elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
+        elif cmd == "DONE" and not getattr(ctx, "is_conductor", False) and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
             return
-        elif cmd == "DONE" and task and self._unbacked_claim(task, target, arg) == "hold":
+        elif cmd == "DONE" and not getattr(ctx, "is_conductor", False) and task and self._unbacked_claim(task, target, arg) == "hold":
             fb.append("[CLAIM CHECK] Your report says the tests pass, but no test run of yours in this task "
                       "passed (exit 0). @RUN the tests, read the result, then report what really happened.")
             return
         elif cmd == "DONE":
+            if getattr(ctx, "is_conductor", False):
+                # advisory conductor turn (#183): never finishes/blocks/reroutes the task, even if it became lead meanwhile
+                self.log_msg(target, "ORCHESTRATOR", "CONDUCTOR", f"conductor done: {(' '.join(arg.split())[:400] or '(no reason)')}", tid)
+                return
             if task and self._unbacked_claim(task, target, arg) == "note":
                 arg += "\n(⚠ unverified: the orchestrator saw no passing test run by this Goober in this task.)"
             wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
@@ -2862,6 +3022,10 @@ class SwarmOrchestrator:
                 self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(open_)}", tid)
             else:
                 fb.append("[WAIT] None of your parts is running: carry on, or @DONE / @BLOCKED.")
+        elif cmd in ("BLOCKED", "DONE") and getattr(ctx, "is_conductor", False):
+            # advisory conductor turn (#183): never finishes/blocks/reroutes the task, even if it became lead meanwhile
+            self.log_msg(target, "ORCHESTRATOR", "CONDUCTOR", f"conductor {cmd.lower()}: {(' '.join(arg.split())[:400] or '(no reason)')}", tid)
+            return
         elif cmd == "BLOCKED":
             acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
             if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
@@ -2872,6 +3036,8 @@ class SwarmOrchestrator:
             if task and self._tool_hint(tid, target, arg, fb): return
             if task and self._still_no_tools(tid, target, arg):
                 self.log_msg(target, "ORCHESTRATOR", "BLOCKED", f"{target} says it has no tools: {arg[:200]}", tid)
+                if m.conductor:
+                    return
                 if not await self._reroute(m, task, "says it has no tools"): self._stall(task, m, f"{target} says it has no tools")
                 ctx.done = True
                 return
@@ -2891,9 +3057,10 @@ class SwarmOrchestrator:
     async def _handle_msg(self, m: Msg):
         tid, sender, target, goal = m.tid, m.sender, m.target, m.goal
         task = self.tasks.get(tid)
-        if task and task["status"] != "RUNNING": return  # finished/cancelled while queued
+        if task and task["status"] != "RUNNING" and not (m.conductor and task["status"] == "PAUSED"):
+            return  # finished/cancelled while queued (a conductor turn still runs on a stalled, paused task: #183)
         if task and m.sub and (self._sub(task, m.sub) or {}).get("status") == "cancelled": return   # its part was stopped
-        if task and task.get("kind") in ("work", "demo") and task["lead"] and target != task["lead"]:
+        if task and task.get("kind") in ("work", "demo") and task["lead"] and target != task["lead"] and not m.conductor:
             s = self._sub(task, m.sub) if m.sub else None
             if s is None or s.get("to") != target:   # meant for the lead (a report, a follow-up), queued before a reroute
                 if s is None or s.get("status") not in OPEN:   # …not a part this Goober is doing: the lead it is
@@ -2901,6 +3068,9 @@ class SwarmOrchestrator:
 
         a = self.agents.get(target)
         if not self._usable(a):
+            if m.conductor:   # dropped, never rerouted into a real turn and never a stall cause (#183)
+                return self.log_msg("ORCHESTRATOR", sender, "BLOCKED",
+                                    f"conductor {target} is unavailable ({a.status}/{a.auth_status}); dropping the conductor turn", tid)
             if await self._reroute(m, task, f"is unavailable ({a.status}/{a.auth_status})"): return
             if task and not m.sub: return self._stall(task, m, f"{target} is unavailable")
             self._set_sub(task, m.sub, "blocked", f"{target} unavailable")
@@ -2913,10 +3083,10 @@ class SwarmOrchestrator:
         prompt = self.build_prompt(m, task)
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
-        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub)) and not m.conductor
         tctx, token, turn_span = None, "", spans.new_id()
         if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
-            tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span)
+            tctx = TurnCtx(m, task, is_lead, (not is_lead) and not m.conductor, "", span=turn_span, is_conductor=m.conductor)
             prompt = goober_tools.tags_to_tools(prompt)   # MCP is the only way it works: no tag wording left
             token = self.turn_tools.open(tctx, model=self.agents.model_for(a), prompt_chars=len(prompt))
         try:
@@ -2945,12 +3115,12 @@ class SwarmOrchestrator:
                              model=self.agents.model_for(a), tool_calls=bool(token))
         self._stat(target, turns=1, secs=time.time() - t0, fails=0 if ok else 1)
         self._stat(target, streak=0 if ok else self.stats.get(target, {}).get("streak", 0) + 1)
-        if task:
+        if task and not m.conductor:   # a conductor turn changes nothing about the task: no step, no usage, no budget (#183)
             task["steps"] += 1
             self._add_usage(task, target, m.sub, time.time() - t0, getattr(a, "last_tokens", 0) or 0)
             self._save(task)
         if task and task["status"] == "CANCELLED": return
-        if task and self._limit_hit(task): return
+        if task and not m.conductor and self._limit_hit(task): return
 
         salvaged = ""
         if verdict == "TIMEOUT" and task and tctx is None and (cut := self._salvage(reply)):
@@ -2975,7 +3145,8 @@ class SwarmOrchestrator:
                             f"[EARLIER ATTEMPT] {target} was cut off ({verdict}) after these steps, which already ran "
                             "(changes are in the repo; diff shows them): " + "; ".join(x[:120] for x in done)
                             + ". Build on them; don't redo them.\n" + re.sub(r"^\[EARLIER ATTEMPT\][^\n]*\n", "", m.body),
-                            m.sub, m.attempts, m.images)
+                            m.sub, m.attempts, m.images, m.conductor)
+            if m.conductor: return None   # a failed conductor turn is dropped: never rerouted, never stalls the task (#183)
             if await self._reroute(m, task, f"returned {verdict}"): return
             if task and not m.sub: return self._stall(task, m, f"{target} returned {verdict}")
             self._set_sub(task, m.sub, "blocked", f"{target} returned {verdict}")
@@ -2984,13 +3155,13 @@ class SwarmOrchestrator:
 
         # a lead that also took a part (a reroute can do that) does the part as a helper: no lead budgets, and its
         # @DONE reports the part instead of ending the task
-        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
-        is_helper = bool(task) and not is_lead
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub)) and not m.conductor
+        is_helper = bool(task) and not is_lead and not m.conductor
         reply = LEAK_RE.sub("", reply)
-        ctx = TurnCtx(m, task, is_lead, is_helper, reply, fb=[salvaged] if salvaged else [])
+        ctx = TurnCtx(m, task, is_lead, is_helper, reply, fb=[salvaged] if salvaged else [], is_conductor=m.conductor)
         if tctx is not None:   # what its tool calls did: their tag log feeds the reply-based checks; ends/routes apply now
             ctx = tctx
-            ctx.is_lead, ctx.is_helper = is_lead, is_helper
+            ctx.is_lead, ctx.is_helper, ctx.is_conductor = is_lead, is_helper, m.conductor
             ctx.fb[:0] = [salvaged] if salvaged else []
             ctx.reply = "\n".join(ctx.log) + "\n" + reply
             seen_done = False
@@ -3067,7 +3238,8 @@ class SwarmOrchestrator:
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith(("[FS OK]", "[NOTE OK]")) for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):
-            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._results(fb), m.sub, images=tuple(shots[-6:])))
+            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._results(fb), m.sub, images=tuple(shots[-6:]),
+                                 conductor=m.conductor))
         elif not (fb or routed or done or waiting):  # free-form answer with no tags
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "REPLY", reply[:1500], tid)
@@ -3077,6 +3249,8 @@ class SwarmOrchestrator:
                 # Nudging it (and replacing it as lead after two) handed tasks around every few minutes.
                 self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
                 self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(s['id'] for s in open_)}", tid)
+            elif task and m.conductor:   # a conductor turn that only talks is simply over: no nudge, no lead takeover (#183)
+                self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
             elif task:
                 n = self._nudges[tid] = self._nudges.get(tid, 0) + 1
                 self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
