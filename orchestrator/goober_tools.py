@@ -16,6 +16,7 @@ import secrets
 import time
 
 import pacing
+import task_sandbox
 from typing import Callable, Dict, List, Optional, Tuple
 
 TOOLS_PORT = int(os.environ.get("GOOBER_TOOLS_PORT", "5764"))   # 127.0.0.1 only: the Goobers' CLIs run on this machine
@@ -32,8 +33,10 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "search": ("Search the repo with ripgrep; matching lines come back.",
                {"pattern": ("regular expression", True), "glob": ("file glob, e.g. *.py (optional)", False)}),
     "diff": ("Show uncommitted changes (git diff).", {"path": ("limit to this path (optional)", False)}),
-    "run": ("Run a shell command in the repo (tests, builds) and get its output.",
-            {"command": ("the command", True)}),
+    "run": ("Run a shell command in the repo (tests, builds) and get its output. It may have no internet: package "
+            "managers reach their registries, anything else must be named in sites.",
+            {"command": ("the command", True),
+             "sites": ("sites the command must reach, e.g. example.com (optional; the user may have to allow them)", False)}),
     "edit": ("Change part of a file: replace the exact text `search` (must match once) with `replace`.",
              {"path": ("file", True), "search": ("exact existing lines", True), "replace": ("new lines", True)}),
     "write": ("Write a whole file (new or small files; prefer edit for existing ones).",
@@ -62,7 +65,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
               "steps": ("steps, separated by ; (optional)", False)}),
     "show": ("Show the user an image, GIF, video or sound you made; it plays in the chat.", {"path": ("file", True), "caption": ("caption", False)}),
     "serve": ("Start a dev server in the background (for shot); it stops when the task ends.",
-              {"command": ("the command", True), "port": ("its port", True)}),
+              {"command": ("the command", True), "port": ("its port", True),
+               "sites": ("sites it must reach (optional, as for run)", False)}),
     "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "
              "blocker or progress (the lead's running note of what is done and left).",
              {"kind": ("finding|decision|interface|blocker|progress", True), "text": ("the note", True)}),
@@ -144,10 +148,12 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
     if tool == "show":
         return "cmd", "SHOW", a["path"].strip() + (f"|{a['caption'].strip()}" if a.get("caption", "").strip() else "")
     if tool == "serve":
-        return "cmd", "SERVE", f"{a['command'].strip()}|{a['port'].strip()}"
+        return "cmd", "SERVE", task_sandbox.with_sites(a.get("sites", "").split(), f"{a['command'].strip()}|{a['port'].strip()}")
+    if tool == "run":
+        return "cmd", "RUN", task_sandbox.with_sites(a.get("sites", "").split(), a["command"].strip())
     if tool == "consult":
         return "consult", a.get("name", "").strip(), a["question"].strip()
-    key = {"diff": "path", "run": "command", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
+    key = {"diff": "path", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""
 

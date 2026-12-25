@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 import selfdev
+import task_sandbox
 
 # owner/repo, github.com/owner/repo, https://host/path(.git), git@github.com:owner/repo(.git)
 _SHORT = re.compile(r"^(?:github\.com/)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
@@ -606,6 +607,13 @@ class WorkspaceManager:
         _, out = self._git(["status", "-s"])
         return out or "Clean working tree."
 
+    # Where the commit gates run the repo's code: a callable giving the sandbox's client, or None for outside it.
+    # The orchestrator sets it from Settings → Where commands run (#349).
+    gate_client = None
+
+    def _self_gate(self, repo: Path, sha: str) -> selfdev.GateResult:
+        return selfdev.run_gate(repo, sha, sandbox=self.gate_client() if self.gate_client else None)
+
     def _external_test_gate(self, base: str) -> Tuple[bool, str]:
         """Run recognized repository tests in a fresh checkout with a credential-free environment."""
         rc, changed = self._git(["diff", "--name-only", f"origin/{base}...HEAD"])
@@ -692,12 +700,12 @@ class WorkspaceManager:
         def remaining() -> float:
             return deadline - time.monotonic()
 
-        def run_step(command: list, cwd: Path, timeout: float = 0) -> Tuple[bool, str]:
+        def run_step(command: list, cwd: Path, timeout: float = 0, run=subprocess.run) -> Tuple[bool, str]:
             limit = min(timeout, remaining()) if timeout > 0 else remaining()
             if limit <= 0:
                 return False, f"{' '.join(command)} timed out (overall gate limit {total_timeout:.0f}s exceeded)"
             try:
-                result = subprocess.run(command, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=limit)
+                result = run(command, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=limit)
             except subprocess.TimeoutExpired:
                 return False, f"{' '.join(command)} timed out after {limit:.0f}s"
             except OSError as e:
@@ -707,6 +715,8 @@ class WorkspaceManager:
                 return False, f"{' '.join(command)} failed (exit {result.returncode}): {tail}"
             return True, ""
 
+        client = self.gate_client() if self.gate_client else None
+        box = task_sandbox.GateBox(client, src, self._slug() or str(root)) if client else None
         try:
             ok, why = run_step(["git", "clone", "--quiet", "--no-local", "--no-checkout", str(root), str(src)], tmp, 300)
             if not ok:
@@ -715,12 +725,13 @@ class WorkspaceManager:
             if not ok:
                 return False, f"checkout of gated commit failed: {why}{verify_note}"
             for command in commands:
-                ok, why = run_step(command, src)
+                ok, why = run_step(command, src, run=box.run if box else subprocess.run)
                 if not ok:
                     return False, f"{why}{verify_note}"
             source = f" ({verify_source})" if verify_source else ""
             return True, f"passed{source} in a fresh credential-free clone: {'; '.join(' '.join(c) for c in commands)}{verify_note}"
         finally:
+            if box: box.close()
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _external_gated_push(self, msg: str, branch: str = "", task_id: str = "") -> str:
@@ -796,7 +807,7 @@ class WorkspaceManager:
         self._identity(self.active_repo)
         if self._is_self():
             return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id,
-                                      pr=self._self_pr, branch=branch)
+                                      gate=self._self_gate, pr=self._self_pr, branch=branch)
         if self.expected_repo:
             return self._external_gated_push(msg, branch, task_id)
         self._git(["add", "-A"])

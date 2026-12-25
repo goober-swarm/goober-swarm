@@ -202,7 +202,7 @@ class TestRunnerProtocol(TempCase):
         asyncio.run(go())
 
     def test_bwrap_argv_isolates(self):
-        argv = R.bwrap_argv("/usr/bin/bwrap", Path("/w"), Path("/h"), 7, "make test", net=True, port=8000)
+        argv = R.bwrap_argv("/usr/bin/bwrap", Path("/w"), Path("/h"), 7, "make test", port=8000)
         for flag in ("--unshare-net", "--unshare-user", "--unshare-pid", "--disable-userns", "--clearenv", "--die-with-parent"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[-3:], ["/bin/sh", "-c", "make test"])
@@ -263,9 +263,9 @@ class TestRunCommand(TempCase):
 
 
 class TestWiring(unittest.TestCase):
-    def test_setting_defaults_off_and_reaches_the_api_and_ui(self):
+    def test_setting_defaults_on_and_reaches_the_api_and_ui(self):
         import protocol
-        self.assertIs(protocol.DEFAULT_SETTINGS["sandbox"], False)
+        self.assertIs(protocol.DEFAULT_SETTINGS["sandbox"], True)
         main = (ROOT / "orchestrator/main.py").read_text()
         self.assertIn("sandbox: Optional[bool] = None", main)
         self.assertIn("req.sandbox", main)

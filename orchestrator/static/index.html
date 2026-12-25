@@ -338,6 +338,8 @@
   .files a { color:var(--link); text-decoration:none; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 8px; }
   .settings { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:4px 12px; }
   .settings summary { cursor:pointer; color:var(--muted); padding:5px 0; }
+  #sandboxask { margin:10px auto 0; max-width:900px; padding:10px 14px; border:1px solid #d29922; border-radius:8px; font-size:13px; }
+  #sandboxask .btns { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
   .settings .srow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; font-size:12.5px; }
   .settings label { color:var(--muted); min-width:120px; }
   .chip { display:inline-flex; gap:4px; align-items:center; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 4px 1px 8px; font-size:11.5px; }
@@ -391,6 +393,13 @@
   <button id="tab-scout" onclick="showTab('scout')"><span class="ti">🧭</span> <span class="tl">Scout</span></button>
   <button id="tab-verse" onclick="verseGo('home', '', false)"><span class="ti">🌌</span> <span class="tl">Gooberverse</span> <span class="cnt" id="versetab" style="display:none"></span></button>
 </nav>
+
+<div id="sandboxask" role="region" aria-label="Turn on the sandbox?" hidden><b>Run commands in the sandbox?</b>
+  Now they run as the VM's own user, who can read your AI logins and saved keys. In the sandbox a command sees only a copy
+  of the repo, and reaches only the package registries and the sites you allow. New installs start this way.
+  <a class="q" data-doc="concepts.html#sandbox"></a>
+  <div class="btns"><button class="mini" onclick="setSetting('sandbox', true)">Turn on the sandbox</button>
+    <button class="mini sec" onclick="setSetting('sandbox', false)">Keep it off</button></div></div>
 
 <div class="pane" id="pane-tasks"><div class="wrap"><h2 class="sr">Tasks</h2>
   <div class="newtask">
@@ -1810,7 +1819,13 @@ function retryTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/retry
 function retrySub(tid, sid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/subtasks/${sid}/retry`, {}, `Retrying ${sid}`); }
 async function decideRun(rid, decision, cmd) {
   let pattern = '';
-  if (decision === 'always') {
+  const [, sites, bare] = cmd.match(/^\[sites ([^\]\n]*)\] ([\s\S]*)$/) || [null, '', cmd];
+  cmd = bare;
+  if (decision === 'always' && sites) {
+    if (!await ask({title: 'Always allow this site?', ok: 'Always allow',
+      text: `From now on every command the swarm runs may reach ${sites.split(' ').join(', ')}. You can take it back in Settings.`})) return;
+  }
+  if (decision === 'always' && !(sites && last.settings.run_mode === 'all')) {
     const meta = /[;&|`$<>(){}\n]/.test(cmd), first = cmd.trim().split(/\s+/)[0];
     pattern = await ask({title: 'Always allow commands like this', ok: 'Always allow',
       text: 'The exact command, or a pattern with * (e.g. "pytest *"). Patterns never match commands that chain with ; && | and the like.',
@@ -1947,6 +1962,11 @@ function addAllow() {
   const el = $('allowin'), p = el.value.trim(); if (!p) return;
   setSetting('run_allow', [...last.settings.run_allow, p]); el.value = '';
 }
+function addSite() {
+  const el = $('sitein'), p = el.value.trim(); if (!p) return;
+  setSetting('run_sites', [...last.settings.run_sites, p]); el.value = '';
+}
+function delSite(p) { setSetting('run_sites', last.settings.run_sites.filter(x => x !== p)); }
 function delAllow(p) { setSetting('run_allow', last.settings.run_allow.filter(x => x !== p)); }
 
 // ---------- fuel gauge: how close a Goober is to its free-tier limit ----------
@@ -2201,8 +2221,8 @@ function bubble0(m) {
   if (k === 'BID') return `<div class="cm bid">${linkifiedMd(m.body)} <span class="meta">· ${time}</span></div>`;
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
-    const open = last && last.pending_runs.some(r => r.id === rid);
-    return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(cmd)}</code></pre>
+    const open = last && last.pending_runs.some(r => r.id === rid), site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
+    return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run${site ? ` this, and let it reach <b>${esc(site.split(' ').join(', '))}</b>` : ''} · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(site ? cmd.slice(cmd.indexOf('] ') + 2) : cmd)}</code></pre>
       ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
       <button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>
       <button class="mini bad" onclick="decideRun('${rid}','deny','')">✗ Deny</button></div>` : '<span class="meta">decided</span>'}</div>`;
@@ -2333,6 +2353,7 @@ function renderChat(d, fromThread) {
 
 function renderSettings(d) {
   const s = d.settings, key = JSON.stringify(s);
+  $('sandboxask').hidden = !s.sandbox_ask;
   if ($('setbody').dataset.key === key) return;
   $('setbody').dataset.key = key;
   $('setbody').innerHTML = `
@@ -2356,15 +2377,20 @@ function renderSettings(d) {
       <select aria-label="Running commands" onchange="setSetting('run_mode', this.value)">
         <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
-        <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>⚠ Allow everything (inside the VM)</option></select>
+        <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>${s.sandbox ? '⚠ Allow every command (a new site still asks)' : '⚠ Allow everything (inside the VM)'}</option></select>
       ${q('webapp.html#run-approvals')}</div>
     <div class="srow"><label>SearXNG for goober_web (tried before DuckDuckGo)</label>
       <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="http://127.0.0.1:8888 is the VM's own; empty: DuckDuckGo only"></div>
     <div class="srow"><label>Where commands run</label>
       <select aria-label="Where commands run" onchange="setSetting('sandbox', this.value === 'on')">
-        <option value="off" ${!s.sandbox ? 'selected' : ''}>In the VM, as the orchestrator's user</option>
-        <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 Sandbox: a private copy, as goober-task</option></select>
-      ${q('command-sandbox.html')}</div>
+        <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 In the sandbox: a copy of the repo, no logins or keys</option>
+        <option value="off" ${!s.sandbox ? 'selected' : ''}>⚠ In the VM, as its own user (can read your logins and keys)</option></select>
+      ${q('concepts.html#sandbox')}</div>
+    ${s.sandbox ? `<div class="srow"><label>Sites commands may reach</label>
+      <span class="meta">package registries, for package managers</span>
+      ${s.run_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delSite(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
+      <input id="sitein" aria-label="Site commands may reach" placeholder="e.g. example.com  or  *.example.com" style="max-width:220px" onkeydown="if(event.key==='Enter')addSite()">
+      <button class="mini" onclick="addSite()">Add</button> ${q('concepts.html#sandbox')}</div>` : ''}
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove pattern" onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
       <input id="allowin" aria-label="Always allow pattern" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">

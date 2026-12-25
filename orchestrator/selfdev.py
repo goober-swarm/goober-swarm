@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+import task_sandbox
+
 SELF_REPO = os.environ.get("GOOBER_SELF_REPO", "goober-swarm/goober-swarm").strip().lower()
 STATE_DIR = Path(os.environ.get("GOOBER_SELFDEV_DIR", str(Path.home() / ".config" / "goober" / "selfdev")))
 LEDGER = "pushes.jsonl"
@@ -60,20 +62,24 @@ def _gate_env(home: str) -> dict:
 
 
 def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = subprocess.run,
-             python: str = sys.executable) -> GateResult:
+             python: str = sys.executable, sandbox: Optional[task_sandbox.Client] = None) -> GateResult:
     """Check out `sha` of `repo` in a fresh temporary clone and run compileall + the full unit suite there.
-    Fails closed: any error, timeout or non-zero exit is a failed gate."""
+    Fails closed: any error, timeout or non-zero exit is a failed gate. With `sandbox`, the commit's own code runs only
+    there (#349); without a working sandbox the gate then fails."""
     t0 = time.time()
     tmp = Path(tempfile.mkdtemp(prefix="goober-gate-"))
     src, home = tmp / "src", tmp / "home"
     home.mkdir()
     env = _gate_env(str(home))
+    box = task_sandbox.GateBox(sandbox, src, SELF_REPO) if sandbox else None
+    code = box.run if box else run      # what runs the commit's code; `run` alone only makes the clone
+    if box: python = "python3"          # the sandbox's own
 
     def step(name: str, cmd: List[str], cwd: Path) -> Optional[GateResult]:
         left = timeout - (time.time() - t0)
         if left <= 0: return GateResult(False, name, f"gate timed out after {timeout}s", time.time() - t0)
         try:
-            p = run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=left)
+            p = (run if name == "clone" else code)(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=left)
         except subprocess.TimeoutExpired:
             return GateResult(False, name, f"gate timed out after {timeout}s", time.time() - t0)
         except OSError as e:
@@ -117,7 +123,7 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
         if link_changed:
             cargo_env = env   # _gate_env already names the toolchain and Cargo's caches
             try:
-                cp = run(["cargo", "--version"], cwd=str(src / "link"), env=cargo_env, capture_output=True, text=True, timeout=30)
+                cp = code(["cargo", "--version"], cwd=str(src / "link"), env=cargo_env, capture_output=True, text=True, timeout=30)
                 if cp.returncode != 0:
                     return GateResult(False, "cargo", "cargo is required to gate link/ changes but is missing or broken", time.time() - t0)
             except OSError as e:
@@ -126,7 +132,7 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
             if left <= 0:
                 return GateResult(False, "cargo", f"gate timed out after {timeout}s", time.time() - t0)
             try:
-                p = run(["cargo", "test", "--locked"], cwd=str(src / "link"), env=cargo_env,
+                p = code(["cargo", "test", "--locked"], cwd=str(src / "link"), env=cargo_env,
                         capture_output=True, text=True, timeout=left)
             except subprocess.TimeoutExpired:
                 return GateResult(False, "cargo", f"gate timed out after {timeout}s", time.time() - t0)
@@ -137,6 +143,7 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
 
         return GateResult(True, "passed", "", time.time() - t0)
     finally:
+        if box: box.close()
         shutil.rmtree(tmp, ignore_errors=True)
 
 

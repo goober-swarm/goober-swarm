@@ -1,4 +1,4 @@
-import asyncio, json, logging, os, socket, time
+import asyncio, functools, json, logging, os, socket, time
 from pathlib import Path
 from typing import List, Optional
 import uvicorn
@@ -37,7 +37,7 @@ agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
-bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
+bridge = issue_bridge.IssueBridge(swarm, revert=functools.partial(selfdev.revert_on_main, gate=swarm.run_gate))   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
 swarm.on_finish.append(lambda t: _eval_finished(t))   # (defined below; called only once tasks run)
 swarm.tracer = spans.Tracer()   # spans per turn, tool call and handoff; OTLP export when configured (plan 18)
@@ -914,6 +914,7 @@ class SettingsReq(BaseModel):
     paid: Optional[str] = None
     run_allow: Optional[List[str]] = None
     sandbox: Optional[bool] = None
+    run_sites: Optional[List[str]] = None      # sites every sandboxed command may reach (#349)
     searxng_url: Optional[str] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
@@ -1019,6 +1020,7 @@ async def api_task_template(req: TemplateReq):
 async def api_settings(req: SettingsReq):
     """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`,
     `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox),
+    `run_sites` (sites every sandboxed command may reach: "example.com", "*.example.com" or "*"),
     `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
@@ -1034,7 +1036,7 @@ async def api_settings(req: SettingsReq):
         searxng_val = url
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
-                                    req.tool_goobers)
+                                    req.tool_goobers, req.run_sites)
     except ValueError as e: raise HTTPException(400, str(e))
     # Apply live to the shared search object if accessible
     try:

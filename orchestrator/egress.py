@@ -11,12 +11,15 @@ arrives as an HTTP proxy request. For each one we:
   4. connect to the exact address we checked. Chrome never resolves names itself, so DNS rebinding and
      check-then-use races have nothing to work with.
 
+A caller can also give a list of allowed sites (#349: the command sandbox does). Then a name that is not on it is refused
+before it is looked up, so not even a DNS question about it leaves the VM.
+
 Refusals answer 403 and are kept in a short log. If this proxy is not running, Chrome reaches nothing (fail closed).
 Run: python3 egress.py [--port 5763]   Standard library only.
 """
-import argparse, asyncio, ipaddress, socket, sys, time
+import argparse, asyncio, ipaddress, re, socket, sys, time
 from collections import deque
-from typing import Awaitable, Callable, Deque, List, Optional, Tuple
+from typing import Awaitable, Callable, Deque, Iterable, List, Optional, Tuple
 
 PORT = 5763
 # Loopback ports a page may never reach: the orchestrator UI/API, MCP, Chrome's DevTools, and this proxy.
@@ -67,6 +70,28 @@ def judge(ip_s: str, port: int, local_ports_ok: Callable[[int], bool]) -> Option
     return None
 
 
+SITE_RE = re.compile(r"(\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+SITE_PORTS = (80, 443)
+
+
+def clean_site(site) -> Optional[str]:
+    """A site as the allowed lists hold it: "example.com" (that name only), "*.example.com" (the names under it), or
+    "*" (any public address). None if it is none of these."""
+    s = site.strip().lower().rstrip(".") if isinstance(site, str) else ""
+    if s == "*": return s
+    if len(s) > 253 or not SITE_RE.fullmatch(s): return None
+    return None if s.startswith("*.") and s.count(".") < 2 else s   # "*.com" is not a site
+
+
+def site_allowed(host: str, port: int, sites: Iterable[str]) -> bool:
+    """Is this host on the list? Named sites are reachable on ports 80 and 443 only."""
+    sites = set(sites)
+    if "*" in sites: return True
+    if port not in SITE_PORTS: return False
+    parts = host.split(".")
+    return host in sites or any("*." + ".".join(parts[i:]) in sites for i in range(1, len(parts)))
+
+
 def default_local_ports_ok(port: int) -> bool:
     return port >= 1024 and port not in LOCAL_BLOCKED_PORTS
 
@@ -85,13 +110,18 @@ async def system_open(ip: str, port: int):
 
 class Egress:
     def __init__(self, resolve: Resolver = system_resolve, opener: Opener = system_open,
-                 local_ports_ok: Callable[[int], bool] = default_local_ports_ok):
+                 local_ports_ok: Callable[[int], bool] = default_local_ports_ok,
+                 sites: Optional[Iterable[str]] = None):
+        """sites: the only sites that may be reached (clean_site's form); None: every public address."""
+        self.sites = None if sites is None else frozenset(sites)
         self.resolve, self.opener, self.local_ports_ok = resolve, opener, local_ports_ok
         self.refused: Deque[dict] = deque(maxlen=200)
         self.sem = asyncio.Semaphore(MAX_CONNS)
 
     async def decide(self, host: str, port: int) -> Tuple[Optional[str], Optional[str]]:
         """(address to connect to, None) or (None, reason). Every answer must pass, or none is used."""
+        if self.sites is not None and not site_allowed(host, port, self.sites):
+            return None, "not on the list of allowed sites"
         try:
             ips = await asyncio.wait_for(self.resolve(host, port), CONNECT_TIMEOUT)
         except (OSError, asyncio.TimeoutError, UnicodeError):
