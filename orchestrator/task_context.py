@@ -1,0 +1,97 @@
+"""Files a client attaches to a task (`submit_task(context_files=...)`, #365).
+
+Names and contents are a stranger's text. The files live outside every repository, in <workspace>/.goober/context/<task id>/,
+so they can't be committed, and the swarm's file tools can't reach that folder: a Goober reads them with its read tool as
+task-context/<name>, and only this module opens them. They are deleted when the task ends."""
+import os, re, shutil
+from pathlib import Path
+from typing import Dict, Iterable, List
+
+MAX_FILES = 20
+MAX_FILE_BYTES = 200_000
+MAX_TOTAL_BYTES = 1_000_000
+MAX_NAME = 200
+PREFIX = "task-context/"     # what a Goober puts before the name
+LINE_MAX = 2000              # a longer line (minified JSON) is shown in pieces, so a line range can reach all of it
+PART_RE = re.compile(r"\w[\w.\- ]*")   # one folder or file name: no "..", ":" or "\", no dotfiles, no control characters
+
+
+def check(files) -> Dict[str, bytes]:
+    """The files as name -> bytes. Raises ValueError, saying what is wrong, before anything is written."""
+    if not files: return {}
+    if not isinstance(files, dict): raise ValueError("context_files must map file names to their text")
+    if len(files) > MAX_FILES: raise ValueError(f"context_files: {len(files)} files, at most {MAX_FILES} are allowed")
+    out, total = {}, 0
+    for name, text in files.items():
+        shown = repr(name)[:120]
+        if not isinstance(name, str) or not isinstance(text, str):
+            raise ValueError(f"context_files: {shown} must be a file name with its text")
+        if len(name) > MAX_NAME: raise ValueError(f"context_files: {shown} is longer than {MAX_NAME} characters")
+        if not all(PART_RE.fullmatch(p) and p == p.rstrip(" .") for p in name.split("/")):
+            raise ValueError(f"context_files: {shown} is not allowed. Use a relative path such as context/brief.md, with "
+                             "letters, digits, '.', '-', '_' and spaces")
+        try: data = text.encode("utf-8")
+        except UnicodeEncodeError: raise ValueError(f"context_files: {shown} is not valid text") from None
+        if len(data) > MAX_FILE_BYTES:
+            raise ValueError(f"context_files: {shown} has {len(data)} bytes, at most {MAX_FILE_BYTES} per file are allowed")
+        total += len(data)
+        if total > MAX_TOTAL_BYTES: raise ValueError(f"context_files: more than {MAX_TOTAL_BYTES} bytes in total")
+        out[name] = data
+    folded = {n.casefold() for n in out}
+    if len(folded) < len(out): raise ValueError("context_files: two names differ only in upper and lower case")
+    for n in folded:
+        parts = n.split("/")
+        if any("/".join(parts[:i]) in folded for i in range(1, len(parts))):
+            raise ValueError(f"context_files: {n!r} needs a folder where another file is")
+    return out
+
+
+def _base(root) -> Path:
+    return Path(root).resolve() / ".goober" / "context"
+
+
+def folder(root, tid: str) -> Path:
+    if not re.fullmatch(r"[\w-]+", tid): raise ValueError(f"bad task id: {tid!r}")
+    return _base(root) / tid
+
+
+def _inside(d: Path, name: str) -> Path:
+    """The file's real path. Refuses one that a symlink takes out of the task's folder."""
+    p = d / name
+    if d.resolve() != d or p.resolve() != p or not p.is_relative_to(d): raise ValueError(f"{name!r} leaves the task's folder")
+    return p
+
+
+def write(root, tid: str, files: Dict[str, bytes]):
+    d = folder(root, tid)
+    d.mkdir(parents=True, mode=0o700)   # (an existing folder is an error: it isn't this task's)
+    try:
+        for name, data in files.items():
+            p = _inside(d, name)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "wb") as f: f.write(data)
+    except Exception:
+        remove(root, tid)
+        raise
+
+
+def lines(root, tid: str, name: str) -> List[str]:
+    text = _inside(folder(root, tid), name).read_text(encoding="utf-8")
+    return [row[i:i + LINE_MAX] for row in text.split("\n") for i in range(0, max(1, len(row)), LINE_MAX)]
+
+
+def remove(root, tid: str):
+    d = folder(root, tid)
+    if d.is_symlink(): d.unlink()
+    elif d.exists(): shutil.rmtree(d)
+
+
+def sweep(root, keep: Iterable[str]):
+    """At startup: folders of tasks that ended or are gone (a crash came between the two steps)."""
+    keep, base = set(keep), _base(root)
+    if base.is_symlink() or not base.is_dir(): return
+    for d in base.iterdir():
+        if d.name not in keep:
+            if d.is_dir() and not d.is_symlink(): shutil.rmtree(d, ignore_errors=True)
+            else: d.unlink(missing_ok=True)
