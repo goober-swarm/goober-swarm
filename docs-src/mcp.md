@@ -25,6 +25,27 @@ Generated from the `@mcp.tool` functions in `orchestrator/main.py`.
 
 ## Typical flow {#flow}
 
-1. `submit_task(goal)` returns a task id.
-2. Poll `get_swarm_status()` until the task is `DONE`; read `get_conversation_log()` for what happened.
-3. Optionally `git_push_changes(message)`.
+1. `submit_task(goal)` returns the `task_id` as structured content, next to the text `Submitted task …`.
+2. Poll `get_task(task_id)`. While the status is `RUNNING` or `PAUSED`, the task isn't over.
+3. At `DONE`, `final_output` is the result. At `FAILED` or `BLOCKED`, `error` says why.
+4. Optionally `git_push_changes(message)`.
+
+`reason` also explains a `PAUSED` task, and a `RUNNING` one that waits for a person. A paused task may stay so until someone answers in the
+app: use `cancel_task(task_id)` if you can't wait. There is no `PENDING`: a new task is `RUNNING` at once.
+
+## JSON answers {#json}
+
+With `submit_task(goal, output_format="json")` the Goober answers with one JSON value. It can't change files or use git in such a task. The
+swarm checks the answer and asks once more if it isn't valid JSON. If the second one isn't either, the task ends as `FAILED` and
+`final_output` keeps the raw answer.
+
+## Context files {#context}
+
+`context_files` gives a task its own text files: `{"context/brief.md": "…"}`.
+
+- At most 20 files, 200 kB each and 1 MB together. Names are relative paths, without `..`, backslashes, drive letters or names that start
+  with a dot. A file that breaks a rule stops the call with a message, and no task starts.
+- They are kept outside the repository, so they are never committed. Goobers read them as `task-context/<name>`. Commands can't open them.
+- Reading one counts as [reading a stranger's text](security.html#reading): the swarm then asks you before risky steps.
+- They are deleted when the task ends, and kept while it is paused. So a task that had files can't be continued after it ended: submit a
+  new one with the files.
