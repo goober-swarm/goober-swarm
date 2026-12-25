@@ -102,8 +102,17 @@ def tags_to_tools(text: str) -> str:
 def tools_help(role: str, conductor: bool = False) -> str:
     """The tools for this role, for the prompt (the CLI's tool list has the arguments)."""
     show_conductor = conductor or role == "conductor"
-    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items()
-             if (role == "lead" or n not in LEAD_ONLY) and (show_conductor or n not in CONDUCTOR_ONLY)]
+    lines = []
+    for n, (d, _) in TOOLS.items():
+        if role != "lead" and n in LEAD_ONLY:
+            continue
+        if n in CONDUCTOR_ONLY and not show_conductor:
+            continue
+        # A conductor turn is advisory only: no mutation tools (runtime denies them).
+        if show_conductor and role != "lead" and n not in CONDUCTOR_ONLY and n not in (
+                "read", "search", "diff", "fetch", "web", "consult", "done", "blocked"):
+            continue
+        lines.append(f"  goober_{n}: {d}")
     return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
             "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
             "read/search/diff/run/edit/write/git/fetch/web/shot/consult answer straight away; done, blocked, split, to, "

@@ -2365,6 +2365,11 @@ function renderSettings(d) {
         <option value="off" ${!s.sandbox ? 'selected' : ''}>In the VM, as the orchestrator's user</option>
         <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 Sandbox: a private copy, as goober-task</option></select>
       ${q('command-sandbox.html')}</div>
+    <div class="srow"><label>Conductor (advisory)</label>
+      <select aria-label="Conductor wake" onchange="setSetting('conductor', this.value === 'on')">
+        <option value="off" ${!s.conductor ? 'selected' : ''}>Off: no automatic conductor turn</option>
+        <option value="on" ${s.conductor ? 'selected' : ''}>On: wake a free Goober to propose after repeated stalls/lead changes</option></select>
+      <span class="meta">Proposals are recorded only; nothing is applied automatically.</span></div>
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove pattern" onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
       <input id="allowin" aria-label="Always allow pattern" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">

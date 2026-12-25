@@ -271,7 +271,7 @@ async def gt_roster(ctx: Context, aim_at_target=None) -> str:
 
 
 @gtools.tool(name="propose", description="Record a proposal (reassign_lead|cancel|split_hint|pick_issue) in the task feed and DB; nothing is applied.")
-async def gt_propose(ctx: Context, action: str, task: str, target: str, reason: str) -> str:
+async def gt_propose(ctx: Context, action: str, task: str, target: str = "", reason: str = "") -> str:
     return await _gcall(ctx, "propose", action=action, task=task, target=target, reason=reason)
 
 
@@ -931,6 +931,7 @@ class SettingsReq(BaseModel):
     sandbox: Optional[bool] = None
     searxng_url: Optional[str] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
+    conductor: Optional[bool] = None            # advisory conductor wake on repeated stalls/lead changes (#183)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
@@ -1049,7 +1050,7 @@ async def api_settings(req: SettingsReq):
         searxng_val = url
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
-                                    req.tool_goobers)
+                                    req.tool_goobers, req.conductor)
     except ValueError as e: raise HTTPException(400, str(e))
     # Apply live to the shared search object if accessible
     try:
