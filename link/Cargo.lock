@@ -1460,7 +1460,6 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "iroh"
 version = "1.7.0"
-source = "git+https://github.com/sloev/CORVAX?rev=54b22ceb49b25cfd04804c1e915b8d0658d5c484#54b22ceb49b25cfd04804c1e915b8d0658d5c484"
 dependencies = [
  "backon",
  "blake3",

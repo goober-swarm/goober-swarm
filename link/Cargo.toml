@@ -25,6 +25,6 @@ webpki-roots = "1"
 [dev-dependencies]
 corvax = { version = "0.3", default-features = false, features = ["testing"] }
 
-# iroh with a correction that saves most of the data. Why, and when it can go: rust/vendor/README.md in that repository
+# iroh with a correction that saves most of the data. Why, and when it can go: vendor/README.md
 [patch.crates-io]
-iroh = { git = "https://github.com/sloev/CORVAX", rev = "54b22ceb49b25cfd04804c1e915b8d0658d5c484" }
+iroh = { path = "vendor/iroh" }
