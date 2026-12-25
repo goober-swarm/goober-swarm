@@ -2,7 +2,7 @@
 //
 // Used twice: by /m (mobile.html, over HTTP) and by the installable app (index.html, through the CORVAX app).
 // The screens never fetch anything themselves. They get a connection:
-//   can            what it offers: {attach, view, full, control, verse, about}. Screens hide the rest
+//   can            what it offers: {attach, always, view, full, control, verse, about}. Screens hide the rest
 //   onstate        set by the screens; the connection calls it with the whole state (see "state" below)
 //   do(a, args, id)   carry out an action → its answer. Rejects with an Error; `lost` on it means: not delivered,
 //                     and the same id may be sent again without the action running twice
@@ -10,7 +10,7 @@
 //   thread(id, most) → the last `most` entries of a conversation: {n, entries, more?}, see Verse.thread in link.py
 //   image(src, {onpart, most}) → an address for an <img>, <video> or <audio>       result(req) → {summary, changes, deleted}
 //   attach(tid, file, text)   only with can.attach
-// state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], verse?}
+// state: {enabled, ready?, names?, tasks: [oldest … newest], runs: [{id, tid}], sites?: [{host, at, agent?, tid?}], verse?}
 //
 // No inline scripts, handlers or styles: the app's content policy forbids them.
 
@@ -41,6 +41,7 @@ const HTML = `
     <button class="round" data-do="open" title="New task" aria-label="New task">✎</button>
   </div>
   <div class="chips" id="filters"></div>
+  <div id="sites"></div>
   <div id="tasks"></div>
 </section>
 <section class="screen" id="s-verse" aria-labelledby="vtitle">
@@ -429,10 +430,23 @@ async function loadThread() {
 // ---------- task list ----------
 const FILTERS = {active: t => ['RUNNING', 'PAUSED'].includes(t.status) || !!t.asking, all: () => true,
                  done: t => !['RUNNING', 'PAUSED'].includes(t.status)};
+let skey = '', forGood = '';                         // `forGood`: the site whose Always was tapped once
+/** Sites that were stopped because they aren't on the person's list. */
+function renderSites(sites) {
+  if (!sites.some(s => s.host === forGood)) forGood = '';
+  const html = sites.slice().sort((a, b) => b.at - a.at).slice(0, 5).map(s => `<div class="card need" role="group" aria-label="${escA(s.host)}">
+    <p><b>${esc(s.agent || 'A program in the swarm')}</b> tried to reach <b>${esc(s.host)}</b> and was stopped, because it isn't on your list.${forGood === s.host ? ' Allow it for every Goober, in every task, from now on?' : ''}</p>
+    <div class="btns">${forGood === s.host ? btn('Yes, always', 'site.always', s.host, 'go') + `<button class="pill" data-do="always" data-a="">Back</button>`
+      : btn('For an hour', 'site.allow', s.host, 'go') + (conn.can.always ? `<button class="pill" data-do="always" data-a="${escA(s.host)}">Always…</button>` : '') + btn('No', 'site.deny', s.host, 'no')
+        + (s.tid ? `<button class="pill" data-do="open" data-a="${escA(s.tid)}">Open the task</button>` : '')}</div></div>`).join('')
+    + (sites.length > 5 ? `<div class="empty">And ${sites.length - 5} more.</div>` : '');
+  if (html !== skey) { skey = html; $('sites').innerHTML = html; }
+}
 function renderTasks() {
-  if (!last) { $('swarmline').textContent = 'Not connected yet'; $('filters').innerHTML = ''; $('tasks').innerHTML = `<div class="empty">Your tasks show up here when the swarm answers.</div>`; return; }
+  if (!last) { renderSites([]); $('swarmline').textContent = 'Not connected yet'; $('filters').innerHTML = ''; $('tasks').innerHTML = `<div class="empty">Your tasks show up here when the swarm answers.</div>`; return; }
   const all = last.tasks.slice().reverse();
-  const needYou = all.filter(t => t.asking || t.pending.length).length;
+  const sites = last.sites || [], needYou = all.filter(t => t.asking || t.pending.length).length + sites.length;
+  renderSites(sites);
   $('ncnt').hidden = !(needYou && screen !== 'tasks');
   const running = all.filter(t => t.status === 'RUNNING').length;
   $('swarmline').innerHTML = `${last.enabled ? '' : '<span class="flag">Swarm is off · </span>'}${running} running${last.ready === undefined ? '' : ` · ${last.ready} Goobers ready`}`;
@@ -603,7 +617,7 @@ function render() {
 function grow(m, button) { m.style.height = 'auto'; if (m.offsetParent) m.style.height = Math.min(m.scrollHeight, 140) + 'px'; $(button).classList.toggle('ready', !!m.value.trim()); }
 /** A button: one try, and it says so when it didn't get through. */
 async function act(a, id, el) {
-  const key = {task:'tid', run:'rid', verse:'id', invite:'id', help:'req', ask:'req'}[a.split('.')[0]];
+  const key = {task:'tid', run:'rid', site:'host', verse:'id', invite:'id', help:'req', ask:'req'}[a.split('.')[0]];
   if (el) el.disabled = true;
   try { const d = await conn.do(a, {[key]:id}, newId()); if (d && d.output) toast(d.output); if (a.startsWith('ask.')) { const q = last?.verse?.asks.find(x => x.req === id); if (q?.room) show('#room=' + q.room); else go('verse'); } }
   catch (e) { toast(e.lost ? 'Not delivered. Check the connection and tap again.' : e.message); }
@@ -647,7 +661,7 @@ function lightbox(src) { $('lbimg').src = src; $('lightbox').style.display = 'gr
 const DO = {
   back, send, vsend, go: a => go(a), open: a => openTask(a || null), show: a => show(a), chatter: () => setChatter(!chatter), bottom: toBottom,
   pick: () => $('img').click(), filter: a => { filter = a; renderTasks(); }, about: () => opts.onabout?.(), reload: () => { delete results[view.id]; vkey = ''; renderVerse(); loadResult(view.id); },
-  act: (a, b, el) => act(a, b, el), retry: a => deliver(outbox.find(o => o.id === a)), drop: a => { outbox = outbox.filter(o => o.id !== a); saveOutbox(); logKey = ''; render(); },
+  always: a => { forGood = a; renderTasks(); }, act: (a, b, el) => act(a, b, el), retry: a => deliver(outbox.find(o => o.id === a)), drop: a => { outbox = outbox.filter(o => o.id !== a); saveOutbox(); logKey = ''; render(); },
   cancel: (a, b, el) => { if (cancelling) { cancelling = false; act('task.cancel', a, el); } else cancelling = true; renderChat(); },
   zoom: (a, b, el) => lightbox(el.src), unzoom: () => { $('lightbox').style.display = 'none'; },
   older: () => { room.most = 500; loadRoom(); },

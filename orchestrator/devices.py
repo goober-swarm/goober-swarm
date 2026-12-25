@@ -218,6 +218,7 @@ class Devices:
             "swarm": {"name": v["name"], "enabled": bool(sw.enabled)},
             "tasks": {tid: self._task(tid, t) for tid, t in list(sw.tasks.items())[-30:]},
             "runs": {rid: {"tid": r["tid"]} for rid, r in sw.pending_runs.items()},
+            "sites": {a["host"]: {"at": a.get("t") or now, **self._whose(a)} for a in sw.net.asked[-20:]},
             "verse": {
                 "running": bool(v["running"]),
                 "friends": {f["id"]: {**_some(f, "name", "color"), **_line_of(f), "online": bool(f.get("online")),
@@ -236,6 +237,11 @@ class Devices:
                                     **({"last": self._line({**r["last"], "text": r["last"]["text"][:200]})} if r["last"] else {})}
                           for r in v["rooms"][:40]},
             }}
+
+    def _whose(self, a: dict) -> dict:
+        """Which Goober and task a refused site was for, as far as the proxy knows."""
+        tid, name, _ = f"{a.get('who') or ''}~~".split(",")[0].split("~")[:3]
+        return {**({"agent": name} if name else {}), **({"tid": tid} if tid in self.swarm.tasks else {})}
 
     @staticmethod
     def _line(m: dict) -> dict: return _some(m, "who", "side", "text", "at")
@@ -401,6 +407,13 @@ class Devices:
         self._spawn(self.swarm.decide_run(rid, decision)).add_done_callback(
             lambda t: t.cancelled() or not t.exception() or log.error("devices: the command failed", exc_info=t.exception()))
 
+    async def _site(self, a, args, decision: str):
+        host = _text(args, "host", 253)
+        asked = next((x for x in self.swarm.net.asked if x["host"] == host), None)
+        if not asked: raise No("Somebody decided that already.")
+        await asyncio.to_thread(self.swarm.decide_site, host, decision)
+        if tid := self._whose(asked).get("tid"): self._note(a, tid, f"{'allowed' if decision == 'once' else 'refused'} {host}{' for an hour' if decision == 'once' else ''}")
+
     async def _say_in(self, a, args):
         _the(self.verse.s["rooms"], args, "id", "conversation")
         await self.verse.say(args["id"], _text(args, "text", 4000))
@@ -518,6 +531,8 @@ ACTIONS = {
     "task.resume": lambda s, a, args: s._toggle(a, args, "PAUSED", "resumed this task"),
     "run.allow": lambda s, a, args: s._decide(a, args, "allow"),            # once: "always" is the owner's, in the web app
     "run.deny": lambda s, a, args: s._decide(a, args, "deny"),
+    "site.allow": lambda s, a, args: s._site(a, args, "once"),              # for an hour: "always" is the owner's too
+    "site.deny": lambda s, a, args: s._site(a, args, "deny"),
     "verse.accept": _verse(lambda v, i: v.decide(i, True), "id"), "verse.decline": _verse(lambda v, i: v.decide(i, False), "id"),
     "invite.accept": _verse(lambda v, i: v.plaza_invite_answer(i, True), "id"),
     "invite.decline": _verse(lambda v, i: v.plaza_invite_answer(i, False), "id"),

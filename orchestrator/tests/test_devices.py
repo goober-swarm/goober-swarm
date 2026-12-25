@@ -243,7 +243,7 @@ class Seeing(unittest.IsolatedAsyncioTestCase):
                               "result": {"files": {"b.py": SECRET}, "deleted": [], "summary": "ok"}}
             p = await w.pair(); s, _ = p.state()
             self.assertNotIn(SECRET, json.dumps(p.got))
-            self.assertEqual(set(s), {"swarm", "tasks", "runs", "verse"})
+            self.assertEqual(set(s), {"swarm", "tasks", "runs", "sites", "verse"})
             self.assertEqual(set(s["tasks"][tid]), {"goal", "result", "last", "active", "participants", "status", "lead", "kind", "created_at", "repo", "asking"})
             self.assertEqual(s["runs"], {"r1": {"tid": tid}})
             self.assertEqual(s["verse"]["requests"], {"q": {"name": "Bo", "color": "#112233", "at": 5}})
@@ -305,6 +305,18 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             await p.do("run.deny", rid="r2"); await asyncio.sleep(0.05)
             w.swarm._run.assert_awaited_once(); self.assertEqual(w.swarm.settings["run_allow"], allow)
             self.assertIn("already", (await p.do("run.allow", rid="r1"))["why"])
+
+    async def test_a_stopped_site_for_an_hour_and_never_always(self):
+        async with world() as w:
+            p = await w.pair(); tid = w.h.task(); before = dict(w.swarm.settings)
+            w.swarm.net._ask = mock.Mock(side_effect=OSError)
+            w.swarm.net.command_blocked(["a.com:443"], f"{tid}~BLOOP~run"); w.swarm.net.command_blocked(["b.com:443"], "gone~~")
+            s = w.dev.snapshot()["sites"]
+            self.assertEqual({k: v for k, v in s["a.com"].items() if k != "at"}, {"agent": "BLOOP", "tid": tid}); self.assertEqual(set(s["b.com"]), {"at"})
+            self.assertEqual((await p.do("site.allow", host="a.com", decision="always"))["t"], "ok")
+            self.assertIn("a.com", w.swarm.net.command_sites()); self.assertEqual(w.swarm.settings["run_sites"], before["run_sites"])
+            self.assertIn("already", (await p.do("site.allow", host="evil.com"))["why"])
+            await p.do("site.deny", host="b.com"); self.assertIn("b.com", w.swarm.settings["net_denied"]); self.assertEqual(w.dev.snapshot()["sites"], {})
 
     async def test_the_same_id_runs_once_also_after_a_restart(self):
         async with world() as w:

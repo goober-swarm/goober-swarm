@@ -24,10 +24,12 @@ const ACTIONS = {
   'ask.apply': a => send(`/api/verse/asks/${id(a.req)}/apply`, {}), 'ask.back': a => send(`/api/verse/asks/${id(a.req)}/back`, {comment:a.comment}), 'ask.dismiss': a => call(`/api/verse/list/asks/${id(a.req)}`, '{}', undefined, 'DELETE'),
   'room.start': a => send('/api/verse/rooms', {friend:a.friend, topic:a.topic}), 'room.say': a => send(`/api/verse/rooms/${id(a.id)}/say`, {text:a.text}),
   'run.allow': a => send(`/api/runs/${id(a.rid)}`, {decision:'allow', pattern:''}),
+  'site.allow': a => send('/api/network/site', {host:a.host, decision:'once'}), 'site.always': a => send('/api/network/site', {host:a.host, decision:'always'}),
+  'site.deny': a => send('/api/network/site', {host:a.host, decision:'deny'}),
   'run.deny': a => send(`/api/runs/${id(a.rid)}`, {decision:'deny', pattern:''}),
 };
 export const http = {
-  can: {attach:true, view:true, full:true, verse:true},
+  can: {attach:true, always:true, view:true, full:true, verse:true},
   onstate() {},
   async do(a, args) { const d = await ACTIONS[a](args); tick(); return d; },
   async messages(tid, since) { return (await call(`/api/tasks/${id(tid)}/messages?since=${since}`)).messages; },
@@ -40,6 +42,7 @@ export const http = {
 async function tick() {
   let d; try { d = await call('/api/status'); } catch (e) { return; }
   http.onstate({enabled:d.enabled, ready:d.agents.filter(a => a.auth_status === 'READY').length, names:d.agents.map(a => a.name), tasks:d.tasks, runs:d.pending_runs,
+    sites:((d.network && d.network.asked) || []).map(a => { const [tid, agent] = (a.who || '').split(',')[0].split('~'); return {host:a.host, at:a.t, agent, tid}; }),
     verse:d.verse && {...d.verse, invites:d.verse.plaza.invites}});
 }
 

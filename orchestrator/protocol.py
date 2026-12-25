@@ -731,17 +731,20 @@ class SwarmOrchestrator:
 
     # ---------- what the VM may connect to (#347) ----------
     def decide_site(self, host: str, decision: str):
-        """The person's answer about a site the proxy refused: once (an hour) | always | deny. Blocking."""
+        """The person's answer about a refused site: once (an hour) | always | deny. Allowing it is for whatever was refused:
+        the VM's programs (net_sites), sandboxed commands (run_sites, #358), or both. Blocking."""
         if not (host := task_sandbox.clean_site(host)) or "*" in host: raise ValueError("not a site")
         if decision == "once": self.net.once(host)
         elif decision == "always":
-            self.update_settings(net_sites=self.settings["net_sites"] + [host],
+            command = self.net.from_command(host)
+            self.update_settings(net_sites=self.settings["net_sites"] + [host] if self.net.from_proxy(host) or not command else None,
+                                 run_sites=self.settings["run_sites"] + [host] if command else None,
                                  net_denied=[s for s in self.settings["net_denied"] if s != host])
         elif decision == "deny": self.update_settings(net_denied=self.settings["net_denied"] + [host])
         else: raise ValueError("decision must be once, always or deny")
         self.net.sync()
         self.log_msg("USER", "ORCHESTRATOR", "SYSTEM", {"once": f"✓ {host} may be reached for an hour.",
-                     "always": f"✓ {host} is on the VM's list of allowed sites.", "deny": f"✗ {host} stays refused."}[decision])
+                     "always": f"✓ {host} is on the list of allowed sites.", "deny": f"✗ {host} stays refused."}[decision])
 
     # ---------- the sandbox (#33, #349) ----------
     def gate_client(self) -> Optional[task_sandbox.Client]:
@@ -873,7 +876,7 @@ class SwarmOrchestrator:
         except ValueError as e: return f"[RUN ERROR] {e}"
         if not bare.strip(): return "[RUN ERROR] no command"
         if not self.settings.get("sandbox"): sites = []   # outside the sandbox every site is reachable anyway
-        new = task_sandbox.unknown_sites(sites, self.settings["run_sites"])
+        new = task_sandbox.unknown_sites(sites, self.net.command_sites())
         cmd = task_sandbox.with_sites(new, bare)          # what the person is asked, and what the log says
         try:
             check("RUN", {"cmd": cmd})   # audit log only (#55): never shown in the task, where "observational deny" read as a refusal
@@ -888,6 +891,7 @@ class SwarmOrchestrator:
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res, agent)
             return res
+        self.net.forget(new)
         return self._ask_person(tid, agent, cmd, sub, port=port, bare=bare, sites=sites)
 
     def _note_run(self, tid: str, sid: str, cmd: str, res: str, agent: str = ""):
@@ -2447,9 +2451,10 @@ class SwarmOrchestrator:
                 code, text = await asyncio.to_thread(self.ws._git, args, None, RUN_TIMEOUT)
                 if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
                 return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
+            who = egress.tag(tid, agent, "run")
             return await task_sandbox.run_command(
                 self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, RUN_TIMEOUT,
-                task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]), who=egress.tag(tid, agent, "run"))
+                task_sandbox.sites_for(cmd, sites, self.net.command_sites()), who=who, tell=lambda hosts: self.net.command_blocked(hosts, who))
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         env.update(self.net.env(egress.tag(tid, agent, "run")))
@@ -2659,9 +2664,10 @@ class SwarmOrchestrator:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
         self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
         if self.settings.get("sandbox"):
+            who = egress.tag(tid, agent, "serve")
             res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port,
-                                                   task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]),
-                                                   who=egress.tag(tid, agent, "serve"))
+                                                   task_sandbox.sites_for(cmd, sites, self.net.command_sites()),
+                                                   who=who, tell=lambda hosts: self.net.command_blocked(hosts, who))
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
             return res
         live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]

@@ -19,7 +19,7 @@ export function merge(base, patch) {
 /** What went over the line → what the screens want. */
 export function forScreens(s) {
   const v = s.verse;
-  return {enabled:s.swarm?.enabled !== false, runs:values(s.runs),
+  return {enabled:s.swarm?.enabled !== false, runs:values(s.runs), sites:values(s.sites, 'host'),
     tasks:values(s.tasks).sort((a, b) => a.created_at - b.created_at),
     verse:{running:v?.running !== false, friends:values(v?.friends), requests:values(v?.requests), invites:values(v?.invites),
       help:values(v?.help, 'req'), asks:values(v?.asks, 'req'), rooms:values(v?.rooms).sort((a, b) => b.at - a.at)

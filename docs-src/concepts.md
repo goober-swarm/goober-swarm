@@ -143,7 +143,8 @@ A command has **no internet** unless it needs it:
 
 - **Package managers** (`npm`, `pip`, `cargo`, `go` and others) reach their registries without asking.
 - **Any other site** has to be named by the Goober, and you are asked: **Allow once**, **Always allow** or **Deny**. This
-  also holds when every command is allowed.
+  also holds when every command is allowed. If the Goober didn't name it, the command can't reach the site, and the app
+  [asks you afterwards](security.html#sites).
 - Your list is in Settings → *Sites commands may reach*: `example.com`, `*.example.com`, or `*` for all of the internet.
 
 A swarm from before the sandbox was the default isn't changed by an update: the web app asks once. You can switch in

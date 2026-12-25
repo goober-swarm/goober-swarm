@@ -1,4 +1,6 @@
+import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from orchestrator import telegram as T
@@ -10,6 +12,11 @@ class FakeSwarm:
         self.pending_runs = {}
         self.enabled = True
         self.continued = []
+        self.net = SimpleNamespace(asked=[])
+        self.sites = []
+
+    def decide_site(self, host, decision):
+        self.sites.append((host, decision))
 
     async def submit_task(self, text, _):
         self.tasks["task-1"] = {
@@ -98,6 +105,29 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
             await self.tg._update(self.update(42, "Add a test", task_message_id))
             self.assertEqual(self.swarm.continued, [("task-1", "Add a test")])
             self.assertEqual([call[1] for call in self.calls], ["sendMessage"] * 8)
+
+    async def test_a_stopped_site_is_asked_about_and_always_asks_again(self):
+        self.tg.conf = {"token": "test-token", "chat": 42}
+        real, looks = asyncio.sleep, []
+
+        async def sleep(_):
+            looks.append(1)
+            if len(looks) == 2: self.swarm.net.asked = [{"host": "a.com", "who": "task-9~DERP~run"}]
+            if len(looks) == 4: await real(3600)
+            await real(0)
+        with mock.patch.object(T, "_post", side_effect=self.post), mock.patch.object(T.asyncio, "sleep", sleep):
+            watcher = asyncio.create_task(self.tg._watch())
+            for _ in range(200):
+                if len(looks) >= 4: break
+                await real(0.01)
+            watcher.cancel()
+            [said] = [c[2] for c in self.calls if c[1] == "sendMessage"]
+            self.assertIn("DERP tried to reach a.com", said["text"])
+            press = lambda m, i: self.tg._button({"id": "1", "data": m["reply_markup"]["inline_keyboard"][0][i]["callback_data"]})
+            await press(said, 1); self.assertEqual(self.swarm.sites, [], "Always asks for a confirmation")
+            sure = [c[2] for c in self.calls if c[1] == "sendMessage"][-1]
+            self.assertIn("Always allow a.com?", sure["text"]); await press(sure, 0)
+            self.assertEqual(self.swarm.sites, [("a.com", "always")])
 
 
 if __name__ == "__main__":

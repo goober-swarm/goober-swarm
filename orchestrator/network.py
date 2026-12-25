@@ -4,7 +4,7 @@ The proxy runs from the image as its own user and decides. The orchestrator only
 person about refused sites, and shows the log. In a VM image from before #347 there is no control socket: `on` is False,
 and everything connects as it did then (Settings says so).
 """
-import asyncio, contextlib, os, threading
+import asyncio, contextlib, os, threading, time
 from typing import Callable, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit
 
@@ -12,6 +12,7 @@ import egress
 from task_sandbox import REGISTRIES
 
 POLL = 3   # seconds between two looks at what was refused
+MAX_ASKED = 50   # sites waiting for an answer from sandboxed commands; the oldest go first
 
 
 def host_of(url: str) -> List[str]:
@@ -26,6 +27,9 @@ class Network:
         self.settings, self._ask = settings, ask
         self.on = False                 # the proxy answered the last time
         self.asked: List[dict] = []     # refused sites the person hasn't answered yet
+        self._proxy: List[dict] = []            # those of `asked` that the proxy refused, and those the command sandbox did (#358)
+        self._commands: Dict[str, dict] = {}
+        self._hour: Dict[str, float] = {}       # sites every sandboxed command may reach until then
         self._sent: Optional[dict] = None
         self._lock = threading.Lock()   # the poll and an answer run in different threads
         self._n = 0
@@ -48,14 +52,50 @@ class Network:
                                               for k, v in rules.items()):
                     got = self._ask({"op": "rules", **rules})
                     self._sent = rules
-                self.on, self.asked = True, got["asked"]
+                self.on, self._proxy = True, got["asked"]
             except (OSError, ValueError, KeyError):
-                self.on, self.asked = False, []
+                self.on, self._proxy = False, []
+            self._merge()
             return self.on
 
+    def _merge(self):
+        """One row per site, the newest last. What the person allowed or refused meanwhile isn't asked anymore."""
+        allowed, denied = self.command_sites(), self.settings()["net_denied"]
+        for h in [h for h in self._commands if h in denied or egress.site_allowed(h, 443, allowed)]: self._commands.pop(h)
+        self.asked = sorted({**{a["host"]: a for a in self._proxy}, **self._commands}.values(), key=lambda a: a.get("t", 0))
+
     def once(self, host: str):
-        with self._lock: self._ask({"op": "once", "host": host})
+        """For an hour, for whatever was refused: the VM's programs, sandboxed commands, or both."""
+        with self._lock:
+            if self.from_command(host): self._hour[host] = time.time() + egress.ONCE_SECONDS
+            if self.from_proxy(host) or not self.from_command(host): self._ask({"op": "once", "host": host})
         self.sync()
+
+    # ---------- sandboxed commands (#358): the sandbox has its own list, so its refusals come from the task runner ----------
+    def command_sites(self) -> List[str]:
+        """What the person allowed every sandboxed command: their list, and the sites allowed for an hour."""
+        return [*self.settings()["run_sites"], *(h for h, end in list(self._hour.items()) if end > time.time())]
+
+    def command_blocked(self, hosts: Iterable[str], who: str):
+        """A command was refused these ("site:port"), which weren't named with it: ask the person, as for the VM's other programs."""
+        with self._lock:
+            for at in hosts:
+                h, _, port = at.rpartition(":")
+                if port not in ("80", "443"): continue              # no answer opens another port
+                if not (h := egress.clean_site(h)) or "*" in h or h.rsplit(".", 1)[-1].isdigit(): continue   # names, not addresses
+                a = self._commands.pop(h, None) or {"host": h, "by": "command", "n": 0}
+                self._commands[h] = {**a, "who": who, "n": a["n"] + 1, "t": time.time()}
+            while len(self._commands) > MAX_ASKED: self._commands.pop(next(iter(self._commands)))
+            self._merge()
+
+    def forget(self, hosts: Iterable[str]):
+        """These sites are part of a command that asks the person now: one question is enough."""
+        with self._lock:
+            for h in hosts: self._commands.pop(h, None)
+            self._merge()
+
+    def from_command(self, host: str) -> bool: return host in self._commands
+    def from_proxy(self, host: str) -> bool: return any(a["host"] == host for a in self._proxy)
 
     def log(self, task: str = "", limit: int = 500, before: float = 0) -> List[dict]:
         """The newest connections first."""
