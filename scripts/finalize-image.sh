@@ -42,6 +42,12 @@ grep -qx "permitrootlogin no" <<<"$sshd_config" || fail "SSH root login is on"
 [[ -s /home/aiuser/.ssh/authorized_keys ]] || fail "aiuser has no SSH key: nobody could log in"
 [[ "$(stat -c %U /usr/local/lib/goober/egress.py)" == "root" ]] || fail "egress.py is not root-owned"
 [[ "$(systemctl show -p User --value goober-egress.service)" == "goober-egress" ]] || fail "goober-egress does not run as goober-egress"
+[[ "$(stat -c %U:%a /usr/local/sbin/goober-firewall)" == "root:755" ]] || fail "goober-firewall is not root's"
+systemctl is-enabled --quiet goober-firewall.service || fail "the firewall does not start at boot"
+for s in goober-egress goober-task chrome-headless ai-orchestrator; do
+  systemctl show -p Requires --value "$s.service" | grep -qw goober-firewall.service || fail "$s starts without the firewall"
+done
+grep -qx "d /run/goober-egress 0750 goober-egress aiuser -" /etc/tmpfiles.d/goober-egress.conf || fail "/run/goober-egress is not goober-egress:aiuser 0750"
 [[ "$(systemctl show -p User --value goober-link.service)" == "goober-link" ]] || fail "goober-link does not run as goober-link"
 [[ "$(stat -c %U /usr/local/lib/goober/task_runner.py)" == "root" ]] || fail "task_runner.py is not root-owned"
 [[ "$(systemctl show -p User --value goober-task.service)" == "goober-task" ]] || fail "goober-task.service does not run as goober-task"

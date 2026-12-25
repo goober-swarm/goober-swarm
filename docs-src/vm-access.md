@@ -67,7 +67,7 @@ it after each build, because a new image has a new host key.
 | Account | Logs in | sudo | Runs |
 |---|---|---|---|
 | `aiuser` | SSH key | **no** | the orchestrator, Chrome, every Goober's CLI (commands run as `goober-task`, in the [sandbox](concepts.html#sandbox)) |
-| `goober-egress` | no | no | the browser egress proxy, from a root-owned copy in `/usr/local/lib/goober/` |
+| `goober-egress` | no | no | the [proxy](security.html#how) everything goes out through, and its log, from a root-owned copy in `/usr/local/lib/goober/` |
 | `goober-admin` | SSH key | yes | nothing; exists only in `GOOBER_DEV_ADMIN=1` builds, for development |
 | `root` | no (locked, no SSH) | | |
 
@@ -75,7 +75,7 @@ Every password is locked, SSH takes keys only (no password, keyboard-interactive
 turned off after the build so it can't add users later. The build checks all of this in `scripts/finalize-image.sh`
 before it saves the image, and refuses to save one that fails.
 
-Without sudo, `aiuser` can't stop or change the egress proxy, install system packages, or read other accounts' files.
+Without sudo, `aiuser` can't stop or change the proxy or the firewall, install system packages, or read other accounts' files.
 It can still write the host's `orchestrator/` folder through the 9p mount (that is how hot reload works), so the
 proxy deliberately does not run from there: changing `egress.py` takes a rebuild.
 

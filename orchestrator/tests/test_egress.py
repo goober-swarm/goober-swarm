@@ -48,7 +48,7 @@ class Wiring(unittest.TestCase):
                      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "Wants=goober-egress.service"):
             self.assertIn(flag, unit)
         egress_unit = prov.split("goober-egress.service >/dev/null", 1)[1].split("INNER_EOF", 1)[0]
-        self.assertIn(f"egress.py --port {E.PORT}", egress_unit)
+        self.assertIn("/usr/local/lib/goober/egress.py", egress_unit)
         self.assertIn("systemctl enable goober-egress.service", prov)
 
     def test_blocked_ports_agree(self):

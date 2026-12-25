@@ -8,6 +8,7 @@
 #   /home/aiuser          every Goober's sign-in, ~/.config/goober (password, Settings, allow list), the workspace + task DB
 #   /var/lib/goober-link  the swarm's Gooberverse key
 #   /var/lib/goober-task  the sandbox runner's state
+#   /var/lib/goober-egress  the allowed sites and the connection log (#348)
 # Files the image ships in those folders (CLI configs, ~/.local/bin) are copied over when the image's copy is newer,
 # so a rebuild still updates them; anything the image doesn't ship (logins, state) is left alone.
 # No data disk (a VM started by an older vm.sh): nothing changes and the state stays on the session disk.
@@ -66,4 +67,5 @@ keep() {  # usage: keep <folder> <name on the data disk> <owner>
 keep /home/aiuser home/aiuser aiuser:aiuser
 id goober-link >/dev/null 2>&1 && keep /var/lib/goober-link goober-link goober-link:goober-link
 id goober-task >/dev/null 2>&1 && keep /var/lib/goober-task goober-task goober-task:goober-task
+id goober-egress >/dev/null 2>&1 && keep /var/lib/goober-egress goober-egress goober-egress:goober-egress
 exit 0

@@ -57,6 +57,8 @@ In review reviewed — limits, preflight checks and recent events, see
 - **Review before done**: a second Goober reviews changed files before a task finishes ([details](concepts.html#review)).
 - **Running commands**: off / ask me / allow everything, plus the **always allowed** list; type a pattern and
   press Add, × removes one ([details](concepts.html#running)).
+- **Sites the VM may reach**, **Sites the browser may reach**, **Your sites** and **Connections**: what the swarm may connect to, and
+  the log of what it did ([details](security.html)).
 - **Paid Goobers**: only when no free Goober fits (default), like any other, or never ([details](goobers.html#cost)).
 - **📱 Open it from anywhere**: **Connect Tailscale** puts the VM on your own tailnet and shows the swarm's address
   there ([details](configuration.html#tailscale)).

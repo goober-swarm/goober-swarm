@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 echo "==> [STEP 1/7] Installing Shared Puppeteer, Egress Proxy, Task Runner & Chrome Service"
 
 # Persistent state (#171): the data disk (images/data.qcow2, kept by `./vm.sh rebuild`) holds /home/aiuser,
-# /var/lib/goober-link and /var/lib/goober-task. goober-persist mounts it before anything uses those folders, and the
+# /var/lib/goober-link, /var/lib/goober-task and /var/lib/goober-egress. goober-persist mounts it before anything uses those folders, and the
 # swarm's services require it: if a data disk is there but can't be mounted, they don't start on an empty home.
 sudo install -o root -g root -m 0755 /tmp/goober-persist.sh /usr/local/sbin/goober-persist
 rm -f /tmp/goober-persist.sh
@@ -18,7 +18,7 @@ cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-persist.service >/dev/n
 Description=Goober Swarm persistent state (data disk)
 DefaultDependencies=no
 After=local-fs.target
-Before=systemd-user-sessions.service ssh.service ssh.socket ai-orchestrator.service chrome-headless.service goober-link.service goober-task.service
+Before=systemd-user-sessions.service ssh.service ssh.socket ai-orchestrator.service chrome-headless.service goober-link.service goober-task.service goober-egress.service
 Wants=local-fs.target
 
 [Service]
@@ -32,9 +32,10 @@ INNER_EOF
 sudo systemctl enable goober-persist.service
 sudo npm install -g puppeteer-core chrome-devtools-mcp
 
-# Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
-# refuses private, link-local and other non-public addresses at connection time and dials the address it checked.
-# If it is not running, Chrome reaches nothing (fail closed).
+# Egress boundary (#34, #347): everything Goobers do on the network goes through this proxy (orchestrator/egress.py), which
+# allows only listed sites, refuses private and other non-public addresses, dials the address it checked, and writes a
+# log of every connection (#348) that aiuser can't change. The firewall below refuses every other way out.
+# If it is not running, nothing gets out (fail closed).
 # It runs as its own user from a root-owned copy in the image (#36), so neither the Goobers (aiuser) nor anything that
 # can write the 9p-mounted source tree can change or stop it. Changing the proxy needs a rebuild.
 sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin goober-egress
@@ -43,15 +44,19 @@ sudo install -o root -g root -m 0644 /tmp/egress.py /usr/local/lib/goober/egress
 rm -f /tmp/egress.py
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-egress.service >/dev/null
 [Unit]
-Description=Goober browser egress proxy
-After=network-online.target
+Description=Goober egress proxy
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=goober-egress
 Group=goober-egress
-ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/egress.py --port 5763
+ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/egress.py
+StateDirectory=goober-egress
+StateDirectoryMode=0700
+ReadWritePaths=/run/goober-egress
 Restart=always
 RestartSec=1
 NoNewPrivileges=yes
@@ -77,7 +82,83 @@ SystemCallFilter=@system-service
 [Install]
 WantedBy=multi-user.target
 INNER_EOF
+echo "d /run/goober-egress 0750 goober-egress aiuser -" | sudo tee /etc/tmpfiles.d/goober-egress.conf >/dev/null
 sudo systemctl enable goober-egress.service
+
+# The firewall (#347): see scripts/goober-firewall.sh. The swarm's services require it, so they don't run without it. It is
+# not loaded while the image is built (the build itself downloads as aiuser).
+sudo install -o root -g root -m 0755 /tmp/goober-firewall.sh /usr/local/sbin/goober-firewall
+rm -f /tmp/goober-firewall.sh
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-firewall.service >/dev/null
+[Unit]
+Description=Goober firewall: work leaves the VM only through the egress proxy
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/goober-firewall
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-firewall.service
+# Two root services would connect or look names up for whoever asks them. aiuser can't ask them (#347):
+# Tailscale, whose control socket could dial any address, answers only the four words the web app needs...
+sudo mkdir -p /etc/systemd/system/tailscaled.service.d /etc/systemd/system/systemd-resolved.service.d
+printf '[Service]\nRuntimeDirectoryMode=0700\n' | sudo tee /etc/systemd/system/tailscaled.service.d/goober.conf >/dev/null
+cat << 'INNER_EOF' | sudo tee /usr/local/sbin/goober-tailscale >/dev/null
+#!/bin/bash
+# One request on stdin (a word), its output and then its exit code on stdout. Started by goober-tailscale.socket.
+read -r -t 10 word || exit 0
+case "$word" in
+  status) tailscale status --json 2>&1 ;;
+  up)     tailscale up --hostname=goober-swarm --accept-dns=false 2>&1 ;;
+  down)   tailscale down 2>&1 ;;
+  logout) tailscale logout 2>&1 ;;
+  *)      echo "unknown request"; false ;;
+esac
+code=$?
+printf '\n%s\n' "$code"
+INNER_EOF
+sudo chmod 0755 /usr/local/sbin/goober-tailscale
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-tailscale.socket >/dev/null
+[Unit]
+Description=Tailscale on and off for the web app
+
+[Socket]
+ListenStream=/run/goober-tailscale.sock
+SocketUser=aiuser
+SocketMode=0600
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target
+INNER_EOF
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-tailscale@.service >/dev/null
+[Unit]
+Description=One Tailscale request from the web app
+
+[Service]
+ExecStart=/usr/local/sbin/goober-tailscale
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=1800
+INNER_EOF
+sudo systemctl enable goober-tailscale.socket
+# ...and the system's name service answers aiuser only through DNS, which the firewall turns to the proxy.
+printf '[Service]\nExecStartPost=+/bin/sh -c "chmod 0600 /run/systemd/resolve/io.systemd.Resolve || true"\n' |
+  sudo tee /etc/systemd/system/systemd-resolved.service.d/goober.conf >/dev/null
+cat << 'INNER_EOF' | sudo tee /etc/dbus-1/system.d/goober-resolve.conf >/dev/null
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><policy user="aiuser"><deny send_destination="org.freedesktop.resolve1"/></policy></busconfig>
+INNER_EOF
 
 # @WEB's own search engine (#97): a private SearXNG on 127.0.0.1:8888, its own user, from root-owned files.
 sudo bash /tmp/install-searxng.sh
@@ -96,8 +177,8 @@ echo "d /run/goober-task 0750 goober-task aiuser -" | sudo tee /etc/tmpfiles.d/g
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-task.service >/dev/null
 [Unit]
 Description=Goober task runner (sandboxed @RUN and @SERVE)
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service goober-egress.service
 After=network-online.target
 Wants=network-online.target
 
@@ -143,8 +224,8 @@ sudo systemctl enable goober-task.service
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-headless.service >/dev/null
 [Unit]
 Description=Shared Headless Chrome Daemon for AI Agents
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service
 After=network.target goober-egress.service
 Wants=goober-egress.service
 
@@ -291,8 +372,8 @@ echo "==> [STEP 5/7] Creating Systemd Service for In-VM Orchestrator"
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/ai-orchestrator.service >/dev/null
 [Unit]
 Description=Goober Multi-AI Swarm Orchestrator
-Requires=goober-persist.service
-After=goober-persist.service
+Requires=goober-persist.service goober-firewall.service
+After=goober-persist.service goober-firewall.service goober-egress.service
 After=network-online.target mnt-orchestrator.mount chrome-headless.service
 Wants=network-online.target chrome-headless.service
 
@@ -305,6 +386,9 @@ Environment="HOME=/home/aiuser"
 Environment="PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true"
 Environment="PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable"
 Environment="CHROME_DEBUG_URL=http://127.0.0.1:9222"
+Environment="HTTP_PROXY=http://127.0.0.1:5767" "HTTPS_PROXY=http://127.0.0.1:5767"
+Environment="http_proxy=http://127.0.0.1:5767" "https_proxy=http://127.0.0.1:5767"
+Environment="NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1" "NODE_USE_ENV_PROXY=1"
 # 9p mounts don't deliver inotify events for host-side edits: poll so --reload sees them.
 # Tests are excluded: adding or editing one on the host must not restart the swarm mid-task.
 Environment="WATCHFILES_FORCE_POLLING=true"

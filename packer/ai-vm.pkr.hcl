@@ -148,6 +148,12 @@ build {
     destination = "/tmp/goober-persist.sh"
   }
 
+  # The firewall (#347), installed by provision.sh.
+  provisioner "file" {
+    source      = "${path.root}/../scripts/goober-firewall.sh"
+    destination = "/tmp/goober-firewall.sh"
+  }
+
   # @WEB's private SearXNG (#97), installed by provision.sh.
   provisioner "file" {
     source      = "${path.root}/../scripts/install-searxng.sh"

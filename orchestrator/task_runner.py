@@ -54,7 +54,7 @@ PIDS_LIMIT = 1024
 CPU_QUOTA = 200_000                # 2 CPUs (per 100 ms)
 OUTPUT_HEAD, OUTPUT_TAIL = 16 * 1024, 48 * 1024
 STALE_DAYS = 7
-BLOCKED_PORTS = {3128, 5700, 5762, 5763, 5764, 9222, 9223}
+BLOCKED_PORTS = {3128, 5700, 5762, 5763, 5764, 5765, 5766, 5767, 5768, 8888, 9222, 9223}
 
 
 def log(*a):
@@ -125,10 +125,10 @@ def launch(cgroup: str, argv: list):
 class Sandbox:
     """One running sandboxed command, its cgroup and its control channel."""
 
-    def __init__(self, space: "Space", command: str, *, sites=(), port: int = 0):
-        from egress import Egress
+    def __init__(self, space: "Space", command: str, *, sites=(), port: int = 0, who: str = ""):
+        from egress import Upstream
         self.space, self.command, self.port = space, command, port
-        self.egress = Egress(local_ports_ok=lambda port: False, sites=sites)   # its own: what it refused is this command's
+        self.egress = Upstream(sites, who)     # its own: what it refused is this command's
         self.out, self.up = Output(), asyncio.Event()
         self.proc = self.cg = self.ctl = self.listener = None
         self.tasks = []
@@ -351,6 +351,12 @@ class Runner:
         return {"ok": True, "changed": changed}
 
     @staticmethod
+    def who(h: dict) -> str:
+        """The task and Goober a command is for: a word for the connection log."""
+        from egress import tag
+        return tag(*str(h.get("who") or "").split("~")[:3])
+
+    @staticmethod
     def sites(h: dict) -> list:
         """The sites this command may reach: none unless the orchestrator names them. `net` from an older one is ignored."""
         from egress import clean_site
@@ -371,7 +377,7 @@ class Runner:
                 before = T.walk(root)
             finally:
                 os.close(root)
-            sb = Sandbox(space, command, sites=sites)
+            sb = Sandbox(space, command, sites=sites, who=self.who(h))
             await sb.start()
             try:
                 code = await sb.wait(timeout)
@@ -419,7 +425,7 @@ class Runner:
         if sum(len(s.servers) for s in self.spaces.values()) >= MAX_SERVERS:
             raise ValueError(f"at most {MAX_SERVERS} sandboxed servers at once")
         space.ensure()
-        sb = Sandbox(space, command, sites=sites, port=port)
+        sb = Sandbox(space, command, sites=sites, port=port, who=self.who(h))
         await sb.start()
         try:
             await sb.serve_on(port)

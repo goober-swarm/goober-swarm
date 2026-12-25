@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import List, Optional
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
@@ -324,6 +324,7 @@ async def startup_event():
     asyncio.create_task(scout.scheduler_loop(scout_mgr, log=log))   # no-op while discovery is disabled (7.6)
     asyncio.create_task(issue_bridge.loop(bridge, log=log))        # no-op while the bridge is disabled (#14)
     swarm.start_background()
+    asyncio.create_task(swarm.net.loop())
     verse.attach(swarm)
     devices.attach()
     asyncio.create_task(serve_link())
@@ -579,6 +580,7 @@ async def api_status():
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
+            "network": {"on": swarm.net.on, "asked": swarm.net.asked},
             "env": agent_mgr.env_summary(),
             "registry": agent_mgr.registry.summary()}
 
@@ -916,8 +918,13 @@ class SettingsReq(BaseModel):
     sandbox: Optional[bool] = None
     run_sites: Optional[List[str]] = None      # sites every sandboxed command may reach (#349)
     searxng_url: Optional[str] = None
+    net_mode: Optional[str] = None             # what the VM's own programs may reach (#347)
+    net_browse: Optional[str] = None           # the same for the browser
+    net_sites: Optional[List[str]] = None
+    net_denied: Optional[List[str]] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
+class SiteDecisionReq(BaseModel): host: str; decision: str
 class OnReq(BaseModel): on: bool
 
 
@@ -1021,6 +1028,8 @@ async def api_settings(req: SettingsReq):
     """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`,
     `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox),
     `run_sites` (sites every sandboxed command may reach: "example.com", "*.example.com" or "*"),
+    `net_mode` and `net_browse` (listed|open: what the VM's programs and its browser may reach, #347), `net_sites` (sites added
+    to the VM's list), `net_denied` (sites refused without asking),
     `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
@@ -1036,8 +1045,9 @@ async def api_settings(req: SettingsReq):
         searxng_val = url
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
-                                    req.tool_goobers, req.run_sites)
+                                    req.tool_goobers, req.run_sites, req.net_mode, req.net_browse, req.net_sites, req.net_denied)
     except ValueError as e: raise HTTPException(400, str(e))
+    await asyncio.to_thread(swarm.net.sync)
     # Apply live to the shared search object if accessible
     try:
         if searxng_val is not None and hasattr(swarm.web, "set_searxng_url"):
@@ -1045,6 +1055,26 @@ async def api_settings(req: SettingsReq):
     except Exception:
         pass
     return out
+
+
+@app.post("/api/network/site")
+async def api_network_site(req: SiteDecisionReq):
+    """Answer the question about a refused site: `decision` is once (an hour), always or deny."""
+    try: await asyncio.to_thread(swarm.decide_site, req.host, req.decision)
+    except ValueError as e: raise HTTPException(400, str(e))
+    except OSError as e: raise HTTPException(503, f"the VM's network proxy is not answering: {e}")
+    return {"ok": True}
+
+
+@app.get("/api/network/log")
+async def api_network_log(task: str = "", limit: int = 500, before: float = 0, download: bool = False):
+    """The VM's connections, newest first (#348): time, site, address, port, allowed or refused, bytes, and the task, Goober and
+    tool that made it (`who`, as they said themselves). `download=true` saves them as a JSON Lines file."""
+    try: rows = await asyncio.to_thread(swarm.net.log, task, 5000 if download else max(1, min(limit, 5000)), before)
+    except (OSError, ValueError) as e: raise HTTPException(503, f"the VM's network proxy is not answering: {e}")
+    if not download: return {"log": rows}
+    return Response("".join(json.dumps(r) + "\n" for r in rows), media_type="application/x-ndjson",
+                    headers={"Content-Disposition": 'attachment; filename="goober-connections.jsonl"'})
 
 
 @app.post("/api/runs/{rid}")

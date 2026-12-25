@@ -22,8 +22,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, Iterable, List, Optional, Set, Tuple
-from urllib.parse import quote
-import browser, goober_tools, repo_memory, selfdev, spans, task_sandbox, verify, websearch
+from urllib.parse import quote, urlsplit
+import browser, egress, goober_tools, network, repo_memory, selfdev, spans, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -178,9 +178,15 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "sandbox": True,            # run @RUN/@SERVE as goober-task in a sandbox (#33, #349; fails closed)
                     "run_sites": [],            # sites every sandboxed command may reach: "example.com", "*.example.com", "*"
                     "searxng_url": "http://127.0.0.1:8888",   # @WEB asks this SearXNG first, the VM's own (#97)
+                    "net_mode": "listed",       # what the VM's own programs may reach: listed sites | open (any public site) (#347)
+                    "net_browse": "open",       # the same choice for goober_fetch and the browser
+                    "net_sites": [],            # sites the person added to the VM's list (egress.BASE_SITES)
+                    "net_denied": [],           # sites the person said no to: refused without asking again
+                    "net_ask": False,           # ask the person whether to allow listed sites only (a swarm from before #347)
                     "sandbox_ask": False,       # ask the person whether to turn the sandbox on (a swarm from before #349)
                     "tool_goobers": ["*"]}      # Goobers that get the swarm's tools as tool calls (MCP, #116)
 RUN_MODES = ("off", "ask", "all")
+NET_MODES = ("listed", "open")
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
 GROUP_CAP = {"opencode-pool": 2, "openrouter": 2}   # max concurrent turns per shared provider
@@ -641,6 +647,7 @@ class SwarmOrchestrator:
             for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
         except task_sandbox.SandboxError as e:
             print(f"[sandbox] {e}")
+        self.net = network.Network(lambda: self.settings)     # the VM's egress proxy (#347)
         self.on = asyncio.Event()
         if self.settings["enabled"]: self.on.set()
 
@@ -654,6 +661,7 @@ class SwarmOrchestrator:
         if "sandbox_ask" not in saved:
             saved["sandbox"] = bool(saved.get("sandbox", False))
             saved["sandbox_ask"] = not saved["sandbox"]
+        if "net_ask" not in saved: saved["net_mode"], saved["net_ask"] = "open", True   # the same for the VM's list (#347)
         return {**DEFAULT_SETTINGS, **saved}
 
     def _save_settings(self):
@@ -664,7 +672,9 @@ class SwarmOrchestrator:
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
                         paid: Optional[str] = None, sandbox: Optional[bool] = None,
                         searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None,
-                        run_sites: Optional[List[str]] = None) -> dict:
+                        run_sites: Optional[List[str]] = None, net_mode: Optional[str] = None,
+                        net_browse: Optional[str] = None, net_sites: Optional[List[str]] = None,
+                        net_denied: Optional[List[str]] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -677,11 +687,14 @@ class SwarmOrchestrator:
         if paid is not None:
             if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
             self.settings["paid"] = paid
-        if run_sites is not None:
-            sites = {s: task_sandbox.clean_site(s) for s in run_sites if s.strip()}
-            if bad := [s for s, ok in sites.items() if not ok]:
-                raise ValueError(f"{bad[0]!r} is not a site: write a name like example.com or *.example.com")
-            self.settings["run_sites"] = sorted(set(sites.values()))
+        lists = {k: self._sites(v) for k, v in (("run_sites", run_sites), ("net_sites", net_sites), ("net_denied", net_denied))
+                 if v is not None}
+        for k, v in (("net_mode", net_mode), ("net_browse", net_browse)):
+            if v is None: continue
+            if v not in NET_MODES: raise ValueError(f"{k} must be one of {NET_MODES}")
+            self.settings[k] = v
+        if net_mode is not None: self.settings["net_ask"] = False
+        self.settings.update(lists)
         if sandbox is not None: self.settings["sandbox"], self.settings["sandbox_ask"] = bool(sandbox), False
         if searxng_url is not None:
             url = searxng_url.rstrip("/")
@@ -692,6 +705,27 @@ class SwarmOrchestrator:
             self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})   # "*": all
         self._save_settings()
         return self.settings
+
+    @staticmethod
+    def _sites(names: List[str]) -> List[str]:
+        sites = {s: task_sandbox.clean_site(s) for s in names if s.strip()}
+        if bad := [s for s, ok in sites.items() if not ok]:
+            raise ValueError(f"{bad[0]!r} is not a site: write a name like example.com or *.example.com")
+        return sorted(set(sites.values()))
+
+    # ---------- what the VM may connect to (#347) ----------
+    def decide_site(self, host: str, decision: str):
+        """The person's answer about a site the proxy refused: once (an hour) | always | deny. Blocking."""
+        if not (host := task_sandbox.clean_site(host)) or "*" in host: raise ValueError("not a site")
+        if decision == "once": self.net.once(host)
+        elif decision == "always":
+            self.update_settings(net_sites=self.settings["net_sites"] + [host],
+                                 net_denied=[s for s in self.settings["net_denied"] if s != host])
+        elif decision == "deny": self.update_settings(net_denied=self.settings["net_denied"] + [host])
+        else: raise ValueError("decision must be once, always or deny")
+        self.net.sync()
+        self.log_msg("USER", "ORCHESTRATOR", "SYSTEM", {"once": f"✓ {host} may be reached for an hour.",
+                     "always": f"✓ {host} is on the VM's list of allowed sites.", "deny": f"✗ {host} stays refused."}[decision])
 
     # ---------- the sandbox (#33, #349) ----------
     def gate_client(self) -> Optional[task_sandbox.Client]:
@@ -735,7 +769,7 @@ class SwarmOrchestrator:
             elif r.get("port"):
                 res = await self._serve(r["tid"], r["agent"], cmd, r["port"], sites)
             else:
-                res = await self._run(cmd, r["tid"], sites)
+                res = await self._run(cmd, r["tid"], sites, r["agent"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
                 self._note_run(r["tid"], r["sub"], r["cmd"], res, r["agent"])
         else:
@@ -763,7 +797,7 @@ class SwarmOrchestrator:
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
         if not new and (mode == "all" or self.run_allowed(bare)):
             if port: return await self._serve(tid, agent, cmd, port, sites)
-            res = await self._run(cmd, tid, sites)
+            res = await self._run(cmd, tid, sites, agent)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res, agent)
             return res
@@ -2332,7 +2366,7 @@ class SwarmOrchestrator:
                          f"({t['stall_resumes']} automatic retries).", t["id"])
             await self.toggle_task(t["id"])
 
-    async def _run(self, cmd: str, tid: str = "", sites: Iterable[str] = ()) -> str:
+    async def _run(self, cmd: str, tid: str = "", sites: Iterable[str] = (), agent: str = "") -> str:
         """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env.
         In the sandbox (the default) it runs as goober-task on a private copy, and reaches only the sites it was given
         (task_sandbox; fails closed)."""
@@ -2343,9 +2377,10 @@ class SwarmOrchestrator:
                 return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
             return await task_sandbox.run_command(
                 self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, RUN_TIMEOUT,
-                task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]))
+                task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]), who=egress.tag(tid, agent, "run"))
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+        env.update(self.net.env(egress.tag(tid, agent, "run")))
         try:
             p = await asyncio.create_subprocess_shell(cmd, cwd=str(self.ws.active_repo), env=env, start_new_session=True,
                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -2390,7 +2425,8 @@ class SwarmOrchestrator:
             if path.is_dir(): path = path / "index.html"
             if not path.is_file(): return f"[SHOT ERROR] Not found: {target}", []
             url = path.as_uri()
-        res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), size, steps, full)
+        async with self.net.browsing(egress.tag(tid, agent, "shot")):
+            res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), size, steps, full)
         frames = [f["path"] for f in res.get("frames", [])]
         d = res.get("digest", {})
         self.log_msg(agent, "USER", "SHOT", json.dumps({
@@ -2466,7 +2502,11 @@ class SwarmOrchestrator:
         if not re.match(r"https?://", url): url = "https://" + url
         if why := browser.check_url(url, allow_remote=True): return f"[FETCH ERROR] {url}: {why}"
         self._policy_observe(agent, tid, "FETCH", {"url": url})
-        res = await browser.fetch(url)
+        async with self.net.browsing(egress.tag(tid, agent, "fetch")):
+            res = await browser.fetch(url)
+        if res.get("error") and self.net.on:
+            await asyncio.to_thread(self.net.sync)
+            if why := self.net.refused((urlsplit(url).hostname or "").lower()): res["error"] = why
         self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"{url} — {res.get('title') or res.get('error', '')} "
                                                      f"({len(res.get('markdown', ''))} chars)", tid)
         return browser.fetch_text(url, res)
@@ -2526,7 +2566,8 @@ class SwarmOrchestrator:
         self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
         if self.settings.get("sandbox"):
             res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port,
-                                                   task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]))
+                                                   task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]),
+                                                   who=egress.tag(tid, agent, "serve"))
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
             return res
         live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]
@@ -2537,6 +2578,7 @@ class SwarmOrchestrator:
         log.parent.mkdir(parents=True, exist_ok=True)
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PORT"] = str(port)
+        env.update(self.net.env(egress.tag(tid, agent, "serve")))
         fh = open(log, "wb")
         p = await asyncio.create_subprocess_shell(cmd, cwd=str(self.ws.active_repo), env=env, start_new_session=True,
                                                   stdout=fh, stderr=asyncio.subprocess.STDOUT,
@@ -2964,10 +3006,11 @@ class SwarmOrchestrator:
             tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span)
             prompt = goober_tools.tags_to_tools(prompt)   # MCP is the only way it works: no tag wording left
             token = self.turn_tools.open(tctx, model=self.agents.model_for(a), prompt_chars=len(prompt))
+        extra = {**self.net.env(egress.tag(tid, target, "cli")), **({"GOOBER_TURN_TOKEN": token} if token else {})}
         try:
             verdict, reply = await self.agents.run_raw(target, prompt, timeout=TURN_IDLE, cwd=str(self.ws.active_repo),
                                                        images=m.images if self.sees(target) else (),
-                                                       **({"extra_env": {"GOOBER_TURN_TOKEN": token}} if token else {}))
+                                                       **({"extra_env": extra} if extra else {}))
         finally:
             if token: self.turn_tools.close(token)
         self._mark(task, target, False)
@@ -3343,8 +3386,9 @@ class SwarmOrchestrator:
         pages[url] = await self._fetch(tid, "ORCHESTRATOR", url)
         shots[url] = []
         if browser.available() and not browser.check_url(url, allow_remote=True):
-            res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), (1280, 800),
-                                      [["scroll", "800"], ["shot"], ["scroll", "800"], ["shot"]], settle=1500, allow_remote=True)
+            async with self.net.browsing(egress.tag(tid, "ORCHESTRATOR", "shot")):
+                res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), (1280, 800),
+                                          [["scroll", "800"], ["shot"], ["scroll", "800"], ["shot"]], settle=1500, allow_remote=True)
             shots[url] = [f["path"] for f in res.get("frames", [])]
             if shots[url]:
                 self.log_msg("ORCHESTRATOR", "ALL", "SHOT", json.dumps({

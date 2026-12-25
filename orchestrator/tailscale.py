@@ -1,20 +1,57 @@
 """Tailscale: put the VM on your own tailnet, to open the swarm from your phone or laptop anywhere.
 
-The VM image installs tailscaled and makes the VM's user its operator, so no sudo is needed here. `up` starts a login
+tailscaled is not limited by the VM's firewall, and whoever may control it can use it to connect anywhere (`tailscale nc`,
+an exit node). So the VM's user can't reach it (#347): goober-tailscale.socket, run by root, answers four fixed words.
+In a VM from before that, the VM's user is Tailscale's operator and runs the same commands itself. `up` starts a login
 in the background; tailscaled finishes it once the user signs in at the URL it shows. The VM's own DNS is left alone
 (--accept-dns=false). The web UI listens on every interface (port 5700), so the swarm is then at
 http://<this machine's tailnet name>:5700 for every device on the tailnet and nobody else.
 """
-import asyncio, json, shutil, subprocess
+import asyncio, json, os, shutil, socket, subprocess
 from typing import Optional
 
 HOSTNAME = "goober-swarm"
 PORT = 5700
-_up: Optional[asyncio.subprocess.Process] = None
+HELPER = "/run/goober-tailscale.sock"
+UP = ("up", f"--hostname={HOSTNAME}", "--accept-dns=false")
+_up: Optional[asyncio.Task] = None
+
+
+def _done(args, out: str) -> subprocess.CompletedProcess:
+    """The helper's answer: the command's output, and its exit code as the last line."""
+    text, _, code = out.rstrip("\n").rpartition("\n")
+    return subprocess.CompletedProcess(args, 0 if code == "0" else 1, text, "" if code == "0" else text)
 
 
 def _run(*args: str, timeout: int = 15) -> subprocess.CompletedProcess:
-    return subprocess.run(["tailscale", *args], capture_output=True, text=True, timeout=timeout)
+    if not os.path.exists(HELPER):
+        return subprocess.run(["tailscale", *args], capture_output=True, text=True, timeout=timeout)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(HELPER)
+            s.sendall(args[0].encode() + b"\n")
+            return _done(args, b"".join(iter(lambda: s.recv(65536), b"")).decode(errors="replace"))
+    except socket.timeout as e:
+        raise subprocess.TimeoutExpired(args, timeout) from e
+
+
+async def _login() -> subprocess.CompletedProcess:
+    """`tailscale up`: ends when the person has signed in."""
+    if not os.path.exists(HELPER):
+        p = await asyncio.create_subprocess_exec("tailscale", *UP, stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        try: out = (await p.communicate())[0].decode(errors="replace")
+        except asyncio.CancelledError:
+            p.terminate()
+            raise
+        return subprocess.CompletedProcess(UP, p.returncode, out, out)
+    reader, writer = await asyncio.open_unix_connection(HELPER)
+    try:
+        writer.write(b"up\n")
+        return _done(UP, (await reader.read()).decode(errors="replace"))
+    finally:
+        writer.close()
 
 
 def status() -> dict:
@@ -37,7 +74,7 @@ def status() -> dict:
             "tailnet": (d.get("CurrentTailnet") or {}).get("Name", ""), "online": bool(me.get("Online")),
             "url": f"http://{dns or v4}:{PORT}" if state == "Running" and (dns or v4) else "",
             "ip_url": f"http://{v4}:{PORT}" if state == "Running" and v4 else "",
-            "login_running": bool(_up and _up.returncode is None)}
+            "login_running": bool(_up and not _up.done())}
 
 
 async def up() -> dict:
@@ -46,16 +83,13 @@ async def up() -> dict:
     st = status()
     if not st["installed"]: raise RuntimeError(st["error"])
     if st["state"] == "Running": return st
-    if not (_up and _up.returncode is None):
-        _up = await asyncio.create_subprocess_exec(
-            "tailscale", "up", f"--hostname={HOSTNAME}", "--accept-dns=false",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+    if not (_up and not _up.done()): _up = asyncio.create_task(_login())
     for _ in range(30):
         await asyncio.sleep(0.5)
         st = status()
         if st["state"] == "Running" or st.get("auth_url"): return st
-        if _up.returncode not in (None, 0):
-            out = (await _up.stdout.read()).decode(errors="replace").strip()
+        if _up.done() and (_up.cancelled() or _up.exception() or _up.result().returncode):
+            out = "" if _up.cancelled() else str(_up.exception() or _up.result().stdout).strip()
             if "access denied" in out.lower() or "operator" in out.lower():
                 out += ("\nThe VM's user isn't allowed to control Tailscale yet. In the VM's terminal run: "
                         "sudo tailscale set --operator=$USER")
@@ -73,7 +107,7 @@ def down() -> dict:
 def logout() -> dict:
     """Sign out: the VM leaves the tailnet (remove it in the Tailscale admin console too, if you like)."""
     global _up
-    if _up and _up.returncode is None: _up.terminate()
+    if _up and not _up.done(): _up.cancel()
     p = _run("logout", timeout=30)
     if p.returncode: raise RuntimeError((p.stderr or p.stdout).strip()[:300])
     return status()

@@ -1,0 +1,69 @@
+# What the swarm may connect to
+
+Goobers read text from strangers: web pages, issues, code. A page can try to trick one into connecting to a place you never
+chose. So the VM has one way out, and the swarm keeps a list and a log of what goes through it (#347, #348).
+
+You need a VM built after this was added: run `./vm.sh rebuild` once. Before that, Settings says so, and programs in the VM
+connect directly to any site.
+
+## Allowed sites {#sites}
+
+| Who | May reach | Change it |
+|---|---|---|
+| The AI CLIs, git, the orchestrator | The AI providers, GitHub, Telegram, and the sites you add | Settings → *Sites the VM may reach*, *Your sites* |
+| Commands and tests in the [sandbox](concepts.html#sandbox) | The package registries, and the sites a command was allowed | Settings → *Sites commands may reach* |
+| The VM's browser (`goober_fetch`, `goober_shot`) | Any public site | Settings → *Sites the browser may reach*: any, or listed only |
+
+Only ports 80 and 443 work. Your home network, your tailnet and the computer that runs the VM are refused for all of them,
+also when a listed name points there.
+
+When something is refused because the site isn't on the list, the web app asks you: **For an hour**, **Always**, or **No** (it stays
+refused and isn't asked about again). Some AI CLIs also try to send usage statistics to other companies. *No* is a fine answer
+there.
+
+A swarm from before this keeps every public site open, and the web app asks once whether to switch to the list. Listed names are
+exact: `example.com` doesn't include `www.example.com`. Write `*.example.com` for everything under it.
+
+## The connection log {#log}
+
+Settings → *Sites the VM may reach* → **Connections** shows what the VM connected to, newest first. A task has the same button for its
+own connections, and **Save** downloads the newest 5,000 as a file (JSON Lines).
+
+Each line has the time, the site, its address and port, allowed or refused, the bytes sent and received, and the task,
+Goober and tool. It never has page contents or full addresses of pages. The proxy writes it to
+`/var/lib/goober-egress`, as a user of its own: Goobers can't read, change or delete that file. It keeps up to 200 MB, and nothing older than
+90 days once a new file is started. It survives a rebuild.
+
+Two things to know when you read it. The task and Goober are what the program said about itself, so a tricked program could
+name another. And the log is kept on your own machine: it helps you explain what happened, but it proves nothing to an outsider by itself.
+
+## How it works {#how}
+
+- **The firewall** (`scripts/goober-firewall.sh`, loaded as root at boot) refuses every connection out of the VM from the users
+  that run Goober work. If it can't be loaded, the swarm doesn't start.
+- **The proxy** (`orchestrator/egress.py`, its own user, from a root-owned copy in the image) decides per site and writes the
+  log. If it is down, nothing gets out.
+- **Programs that ignore proxy settings** don't get around it. The firewall turns their web connections to the proxy, which reads the site's name from
+  the start of the connection. Their name lookups are answered in the VM: a listed site gets a stand-in address, any other
+  "no such name". So every AI CLI works the same way, whether it reads `HTTPS_PROXY` or not. What isn't web traffic, such as
+  QUIC or SSH, is refused.
+
+Some parts of the VM have their own way out, because they aren't Goober work:
+
+| Part | May reach | Why |
+|---|---|---|
+| The Gooberverse (`goober-link`) | Any address except the computer that runs the VM | It finds your friends' swarms directly, also in your own home |
+| Tailscale, system updates (root) | Anything | You turn Tailscale on yourself; the swarm can only switch it on and off |
+| Web search (SearXNG) | Public sites, ports 80 and 443 | It asks the search engines |
+
+**Is it working?** `./vm.sh ssh 'python3 /mnt/orchestrator/check_network.py'` tries it for real in your VM.
+
+## What it doesn't stop {#limits}
+
+- **An allowed site can be misused.** Whoever may write to GitHub can put data there. The list looks at names, not inside
+  encrypted connections.
+- **The browser reads the open web** unless you switch it to listed sites. Everything `aiuser` runs can use that browser, so a tricked
+  program could send something out through a page it opens. The log shows it.
+- **Goobers' CLIs share one user with the orchestrator** (`aiuser`). A CLI that was taken over completely could change the
+  swarm's own settings, this list too.
+- **It is still your internet connection.** Sites see your address. See the [questions on the front page](https://goober.supernihil.party/#faq).

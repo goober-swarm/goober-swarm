@@ -8,7 +8,7 @@ on:
   pull_request:
     paths: ["vm.sh", "packer/**", "scripts/**", "link/**", "brand/**", ".github/workflows/platforms.yml",
             "orchestrator/egress.py", "orchestrator/task_*.py", "orchestrator/sandbox_*.py", "orchestrator/seccomp_policy.py",
-            "orchestrator/check_sandbox.py"]
+            "orchestrator/check_*.py", "orchestrator/network.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,10 +46,10 @@ jobs:
           # The files packer/ai-vm.pkr.hcl uploads, in the places it puts them.
           sudo install -m 0755 scripts/provision.sh /opt/provision.sh
           mkdir -p /tmp/goober-task
-          cp orchestrator/egress.py scripts/goober-persist.sh scripts/install-searxng.sh /tmp/
+          cp orchestrator/egress.py scripts/goober-persist.sh scripts/goober-firewall.sh scripts/install-searxng.sh /tmp/
           cp orchestrator/{task_runner,task_transfer,sandbox_inner,repo_snapshot,seccomp_policy,sandbox_cgroup}.py /tmp/goober-task/
           cp scripts/finalize-image.sh /tmp/goober-finalize-image
-          sudo chown -R aiuser:aiuser /tmp/goober-task /tmp/egress.py /tmp/goober-persist.sh /tmp/install-searxng.sh /tmp/goober-finalize-image
+          sudo chown -R aiuser:aiuser /tmp/goober-task /tmp/egress.py /tmp/goober-persist.sh /tmp/goober-firewall.sh /tmp/install-searxng.sh /tmp/goober-finalize-image
           sudo -u aiuser -H bash -c 'cd ~ && /opt/provision.sh' 2>&1 | tee "$HOME/provision.log"
           ! grep -E '^\[!\]' "$HOME/provision.log"
       - name: Every agent CLI starts on arm64
@@ -69,8 +69,13 @@ jobs:
           # The runner's own fstab also has an entry for /mnt, for a disk this machine may not have.
           sudo sed -i -E '\#^[^\#]\S*\s+/mnt\s#d' /etc/fstab
           sudo sed -i 's#^orchestrator /mnt/orchestrator 9p .*#/opt/orchestrator /mnt/orchestrator none bind,ro 0 0#' /etc/fstab
-          sudo systemd-tmpfiles --create goober.conf goober-task.conf
+          sudo systemd-tmpfiles --create goober.conf goober-task.conf goober-egress.conf
+          # The firewall refuses users it doesn't know: this machine's own user must keep reporting to GitHub.
+          sudo mkdir -p /etc/systemd/system/goober-firewall.service.d
+          printf '[Service]\nEnvironment=GOOBER_FIREWALL_ALLOW=%s\n' "$USER" | sudo tee /etc/systemd/system/goober-firewall.service.d/ci.conf >/dev/null
           sudo systemctl daemon-reload
+          sudo systemctl restart systemd-resolved tailscaled dbus-broker 2>/dev/null || sudo systemctl restart systemd-resolved tailscaled
+          sudo systemctl start goober-tailscale.socket
           cat /etc/fstab
           sudo systemctl start mnt-orchestrator.mount
           sudo systemctl start goober-persist goober-egress goober-task chrome-headless ai-orchestrator goober-link
@@ -82,6 +87,12 @@ jobs:
             echo "$s: $(systemctl is-active "$s"), restarts: $(systemctl show -p NRestarts --value "$s")"
             systemctl is-active --quiet "$s"
           done
+      - name: What the VM's users may connect to (#347)
+        run: |
+          cd / && sudo -u aiuser -H python3 /mnt/orchestrator/check_network.py
+          sudo systemctl stop goober-egress
+          sudo -u aiuser -H python3 /mnt/orchestrator/check_network.py --proxy-down
+          sudo systemctl start goober-egress
       - name: Commands and the commit gate, in the real sandbox (#349)
         run: |
           sudo git clone -q "$PWD" /opt/checkout && sudo chown -R aiuser:aiuser /opt/checkout
@@ -109,7 +120,7 @@ jobs:
           for _ in $(seq 1 120); do curl -fs -m 5 http://127.0.0.1:5700/ >/dev/null && break; sleep 3; done
           curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
           ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task goober-link && findmnt /home/aiuser && findmnt /mnt/orchestrator'
-          ./vm.sh ssh 'python3 /mnt/orchestrator/check_sandbox.py'
+          ./vm.sh ssh 'python3 /mnt/orchestrator/check_network.py && python3 /mnt/orchestrator/check_sandbox.py'
           ./vm.sh down
           ! ./vm.sh status
       - name: Logs

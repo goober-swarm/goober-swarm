@@ -12,7 +12,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const WAIT_LIMIT_MS = Math.max(0, Math.min(+spec.wait_limit * 1000 || 30000, 30000));
 const MAX_TABS = Math.max(1, Math.min(+spec.tabs || 8, 8));
 const WAIT_DEFAULT_MS = 5000;
-const BLOCKED_PORTS = new Set([5700, 5762, 5763, 5764, 9222, 9223]);
+const BLOCKED_PORTS = new Set([5700, 5762, 5763, 5764, 5765, 5766, 5767, 5768, 9222, 9223]);
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '']);
 
 function msCap(value, def) {

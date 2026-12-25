@@ -49,7 +49,7 @@ encrypted, with no ports opened on your router.
    Install Tailscale on your phone, sign in with the same account, and open that address.
 
 **Disconnect** leaves the tailnet until you connect again (no new sign-in); **Sign out** removes the VM's login.
-The VM's own DNS isn't changed. The VM keeps working only while the computer it runs on is on and awake.
+The VM's own DNS isn't changed, and Goobers can't reach the other devices on your tailnet. The VM keeps working only while the computer it runs on is on and awake.
 
 > ⚠ The swarm has no password of its own: every device on your tailnet can use it. Keep the tailnet to your own
 > devices, and don't share the VM's machine with other people from the Tailscale admin console.
@@ -146,8 +146,7 @@ and accepts only `goober-link`; whatever the peer claims about itself doesn't co
 - Goobers marked 🔍 use stealth/alpha models whose providers log prompts: don't send them secrets.
 - Keys never enter the git repository: they're stored only in the VM.
 - `goober_run` and `goober_serve` follow your [run permissions](concepts.html#running) (default: ask) and run in the [sandbox](concepts.html#sandbox): no logins, no keys, and only the sites you allow. With the sandbox off, they run as `aiuser`, who can read all of that: then use only repositories you trust.
-- `goober_shot` only opens repo files and `localhost` dev servers; `goober_fetch` validates its initial URL against public DNS
-  addresses. Both block the orchestrator's own ports (5700, 5762) and Chrome's debug port. **This is not yet a complete
-  browser egress boundary:** redirects and subresource requests are not independently validated, and DNS can change
-  between validation and Chrome's connection. Do not treat either browser command as safe for untrusted destinations
-  or as protection against SSRF through page content. Fetched pages are passed on marked as untrusted data.
+- Everything the swarm connects to goes through [one proxy with a list of allowed sites and a log](security.html). Your home
+  network and the computer that runs the VM are out of reach.
+- `goober_shot` only opens repo files and `localhost` dev servers; `goober_fetch` opens public pages. Every request a page makes, redirects too,
+  is [checked by the proxy](providers.html#browser-egress). Fetched pages are passed on marked as untrusted data.

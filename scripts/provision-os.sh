@@ -23,7 +23,7 @@ sudo rm -rf /snap /var/snap /var/lib/snapd /var/cache/snapd /home/*/snap
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg less fonts-liberation \
-  ripgrep fonts-noto-color-emoji ffmpeg imagemagick librsvg2-bin gifsicle webp bubblewrap libseccomp2   # @SEARCH; emoji in @SHOT; media tools (librsvg2-bin: ImageMagick reads SVG); codex sandbox + syscall policy
+  ripgrep fonts-noto-color-emoji ffmpeg imagemagick librsvg2-bin gifsicle webp bubblewrap libseccomp2 nftables   # @SEARCH; emoji in @SHOT; media tools (librsvg2-bin: ImageMagick reads SVG); codex sandbox + syscall policy
 
 # Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
 # AppArmor, so allow them for bwrap only (not system-wide).
@@ -47,13 +47,12 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubc
 sudo apt-get update && sudo apt-get install -y gh
 
 # Tailscale (official apt repo): "Connect Tailscale" in the web UI's settings puts the VM on the user's own tailnet.
-# Not connected until the user signs in. The VM's user is its operator, so the orchestrator needs no sudo.
+# Not connected until the user signs in. provision.sh adds the small root helper the orchestrator controls it with.
 TS_CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
 curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
 curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
 sudo apt-get update && sudo apt-get install -y tailscale
 sudo systemctl enable --now tailscaled
-sudo tailscale set --operator=aiuser || echo "   (tailscale operator not set: run 'sudo tailscale set --operator=aiuser' later)"
 
 echo "==> [STEP 3/5] Installing Node.js 22 LTS"
 NS_HOST="deb.nodesource.com"
