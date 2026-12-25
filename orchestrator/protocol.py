@@ -2051,7 +2051,7 @@ class SwarmOrchestrator:
                         " @NOTE:progress|….\n" + body)
         if s := self._sub(task, m.sub): s["to"] = alt
         self._save(task)
-        await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images))
+        await self._post(Msg(m.tid, m.sender, alt, m.goal, body, m.sub, m.attempts + 1, m.images, m.conductor))
         return True
 
     def _cooldown_left(self, name: str, now: Optional[float] = None) -> float:
@@ -2964,13 +2964,17 @@ class SwarmOrchestrator:
             # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
             fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
                       "(@RUN:cmd), read what comes back, then @DONE with what you found.")
-        elif cmd == "DONE" and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
+        elif cmd == "DONE" and not getattr(ctx, "is_conductor", False) and is_helper and m.sub and self._tool_hint(tid, target, arg, fb):
             return
-        elif cmd == "DONE" and task and self._unbacked_claim(task, target, arg) == "hold":
+        elif cmd == "DONE" and not getattr(ctx, "is_conductor", False) and task and self._unbacked_claim(task, target, arg) == "hold":
             fb.append("[CLAIM CHECK] Your report says the tests pass, but no test run of yours in this task "
                       "passed (exit 0). @RUN the tests, read the result, then report what really happened.")
             return
         elif cmd == "DONE":
+            if getattr(ctx, "is_conductor", False):
+                # advisory conductor turn (#183): never finishes/blocks/reroutes the task, even if it became lead meanwhile
+                self.log_msg(target, "ORCHESTRATOR", "CONDUCTOR", f"conductor done: {(' '.join(arg.split())[:400] or '(no reason)')}", tid)
+                return
             if task and self._unbacked_claim(task, target, arg) == "note":
                 arg += "\n(⚠ unverified: the orchestrator saw no passing test run by this Goober in this task.)"
             wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
@@ -3018,6 +3022,10 @@ class SwarmOrchestrator:
                 self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(open_)}", tid)
             else:
                 fb.append("[WAIT] None of your parts is running: carry on, or @DONE / @BLOCKED.")
+        elif cmd in ("BLOCKED", "DONE") and getattr(ctx, "is_conductor", False):
+            # advisory conductor turn (#183): never finishes/blocks/reroutes the task, even if it became lead meanwhile
+            self.log_msg(target, "ORCHESTRATOR", "CONDUCTOR", f"conductor {cmd.lower()}: {(' '.join(arg.split())[:400] or '(no reason)')}", tid)
+            return
         elif cmd == "BLOCKED":
             acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
             if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
@@ -3028,6 +3036,8 @@ class SwarmOrchestrator:
             if task and self._tool_hint(tid, target, arg, fb): return
             if task and self._still_no_tools(tid, target, arg):
                 self.log_msg(target, "ORCHESTRATOR", "BLOCKED", f"{target} says it has no tools: {arg[:200]}", tid)
+                if m.conductor:
+                    return
                 if not await self._reroute(m, task, "says it has no tools"): self._stall(task, m, f"{target} says it has no tools")
                 ctx.done = True
                 return
@@ -3073,10 +3083,10 @@ class SwarmOrchestrator:
         prompt = self.build_prompt(m, task)
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
-        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub)) and not m.conductor
         tctx, token, turn_span = None, "", spans.new_id()
         if self.uses_tools(target) and task:   # #116: its tool calls run through the same handlers, during the turn
-            tctx = TurnCtx(m, task, is_lead, not is_lead, "", span=turn_span, is_conductor=m.conductor)
+            tctx = TurnCtx(m, task, is_lead, (not is_lead) and not m.conductor, "", span=turn_span, is_conductor=m.conductor)
             prompt = goober_tools.tags_to_tools(prompt)   # MCP is the only way it works: no tag wording left
             token = self.turn_tools.open(tctx, model=self.agents.model_for(a), prompt_chars=len(prompt))
         try:
@@ -3145,8 +3155,8 @@ class SwarmOrchestrator:
 
         # a lead that also took a part (a reroute can do that) does the part as a helper: no lead budgets, and its
         # @DONE reports the part instead of ending the task
-        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
-        is_helper = bool(task) and not is_lead
+        is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub)) and not m.conductor
+        is_helper = bool(task) and not is_lead and not m.conductor
         reply = LEAK_RE.sub("", reply)
         ctx = TurnCtx(m, task, is_lead, is_helper, reply, fb=[salvaged] if salvaged else [], is_conductor=m.conductor)
         if tctx is not None:   # what its tool calls did: their tag log feeds the reply-based checks; ends/routes apply now

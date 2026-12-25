@@ -334,7 +334,7 @@ class ConductorToolsTests(unittest.IsolatedAsyncioTestCase):
             # a free non-paid teammate to act as conductor (the lead is excluded)
             from orchestrator import agents as A
             cfg = A.AgentConfig(name="ZAP", provider="Fake", cmd=[], auth_cmd=[], talents="ZAP can test", tier="free")
-            h.swarm.agents.agents["ZAP"] = A.AgentState(config=cfg, talents=cfg.talents, auth_status="READY", status="READY")
+            h.swarm.agents.agents["ZAP"] = A.AgentState(config=cfg, talents=cfg.talents, auth_status="READY", status="IDLE")
             h.swarm.settings["conductor"] = True
             tid = h.task(lead="BLOOP")
             task = h.swarm.tasks[tid]
@@ -386,5 +386,64 @@ class ConductorToolsTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             conductor_msgs2 = [m for m in h.swarm.db.load_task_messages(tid) if m.get("kind") == "CONDUCTOR"]
             self.assertEqual(len(conductor_msgs2), 1)
+
+    async def test_conductor_done_or_blocked_does_not_finish_or_reroute(self):
+        async with Harness() as h:
+            from orchestrator import agents as A
+            cfg = A.AgentConfig(name="ZAP", provider="Fake", cmd=[], auth_cmd=[], talents="ZAP can test", tier="free")
+            h.swarm.agents.agents["ZAP"] = A.AgentState(config=cfg, talents=cfg.talents, auth_status="READY", status="IDLE")
+            h.swarm.settings["conductor"] = True
+            tid = h.task(lead="BLOOP")
+            task = h.swarm.tasks[tid]
+            # make it look like conductor woke and became lead candidate situation
+            task["is_conductor"] = True
+            task["status"] = "PAUSED"
+            # conductor says DONE but got promoted to lead in meantime: must not finish task
+            task["lead"] = "ZAP"
+            before = (task.get("lead"), task.get("status"), task.get("steps"), list(task.get("active") or []), dict(task.get("failed") or {}))
+            h.script("ZAP", "@DONE:conductor report: reassign lead")
+            await h.swarm._handle_msg(P.Msg(tid, "ORCHESTRATOR", "ZAP", "goal", "go", conductor=True))
+            self.assertEqual((task.get("lead"), task.get("status"), task.get("steps"), list(task.get("active") or []), dict(task.get("failed") or {})), before)
+            msgs = h.swarm.db.load_task_messages(tid)
+            self.assertFalse(any(m.get("kind") == "DONE" and m.get("sender") == "ZAP" for m in msgs))
+            self.assertTrue(any(m.get("kind") == "CONDUCTOR" for m in msgs))
+
+            # BLOCKED "no tools" from conductor must not reroute/stall/fail-count
+            task2_before = (task.get("lead"), task.get("status"), dict(task.get("failed") or {}))
+            h.script("ZAP", "@BLOCKED:I do not have the goober tools available in this session")
+            await h.swarm._handle_msg(P.Msg(tid, "ORCHESTRATOR", "ZAP", "goal", "go", conductor=True))
+            await h.swarm._handle_msg(P.Msg(tid, "ORCHESTRATOR", "ZAP", "goal", "go", conductor=True))
+            self.assertEqual((task.get("lead"), task.get("status"), dict(task.get("failed") or {})), task2_before)
+            queued = []
+            for name, q in h.swarm.queues.items():
+                queued.extend([(name, getattr(m,'conductor',False), m.sender, m.target, m.body[:40]) for m in list(q._queue)])
+            # no non-conductor rerouted message queued
+            self.assertFalse(any((not c) and name != 'ZAP' for name,c,_,_,_ in queued))
+
+    async def test_lead_replaced_twice_triggers_conductor_wake(self):
+        async with Harness() as h:
+            from orchestrator import agents as A
+            for name in ["ZAP","ZEP"]:
+                cfg = A.AgentConfig(name=name, provider="Fake", cmd=[], auth_cmd=[], talents=f"{name} test", tier="free")
+                h.swarm.agents.agents[name] = A.AgentState(config=cfg, talents=cfg.talents, auth_status="READY", status="IDLE")
+            h.swarm.settings["conductor"] = True
+            tid = h.task(lead="BLOOP")
+            task = h.swarm.tasks[tid]
+            # simulate two lead changes
+            task["leads"] = ["BLOOP", "ZAP", "ZEP"]
+            task["lead"] = "ZEP"
+            ok = await h.swarm._maybe_conductor_wake(task)
+            self.assertTrue(ok)
+            self.assertTrue(task.get("is_conductor"))
+            parked = [m for m in h.swarm.parked.get(tid, []) if getattr(m, "conductor", False)]
+            queued = []
+            for q in h.swarm.queues.values():
+                queued.extend([m for m in list(q._queue) if getattr(m,'conductor',False)])
+            turns = parked + queued
+            self.assertEqual(len(turns), 1)
+            self.assertNotEqual(turns[0].target, "ZEP")
+            self.assertFalse(h.swarm._paid(turns[0].target))
+
 if __name__ == "__main__":
     unittest.main()
+
