@@ -137,15 +137,15 @@ and accepts only `goober-link`; whatever the peer claims about itself doesn't co
 > ⚠ The browser API, interactive terminal, and both MCP HTTP transports require the operator service credential.
 > The MCP listener still binds to all guest interfaces; its bearer check is application-level authentication, not
 > network isolation. Keep the token private and restrict network access to the VM. The Gooberverse daemon's channel is a Unix
-> socket authenticated by the kernel (only the `goober-link` user). Until #33 the Goobers share `aiuser` with the
+> socket authenticated by the kernel (only the `goober-link` user). The Goobers' CLIs share `aiuser` with the
 > orchestrator, so one could replace that socket and pose as the orchestrator towards the daemon; that gives it nothing
 > it doesn't already have.
 
-- The VM is only a coarse outer isolation boundary from the host; it is **not** a per-Goober or per-command sandbox. The orchestrator, agent CLIs, and command execution share the `aiuser` account and VM filesystem permissions.
-- The VM's user is `aiuser` / `aiuser`, reachable by SSH on `127.0.0.1:2222` only.
+- The VM is only a coarse outer isolation boundary from the host; the orchestrator and the agent CLIs share the `aiuser` account. Commands and tests run in a [sandbox](concepts.html#sandbox) of their own, unless you turned it off.
+- The VM has no passwords: you log in with a key `vm.sh` made for you, on `127.0.0.1:2222` only ([access](vm-access.html)).
 - Goobers marked 🔍 use stealth/alpha models whose providers log prompts: don't send them secrets.
 - Keys never enter the git repository: they're stored only in the VM.
-- `goober_run` and `goober_serve` follow your [run permissions](concepts.html#running) (default: ask), but approval is not containment. `goober_run` and `goober_serve` currently launch shell commands directly as `aiuser` in the VM; they are **not wired to `RestrictedExecutor`/Bubblewrap**. Filtering environment-variable names does not prevent reading credential files, CLI login state, browser data, or other files accessible to `aiuser`. Treat commands and repository build/test scripts as fully trusted code until the general command path is moved into a dedicated per-task sandbox. Do not run untrusted repositories or commands in this VM.
+- `goober_run` and `goober_serve` follow your [run permissions](concepts.html#running) (default: ask) and run in the [sandbox](concepts.html#sandbox): no logins, no keys, and only the sites you allow. With the sandbox off, they run as `aiuser`, who can read all of that: then use only repositories you trust.
 - `goober_shot` only opens repo files and `localhost` dev servers; `goober_fetch` validates its initial URL against public DNS
   addresses. Both block the orchestrator's own ports (5700, 5762) and Chrome's debug port. **This is not yet a complete
   browser egress boundary:** redirects and subresource requests are not independently validated, and DNS can change

@@ -66,7 +66,7 @@ it after each build, because a new image has a new host key.
 
 | Account | Logs in | sudo | Runs |
 |---|---|---|---|
-| `aiuser` | SSH key | **no** | the orchestrator, Chrome, every Goober and `goober_run` (until #33) |
+| `aiuser` | SSH key | **no** | the orchestrator, Chrome, every Goober's CLI (commands run as `goober-task`, in the [sandbox](concepts.html#sandbox)) |
 | `goober-egress` | no | no | the browser egress proxy, from a root-owned copy in `/usr/local/lib/goober/` |
 | `goober-admin` | SSH key | yes | nothing; exists only in `GOOBER_DEV_ADMIN=1` builds, for development |
 | `root` | no (locked, no SSH) | | |

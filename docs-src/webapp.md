@@ -133,7 +133,8 @@ caption. The lead gets it; Goobers that can see get the image itself.
 
 - **❓ asks you**: a Goober needs something only you know. Your next message in the task goes to it.
 - **wants to run**: a command waiting for your OK ([running commands](concepts.html#running)). **✓ Allow once**,
-  **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines.
+  **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
+  says "and let it reach example.com", you also allow that [site](concepts.html#sandbox): once, or always.
 
 ### Messaging {#messaging}
 

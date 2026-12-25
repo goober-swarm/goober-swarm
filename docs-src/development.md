@@ -174,14 +174,14 @@ Every bridge setting is stored in `~/.config/goober/issue_bridge.json` and retur
 **The running code doesn't change under a task.** The swarm edits its workspace clone (`/home/aiuser/workspace`),
 and the Goobers' file tools can't leave the active repo. The orchestrator runs from the host checkout mounted at
 `/mnt/orchestrator`, which moves only when the operator pulls `main` on the host: do that after the commit's CI run
-is green. One caveat: `goober_run` commands are not sandboxed yet (#33), so keep the bridge to this trusted repo.
+is green. Keep the sandbox on (Settings → *Where commands run*): commands and the gate's tests then run in it.
 
 ### Turning it on {#selfdev-on}
 
 1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights) and
    `gh auth setup-git` (so the gated push and the auto-revert can push over https; the preflight checks it), then
    `goober_git (clone):goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
-   (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
+   (Goobers rely on the gate for tests) or `all` (they also run commands, in the sandbox; one that asks for a new site waits for you).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.
 3. Use the *Goober task* issue form, add the issue to Project #3 in the `goober-swarm` org, and set its Project Status to **Ready** only after review. Labels (`goober` or `prospect`) say ownership only; the bridge reads the Project Status, and **Backlog** items are never picked up automatically. Security-critical work is `human-led`.

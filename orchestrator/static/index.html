@@ -2387,9 +2387,9 @@ function renderSettings(d) {
         <option value="off" ${!s.sandbox ? 'selected' : ''}>⚠ In the VM, as its own user (can read your logins and keys)</option></select>
       ${q('concepts.html#sandbox')}</div>
     ${s.sandbox ? `<div class="srow"><label>Sites commands may reach</label>
-      <span class="meta">package registries, for package managers</span>
+      <span class="meta">package registries +</span>
       ${s.run_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delSite(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
-      <input id="sitein" aria-label="Site commands may reach" placeholder="e.g. example.com  or  *.example.com" style="max-width:220px" onkeydown="if(event.key==='Enter')addSite()">
+      <input id="sitein" aria-label="Site commands may reach" placeholder="e.g. example.com  or  *.example.com" style="width:220px;flex:none" onkeydown="if(event.key==='Enter')addSite()">
       <button class="mini" onclick="addSite()">Add</button> ${q('concepts.html#sandbox')}</div>` : ''}
     <div class="srow"><label>Always allowed</label>
       ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove pattern" onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}

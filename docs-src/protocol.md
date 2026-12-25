@@ -72,12 +72,10 @@ lines, numbered, with the line range to ask for next; `@READ:path:200-400` retur
 - Changing how a Goober's CLI is run? `goober_run` the exact command with a trivial prompt before proposing it: a
   flag that appears in `--help` can still reject the value you give it.
 - `goober_run` and `goober_serve` follow your [run permissions](concepts.html#running), but these permissions are
-  authorization prompts, not a sandbox. Both currently launch shell commands directly as `aiuser` in the VM; the
-  general command path is not connected to `RestrictedExecutor`/Bubblewrap. Environment-variable filtering does not
-  stop a command from reading files that `aiuser` can access, including credential stores, CLI login state, browser
-  data, and the mounted orchestrator source. Treat commands and repository scripts as fully trusted code; do not
-  run untrusted repositories or commands here. `goober_serve` processes are stopped when the task ends, but that
-  lifecycle does not provide filesystem or privilege isolation.
+  authorization prompts. What a command can do is limited by the [sandbox](concepts.html#sandbox), the default: a copy of the
+  repo without `.git`, no logins or keys, and no internet except the package registries (for package managers) and the
+  sites named in `sites`, which the user may have to allow. A refused site is named in the output. With the sandbox off,
+  commands run as `aiuser`. `goober_serve` processes are stopped when the task ends.
 - `goober_shot` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing));
   `goober_fetch` renders a web page in the same browser and returns it as markdown, marked as untrusted data. The
   initial URL is checked, but redirects and subresource requests are not independently checked, and DNS may change

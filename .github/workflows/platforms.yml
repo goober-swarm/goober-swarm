@@ -6,7 +6,9 @@ name: platforms
 # Not covered: the hvf path itself, which needs a real Mac. `linux` builds and boots the x86_64 VM with KVM.
 on:
   pull_request:
-    paths: ["vm.sh", "packer/**", "scripts/**", "link/**", "brand/**", ".github/workflows/platforms.yml"]
+    paths: ["vm.sh", "packer/**", "scripts/**", "link/**", "brand/**", ".github/workflows/platforms.yml",
+            "orchestrator/egress.py", "orchestrator/task_*.py", "orchestrator/sandbox_*.py", "orchestrator/seccomp_policy.py",
+            "orchestrator/check_sandbox.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -80,6 +82,10 @@ jobs:
             echo "$s: $(systemctl is-active "$s"), restarts: $(systemctl show -p NRestarts --value "$s")"
             systemctl is-active --quiet "$s"
           done
+      - name: Commands and the commit gate, in the real sandbox (#349)
+        run: |
+          sudo git clone -q "$PWD" /opt/checkout && sudo chown -R aiuser:aiuser /opt/checkout
+          cd / && sudo -u aiuser -H python3 /mnt/orchestrator/check_sandbox.py --gate /opt/checkout --cargo /opt/checkout
       - name: Logs
         if: failure()
         run: sudo journalctl -u 'mnt*' -u 'goober-*' -u ai-orchestrator -u chrome-headless --no-pager | tail -n 150
@@ -103,6 +109,7 @@ jobs:
           for _ in $(seq 1 120); do curl -fs -m 5 http://127.0.0.1:5700/ >/dev/null && break; sleep 3; done
           curl -fsS http://127.0.0.1:5700/ | grep -i "<title>"
           ./vm.sh ssh 'uname -m; systemctl is-active ai-orchestrator chrome-headless goober-egress goober-task goober-link && findmnt /home/aiuser && findmnt /mnt/orchestrator'
+          ./vm.sh ssh 'python3 /mnt/orchestrator/check_sandbox.py'
           ./vm.sh down
           ! ./vm.sh status
       - name: Logs

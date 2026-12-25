@@ -83,9 +83,9 @@ sudo systemctl enable goober-egress.service
 sudo bash /tmp/install-searxng.sh
 rm -f /tmp/install-searxng.sh
 
-# Sandboxed commands (#33): with Settings → Sandbox on, a Goober's @RUN/@SERVE runs as goober-task (no login, no
-# home, no groups, no sudo) in bubblewrap, on a private copy of the repo, from root-owned files in the image. Only
-# aiuser may talk to it (the socket's folder is goober-task:aiuser 0750, and the runner checks SO_PEERCRED). Its own
+# Sandboxed commands (#33, the default since #349): a Goober's @RUN/@SERVE and the commit gates' tests run as goober-task
+# (no login, no home, no groups, no sudo) in bubblewrap, on a private copy of the repo, from root-owned files in the image.
+# Only aiuser may talk to it (the socket's folder is goober-task:aiuser 0750, and the runner checks SO_PEERCRED). Its own
 # delegated cgroup gives every sandbox memory, CPU and process limits; without it the runner refuses to run anything.
 sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin goober-task
 for f in task_runner.py task_transfer.py sandbox_inner.py repo_snapshot.py seccomp_policy.py sandbox_cgroup.py; do
