@@ -8,7 +8,7 @@ on:
   pull_request:
     paths: ["vm.sh", "packer/**", "scripts/**", "link/**", "brand/**", ".github/workflows/platforms.yml",
             "orchestrator/egress.py", "orchestrator/task_*.py", "orchestrator/sandbox_*.py", "orchestrator/seccomp_policy.py",
-            "orchestrator/check_*.py", "orchestrator/network.py"]
+            "orchestrator/check_*.py", "orchestrator/network.py", "orchestrator/agents.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +61,8 @@ jobs:
             else echo "FAIL  $bin: $(tail -n25 <<<"$out")"; failed=1; fi
           done
           exit $failed
+      - name: The agent CLIs' own tools are off (#351)
+        run: cd / && sudo -u aiuser env PATH=/usr/bin:/bin:/usr/local/bin HOME=/home/aiuser PYTHONDONTWRITEBYTECODE=1 python3 "$GITHUB_WORKSPACE/orchestrator/check_cli_tools.py"
       - name: Start the swarm
         run: |
           sudo install -m 0755 link/target/release/goober-link /usr/local/bin/goober-link

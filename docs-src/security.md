@@ -41,6 +41,26 @@ Two settings lower the chance that a page nobody wants is opened at all:
 
 No filter knows every bad page.
 
+## What the AI CLIs may do by themselves {#clis}
+
+A Goober should act only through the swarm's tools, because those follow your run setting, the list and the log. Most AI CLIs also
+have a shell, file and web tools of their own. The swarm starts each one with those off (#351):
+
+| CLI | Its own tools | Checked how |
+|---|---|---|
+| OpenCode, Kilo, Copilot, Mistral Vibe | Denied | Settings each CLI documents |
+| Claude Code, Grok | Only reading files, for screenshots, and not in the folders with logins | We looked at what they offer their model |
+| Codex | Shell, web search and browser off | The same |
+| Venice | Has none | |
+| Antigravity, Rovo Dev, Kiro, Amp | Told to stay off, marked **⚠ Could act by itself** in the app | Not checked: that takes an account |
+
+Each CLI gets only its own provider's key, not the others you saved. But they still run as the same user, so a CLI that was taken over
+could read the login files of another. The next step is a user of its own for each CLI, with only its own login folder;
+that isn't built yet.
+
+Some providers can search the web on their own servers. Such a search doesn't come from your address and isn't in the log. What
+it finds is still a stranger's text.
+
 ## The connection log {#log}
 
 Settings → *Sites the VM may reach* → **Connections** shows what the VM connected to, newest first. A task has the same button for its

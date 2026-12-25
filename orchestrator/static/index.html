@@ -1476,6 +1476,7 @@ function renderDex(a, i) {
         <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.startsWith('Working on:') ? (ml.length > 80 ? ml.slice(0, 80) + '…' : ml) : ml.split(':')[0])}</span></span></div>
       <div class="types">${types}</div>
       <div class="flavor">${esc(a.talents)}</div>
+      ${a.own_tools ? `<div class="meta" title="${escA(a.own_tools)}">⚠ Could act by itself ${q('security.html#clis', 'What this means')}</div>` : ''}
       ${a.tier_note ? `<div class="meta">${a.tier === 'paid' ? '💸' : a.tier === 'free' ? '🆓' : '🎟'} ${esc(a.tier_note)}</div>` : ''}
       <div class="recent">${recent || '<div>No work yet.</div>'}</div>
       ${a.last_error ? `<div class="err" title="${escA(a.last_error)}">Last error: ${esc(a.last_error.slice(0, 140))}</div>` : ''}
