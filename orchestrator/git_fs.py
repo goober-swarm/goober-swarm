@@ -366,14 +366,18 @@ class WorkspaceManager:
         except PermissionError as e: return f"[FS ERROR] {e}"
         if not t.exists(): return f"[FS ERROR] Not found: {rel_path}"
         if t.is_dir(): return "\n".join(sorted(p.name + ("/" if p.is_dir() else "") for p in t.iterdir()))
-        lines = t.read_text(encoding="utf-8", errors="replace").split("\n")
-        if not lo and sum(len(x) + 1 for x in lines) <= self.READ_MAX: return "\n".join(lines)
+        return self.page(t.read_text(encoding="utf-8", errors="replace").split("\n"), rel_path, lo, hi)
+
+    @classmethod
+    def page(cls, lines: List[str], rel_path: str, lo: int = 0, hi: int = 0) -> str:
+        """The lines as read_file shows them."""
+        if not lo and sum(len(x) + 1 for x in lines) <= cls.READ_MAX: return "\n".join(lines)
         lo = max(1, lo or 1)
         hi = min(len(lines), hi or len(lines))
         out, size, end = [], 0, lo - 1
         for i in range(lo - 1, hi):
             row = f"{i + 1:>5}  {lines[i]}"
-            if size + len(row) > self.READ_MAX: break
+            if size + len(row) > cls.READ_MAX: break
             out.append(row); size += len(row) + 1; end = i + 1
         more = (f"\n[{len(lines)} lines in all; this shows {lo}-{end}. Read more with @READ:{rel_path}:{end + 1}-{min(len(lines), end + 400)}]"
                 if end < len(lines) else f"\n[{len(lines)} lines in all]")

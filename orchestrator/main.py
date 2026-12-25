@@ -1,11 +1,13 @@
 import asyncio, functools, json, logging, os, socket, time
 from pathlib import Path
-from typing import List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel
 import asks, egress, evalset, goober_tools, repo_memory, sites, spans
 import benchmark, benchmark_fixtures, browser, evidence_store, failure_issues, gh_login, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
@@ -81,11 +83,61 @@ async def protect_browser_api(request: Request, call_next):
 mcp = MCPServer("GooberSwarm", instructions="Drive a swarm of CLI coding agents ('Goobers') inside an isolated VM.")
 
 
+class SubmittedTask(BaseModel):
+    task_id: str
+    status: str
+    result: str   # the sentence, which was all of the structured answer before #365
+
+
+class TaskSummary(BaseModel):
+    task_id: str
+    status: Literal["RUNNING", "PAUSED", "BLOCKED", "DONE", "FAILED", "CANCELLED"]
+    lead_agent: str
+    final_output: str
+    error: Optional[str]
+    reason: Optional[str]
+    turns: int
+    duration_ms: int
+
+
+class CancelledTask(BaseModel):
+    task_id: str
+    status: str
+    cancelled: bool
+    error: Optional[str]
+
+
 @mcp.tool()
-async def submit_task(goal: str, lead_agent: str = "") -> str:
+async def submit_task(goal: str, lead_agent: str = "", output_format: str = "",
+                      context_files: Optional[Dict[str, str]] = None) -> Annotated[CallToolResult, SubmittedTask]:
     """Submit a coding or research goal to the Goober AI swarm. The orchestrator picks the lead automatically unless
-    `lead_agent` names one. Returns a task id; poll get_swarm_status."""
-    return f"Submitted task {await swarm.submit_task(goal, lead_agent or None)}"
+    `lead_agent` names one. Returns the `task_id`; poll get_task with it. `output_format` "json": the final answer is one
+    raw JSON value, checked, with one retry. `context_files`: text files for the task by relative name, for example
+    {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends."""
+    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files)
+    except ValueError as e: raise ToolError(str(e)) from e
+    text = f"Submitted task {tid}"
+    return CallToolResult(content=[TextContent(type="text", text=text)],
+                          structured_content={"task_id": tid, "status": swarm.task_summary(tid)["status"], "result": text})
+
+
+@mcp.tool()
+async def get_task(task_id: str) -> TaskSummary:
+    """One task: its status, lead, final output, number of turns and time since it was submitted. `reason` says why it is
+    paused, blocked, failed or cancelled, or that a running task waits for a person. A PAUSED task may need a person, so
+    cancel it or move on if you can't wait. When a JSON answer stayed invalid, `final_output` holds the raw answer."""
+    try: return TaskSummary(**swarm.task_summary(task_id))
+    except ValueError as e: raise ToolError(str(e)) from e
+
+
+@mcp.tool()
+async def cancel_task(task_id: str) -> CancelledTask:
+    """Stop a running or paused task. `cancelled` is false, and `error` says why, when it had already ended."""
+    try: swarm.task_summary(task_id)
+    except ValueError as e: raise ToolError(str(e)) from e
+    done = swarm.cancel_task(task_id)
+    status = swarm.task_summary(task_id)["status"]
+    return CancelledTask(task_id=task_id, status=status, cancelled=done, error=None if done else f"The task had already ended: {status}")
 
 
 @mcp.tool()
