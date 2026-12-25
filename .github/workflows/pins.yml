@@ -16,9 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Every pinned file is there and matches its checksum
         run: python3 scripts/pins/update.py --check
-      - name: TEMPORARY the AppImage builder's checksums
-        run: |
-          cd scripts/pins && python3 -c 'import json, update; p = json.load(open("pins.json")); update.files(p); print(json.dumps({k: v for k, v in p["files"].items() if k.startswith("appimage")}, indent=2))'
+      - name: The AppImage builds with the pinned tool
+        run: scripts/build_appimage.sh test && ./dist/GooberSwarm-x86_64.AppImage --appimage-extract >/dev/null && test -f squashfs-root/usr/share/goober-swarm/vm.sh
   update:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04

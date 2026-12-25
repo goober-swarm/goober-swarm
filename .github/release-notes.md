@@ -20,3 +20,7 @@ On first run they:
 After that it starts in about a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
 
 Install, update and remove, step by step: https://goober.supernihil.party/docs/install.html · Like it? ☕ https://buymeacoffee.com/sloev
+
+**New: limits on what a tricked Goober can do.** Commands run in a sandbox. Everything the VM connects to goes through one filter with a list of allowed sites and a log. A task that has read a stranger's text asks you before it acts, the browser keeps nothing, and every download is checked. [Security and risks](https://goober.supernihil.party/docs/security.html) says what this stops and what it doesn't.
+
+**Updating?** Run `./vm.sh rebuild` once after this release (20-60 min; your logins, settings and work are kept). Then answer the questions the web app shows.
