@@ -1134,10 +1134,18 @@ class SwarmOrchestrator:
     _TOOL_ERRORS = ("[FS ERROR]", "[RUN ERROR]", "[GIT ERROR]", "[SHOT ERROR]", "[SHOW ERROR]", "[FETCH ERROR]",
                     "[SEARCH ERROR]", "[SERVE ERROR]", "[WEB ERROR]", "[CONSULT ERROR]", "[NOTE ERROR]", "[TOOL ERROR]")
 
-    def _report_tool_error(self, name: str, res: str):
+    def _report_tool_error(self, name: str, res: str, tid: str = ""):
         if not self.reporter or not name or not isinstance(res, str): return
         if self._refusal(res) or not res.startswith(self._TOOL_ERRORS): return
-        self._file_issue(self.reporter.tool_error(name, self._agent_model(name), res))
+        self._file_issue(self.reporter.tool_error(name, self._agent_model(name), res), tid)
+
+    def _task_for_agent(self, name: str) -> str:
+        """The task this agent is currently working on (lead or active), or "" when unknown."""
+        for t in self.tasks.values():
+            if (t.get("status") or "").lower() not in OPEN: continue
+            if t.get("lead") == name or name in (t.get("active") or []):
+                return t["id"]
+        return ""
 
     def _on_turn(self, name: str, verdict: str, reply: str = ""):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
@@ -1170,9 +1178,9 @@ class SwarmOrchestrator:
                 # `reply`; the self-filed issue carries that cause instead of blaming the model.
                 reason = getattr(self.agents, "_oc_reason", {}).get(name, "") or self.why(name, verdict, reply)
             self._file_issue(self.reporter.turn(name, verdict, getattr(getattr(a, "config", None), "model", "") or "",
-                                              reason))
+                                              reason), self._task_for_agent(name))
 
-    def _file_issue(self, draft: Optional[dict]):
+    def _file_issue(self, draft: Optional[dict], tid: str = ""):
         """Open a self-filed issue in the background (gh is slow and blocking); a failure is only printed."""
         if not draft: return
         try: loop = asyncio.get_running_loop()
@@ -1182,6 +1190,8 @@ class SwarmOrchestrator:
             try:
                 url = await asyncio.to_thread(self.reporter.file, draft)
                 print(f"[failure-issues] {draft['title']}: {url or self.reporter.state.get('last_error')}")
+                if url and tid and tid in self.tasks:
+                    self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"📋 Filed issue: {url}", tid)
             except Exception: traceback.print_exc()
         self._issue_jobs = getattr(self, "_issue_jobs", set())
         job = loop.create_task(go()); self._issue_jobs.add(job); job.add_done_callback(self._issue_jobs.discard)
@@ -2658,7 +2668,7 @@ class SwarmOrchestrator:
         free then (the failed list is forgotten after half an hour)."""
         failed = len(task.get("failed", {}))   # Goobers whose turns failed in this chain, before the reset below
         task["status"], task["active"], task["paused_at"] = "PAUSED", [], time.time()
-        if self.reporter: self._file_issue(self.reporter.stall(why))
+        if self.reporter: self._file_issue(self.reporter.stall(why), task["id"])
         if failed > 6: task.pop("failed")   # most have failed: give everyone another chance
         self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
         task["stalled_at"] = time.time()
@@ -3023,7 +3033,7 @@ class SwarmOrchestrator:
             fb.append(res); return
         try: res = self.ws.write_file(path, body + "\n")
         except Exception as e: res = f"[FS ERROR] {e}"
-        self._report_tool_error(target, res)
+        self._report_tool_error(target, res, tid)
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
             task["files"].append(wm.group(1))
@@ -3048,8 +3058,8 @@ class SwarmOrchestrator:
         if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
             self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
             if self.reporter and res.startswith("[EDIT ERROR]") and not self._refusal(res):
-                self._file_issue(self.reporter.edit_format(target, self._agent_model(target), res))
-            self._report_tool_error(target, res)
+                self._file_issue(self.reporter.edit_format(target, self._agent_model(target), res), tid)
+            self._report_tool_error(target, res, tid)
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
         fb.append(res)
@@ -3060,7 +3070,7 @@ class SwarmOrchestrator:
             return await self._do_cmd_impl(ctx, cmd, arg)
         finally:
             for res in ctx.fb[before:]:
-                self._report_tool_error(ctx.m.target, res)
+                self._report_tool_error(ctx.m.target, res, ctx.m.tid)
 
     async def _do_cmd_impl(self, ctx: "TurnCtx", cmd: str, arg: str):
         """Every other command (@READ, @RUN, @SPLIT, @DONE…): results go to ctx.fb, effects to ctx's flags."""
@@ -3079,7 +3089,7 @@ class SwarmOrchestrator:
                 return
             path, lo, hi = split_range(arg)
             text = self.ws.read_file(path, lo, hi)
-            self._report_tool_error(target, text)   # wrapped as "FILE …", so the _do_cmd wrapper can't see the marker
+            self._report_tool_error(target, text, tid)   # wrapped as "FILE …", so the _do_cmd wrapper can't see the marker
             fb.append(f"FILE {arg}:\n{BT3}\n{text}\n{BT3}")
             if task and m.sub and (sub := self._sub(task, m.sub)) is not None:   # #103: a review shows what it read
                 sub.setdefault("read", []).append(arg[:120])
@@ -3682,7 +3692,7 @@ class SwarmOrchestrator:
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
         if self.reporter and task.get("lead"):
             lead = task["lead"]
-            self._file_issue(self.reporter.gate(lead, self._agent_model(lead), text))
+            self._file_issue(self.reporter.gate(lead, self._agent_model(lead), text), tid)
         n = task["verify_held"] = task.get("verify_held", 0) + 1
         tail = results[-1][2][-3000:]
         if n <= verify.MAX_HOLDS:
