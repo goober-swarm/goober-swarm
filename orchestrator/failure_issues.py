@@ -94,14 +94,8 @@ class FailureReporter:
             return None
         return self._failure(name, "GATE", "verify gate keeps failing", model, reason)
 
-    def gate_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.gate(name, model, reason)
 
-    def verify_gate(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.gate(name, model, reason)
 
-    def verify_gate_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.gate(name, model, reason)
 
     def edit_format(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated edit format errors."""
@@ -109,14 +103,8 @@ class FailureReporter:
             return None
         return self._failure(name, "EDIT_FORMAT", "edit format errors", model, reason)
 
-    def edit_format_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.edit_format(name, model, reason)
 
-    def edit_fail(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.edit_format(name, model, reason)
 
-    def edit_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.edit_format(name, model, reason)
 
     def tool_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated tool errors."""
@@ -124,11 +112,7 @@ class FailureReporter:
             return None
         return self._failure(name, "TOOL_ERROR", "tool errors", model, reason)
 
-    def tool_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.tool_error(name, model, reason)
 
-    def tool(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
-        return self.tool_error(name, model, reason)
 
     def _failure(self, name: str, kind: str, label: str, model: str = "", reason: str = "") -> Optional[dict]:
         m = f" ({model})" if model else ""
