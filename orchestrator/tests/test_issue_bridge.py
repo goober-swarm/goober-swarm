@@ -109,6 +109,12 @@ class Bridge(unittest.TestCase):
         bridge.update_config({"project_number": 0})
         return bridge
 
+    def test_an_issue_by_a_stranger_makes_the_task_ask_first(self):   # #352: a writer's label doesn't make its text safe
+        self.gh.perms["maint"] = "write"
+        for n, author, marked in ((1, "maint", False), (2, "stranger", True), (3, "", True)):
+            asyncio.run(self.b._start({**issue(n), "user": {"login": author}}))
+            self.assertEqual("untrusted" in self.swarm.submitted[-1][2], marked, author)
+
     def tick(self):
         return asyncio.run(self.b.tick())
 

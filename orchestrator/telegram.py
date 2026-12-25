@@ -216,7 +216,7 @@ class Telegram:
             if action == "run":
                 rid, decision = args
                 await self.swarm.decide_run(rid, decision, "")
-                note = {"allow": "✅ Allowed once", "always": "✅ Always allowed", "deny": "🚫 Denied"}[decision]
+                note = {"allow": "✅ Allowed once", "always": "✅ Always allowed", "task": "✅ Allowed for this task", "deny": "🚫 Denied"}[decision]
             elif action == "connect":
                 note = await self.verse.decide(args[0], args[1]) or ("✅ Accepted" if args[1] else "Declined")
             elif action == "help":
@@ -274,8 +274,10 @@ class Telegram:
                 runs = {r["id"]: r for r in self.swarm.pending_runs.values()}
                 for rid in self._new("runs", runs):
                     r = runs[rid]
-                    await self.send(f"🔐 {r['agent']} wants to run a command\n· task: {self._goal(r['tid'])}\n\n$ {_cut(r['cmd'], 1500)}",
-                                    tid=r["tid"], buttons=[[("Allow once", "run", (rid, "allow")), ("Always", "run", (rid, "always")),
+                    why = f"\n· asks because it read {r['why']}" if r.get("why") else ""
+                    more = ("For this task", "run", (rid, "task")) if why else ("Always", "run", (rid, "always"))
+                    await self.send(f"🔐 {r['agent']} wants to run a command\n· task: {self._goal(r['tid'])}{why}\n\n$ {_cut(r['cmd'], 1500)}",
+                                    tid=r["tid"], buttons=[[("Allow once", "run", (rid, "allow")), more,
                                                             ("Deny", "run", (rid, "deny"))]])
                 v = self.verse.state()
                 reqs = {r["id"]: r for r in v.get("requests", [])}

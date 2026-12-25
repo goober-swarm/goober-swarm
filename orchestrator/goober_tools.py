@@ -41,7 +41,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
              {"path": ("file", True), "search": ("exact existing lines", True), "replace": ("new lines", True)}),
     "write": ("Write a whole file (new or small files; prefer edit for existing ones).",
               {"path": ("file", True), "content": ("the full file content", True)}),
-    "fetch": ("Read a web page as markdown.", {"url": ("https URL", True)}),
+    "fetch": ("Read a web page as markdown. With `question`, a teammate without tools reads it and answers: shorter, and safer "
+              "with an unknown site.", {"url": ("https URL", True), "question": ("what to find out (optional)", False)}),
     "web": ("Search the web: titles, links and snippets come back.", {"query": ("search query", True)}),
     "split": ("LEAD ONLY: give one sizeable independent part to a teammate (runs in parallel).",
               {"brief": ("complete, self-contained brief", True), "files": ("files the part owns, comma separated", False),
@@ -153,7 +154,9 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "RUN", task_sandbox.with_sites(a.get("sites", "").split(), a["command"].strip())
     if tool == "consult":
         return "consult", a.get("name", "").strip(), a["question"].strip()
-    key = {"diff": "path", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
+    if tool == "fetch":
+        return "cmd", "FETCH", f"{(a['url'].split() or [''])[0]} {' '.join(a.get('question', '').split())}".strip()
+    key = {"diff": "path", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""
 

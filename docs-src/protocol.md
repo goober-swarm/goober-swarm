@@ -77,7 +77,7 @@ lines, numbered, with the line range to ask for next; `@READ:path:200-400` retur
   sites named in `sites`, which the user may have to allow. A refused site is named in the output. With the sandbox off,
   commands run as `aiuser`. `goober_serve` processes are stopped when the task ends.
 - `goober_shot` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing));
-  `goober_fetch` renders a web page in the same browser and returns it as markdown, marked as untrusted data. The
+  `goober_fetch` renders a web page in the same browser and returns it as markdown, marked as untrusted data. With a `question`, a Goober without tools reads the page and answers. The
   initial URL is checked, but redirects and subresource requests are not independently checked, and DNS may change
   before Chrome connects. This is not a complete SSRF boundary; do not use either command with untrusted
   destinations.

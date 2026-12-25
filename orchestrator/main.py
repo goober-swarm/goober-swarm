@@ -181,8 +181,8 @@ async def gt_write(path: str, content: str, ctx: Context) -> str:
 
 
 @gtools.tool(name="fetch", description=goober_tools.TOOLS["fetch"][0])
-async def gt_fetch(url: str, ctx: Context) -> str:
-    return await _gcall(ctx, "fetch", url=url)
+async def gt_fetch(url: str, ctx: Context, question: str = "") -> str:
+    return await _gcall(ctx, "fetch", url=url, question=question)
 
 
 @gtools.tool(name="web", description=goober_tools.TOOLS["web"][0])
@@ -922,6 +922,7 @@ class SettingsReq(BaseModel):
     net_browse: Optional[str] = None           # the same for the browser
     net_filter: Optional[str] = None           # a resolver that refuses known bad sites (#350)
     safe_search: Optional[bool] = None
+    web_guard: Optional[bool] = None           # ask before risky steps once a task has read a stranger's text (#352)
     net_sites: Optional[List[str]] = None
     net_denied: Optional[List[str]] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
@@ -1032,7 +1033,7 @@ async def api_settings(req: SettingsReq):
     `run_sites` (sites every sandboxed command may reach: "example.com", "*.example.com" or "*"),
     `net_mode` and `net_browse` (listed|open: what the VM's programs and its browser may reach, #347), `net_sites` (sites added
     to the VM's list), `net_denied` (sites refused without asking), `net_filter` (off|malware|family: a DNS resolver that refuses known bad
-    sites), `safe_search` (bool),
+    sites), `safe_search` (bool), `web_guard` (bool, #352),
     `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
@@ -1049,7 +1050,7 @@ async def api_settings(req: SettingsReq):
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
                                     req.tool_goobers, req.run_sites, req.net_mode, req.net_browse, req.net_sites, req.net_denied,
-                                    req.net_filter, req.safe_search)
+                                    req.net_filter, req.safe_search, req.web_guard)
     except ValueError as e: raise HTTPException(400, str(e))
     await asyncio.to_thread(swarm.net.sync)
     # Apply live to the shared search object if accessible

@@ -338,8 +338,8 @@
   .files a { color:var(--link); text-decoration:none; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 8px; }
   .settings { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:4px 12px; }
   .settings summary { cursor:pointer; color:var(--muted); padding:5px 0; }
-  #sandboxask, #netask, #siteask { margin:10px auto 0; max-width:900px; padding:10px 14px; border:1px solid #d29922; border-radius:8px; font-size:13px; }
-  #sandboxask .btns, #netask .btns { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  #sandboxask, #netask, #guardask, #siteask { margin:10px auto 0; max-width:900px; padding:10px 14px; border:1px solid #d29922; border-radius:8px; font-size:13px; }
+  #sandboxask .btns, #netask .btns, #guardask .btns { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
   .settings .srow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; font-size:12.5px; }
   .settings label { color:var(--muted); min-width:120px; }
   .chip { display:inline-flex; gap:4px; align-items:center; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:1px 4px 1px 8px; font-size:11.5px; }
@@ -407,6 +407,13 @@
   <a class="q" data-doc="security.html#sites"></a>
   <div class="btns"><button class="mini" onclick="setSetting('net_mode', 'listed')">Listed sites only</button>
     <button class="mini sec" onclick="setSetting('net_mode', 'open')">Keep every site open</button></div></div>
+<div id="guardask" role="region" aria-label="Ask after reading the web?" hidden><b>Ask you after a Goober has read a stranger's text?</b>
+  A web page can hold hidden instructions for the Goober that reads it. With this on, a task that has read the web, or something
+  written by people you don't know, asks you before it runs commands or puts anything on GitHub. Tasks that work while you are away
+  then wait for you. New installs start this way.
+  <a class="q" data-doc="security.html#reading"></a>
+  <div class="btns"><button class="mini" onclick="setSetting('web_guard', true)">Ask me</button>
+    <button class="mini sec" onclick="setSetting('web_guard', false)">Don't ask</button></div></div>
 <div id="siteask" role="region" aria-label="Sites the swarm wants to reach" aria-live="polite" hidden></div>
 
 <div class="pane" id="pane-tasks"><div class="wrap"><h2 class="sr">Tasks</h2>
@@ -1841,7 +1848,8 @@ async function decideRun(rid, decision, cmd) {
     if (!await ask({title: 'Always allow this site?', ok: 'Always allow',
       text: `From now on every command the swarm runs may reach ${sites.split(' ').join(', ')}. You can take it back in Settings.`})) return;
   }
-  if (decision === 'always' && !(sites && last.settings.run_mode === 'all')) {
+  const run = last.pending_runs.find(r => r.id === rid);
+  if (decision === 'always' && !(sites && last.settings.run_mode === 'all' && !(run && run.why))) {
     const meta = /[;&|`$<>(){}\n]/.test(cmd), first = cmd.trim().split(/\s+/)[0];
     pattern = await ask({title: 'Always allow commands like this', ok: 'Always allow',
       text: 'The exact command, or a pattern with * (e.g. "pytest *"). Patterns never match commands that chain with ; && | and the like.',
@@ -1995,6 +2003,7 @@ async function decideSite(hosts, decision) {
 function renderSites(d) {
   const net = d.network || {on: false, asked: []}, s = d.settings, key = JSON.stringify(net.asked.map(a => [a.host, a.who]));
   $('netask').hidden = !(net.on && s.net_ask) || !!s.sandbox_ask;      // one question at a time
+  $('guardask').hidden = !s.guard_ask || !!s.sandbox_ask || !$('netask').hidden;
   const box = $('siteask');
   box.hidden = !net.asked.length;
   if (box.dataset.key === key) return;
@@ -2286,10 +2295,12 @@ function bubble0(m) {
   if (k === 'BID') return `<div class="cm bid">${linkifiedMd(m.body)} <span class="meta">· ${time}</span></div>`;
   if (k === 'APPROVE') {
     const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
-    const open = last && last.pending_runs.some(r => r.id === rid), site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
+    const run = last && last.pending_runs.find(r => r.id === rid), open = !!run, why = run && run.why, site = (cmd.match(/^\[sites ([^\]\n]*)\] /) || [])[1];
     return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run${site ? ` this, and let it reach <b>${esc(site.split(' ').join(', '))}</b>` : ''} · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(site ? cmd.slice(cmd.indexOf('] ') + 2) : cmd)}</code></pre>
+      ${why ? `<div class="meta">You are asked because this task read ${esc(why)}, which can hold instructions from a stranger. Allow it only if it fits what you asked for. ${q('security.html#reading')}</div>` : ''}
       ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
-      <button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>
+      ${why ? `<button class="mini warn" onclick="decideRun('${rid}','task','')">✓ Allow everything in this task</button>` : ''}
+      ${run.git ? '' : `<button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>`}
       <button class="mini bad" onclick="decideRun('${rid}','deny','')">✗ Deny</button></div>` : '<span class="meta">decided</span>'}</div>`;
   }
   if (k === 'RUN') {
@@ -2444,6 +2455,11 @@ function renderSettings(d) {
         <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
         <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>${s.sandbox ? '⚠ Allow every command (a new site still asks)' : '⚠ Allow everything (inside the VM)'}</option></select>
       ${q('webapp.html#run-approvals')}</div>
+    <div class="srow"><label>After reading a stranger's text</label>
+      <select aria-label="After reading a stranger's text" onchange="setSetting('web_guard', this.value === 'on')">
+        <option value="on" ${s.web_guard ? 'selected' : ''}>✋ Ask me before commands and GitHub</option>
+        <option value="off" ${!s.web_guard ? 'selected' : ''}>⚠ Don't ask: a web page can then steer what a Goober runs and publishes</option></select>
+      ${q('security.html#reading')}</div>
     <div class="srow"><label>SearXNG for goober_web (tried before DuckDuckGo)</label>
       <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="http://127.0.0.1:8888 is the VM's own; empty: DuckDuckGo only"></div>
     <div class="srow"><label>Web search results</label>
