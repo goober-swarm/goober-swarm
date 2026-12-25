@@ -166,8 +166,8 @@ async def gt_diff(ctx: Context, path: str = "") -> str:
 
 
 @gtools.tool(name="run", description=goober_tools.TOOLS["run"][0])
-async def gt_run(command: str, ctx: Context) -> str:
-    return await _gcall(ctx, "run", command=command)
+async def gt_run(command: str, ctx: Context, sites: str = "") -> str:
+    return await _gcall(ctx, "run", command=command, sites=sites)
 
 
 @gtools.tool(name="edit", description=goober_tools.TOOLS["edit"][0])
@@ -231,8 +231,8 @@ async def gt_show(path: str, ctx: Context, caption: str = "") -> str:
 
 
 @gtools.tool(name="serve", description=goober_tools.TOOLS["serve"][0])
-async def gt_serve(command: str, port: str, ctx: Context) -> str:
-    return await _gcall(ctx, "serve", command=command, port=port)
+async def gt_serve(command: str, port: str, ctx: Context, sites: str = "") -> str:
+    return await _gcall(ctx, "serve", command=command, port=port, sites=sites)
 
 
 @gtools.tool(name="note", description=goober_tools.TOOLS["note"][0])

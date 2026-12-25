@@ -106,6 +106,14 @@ class Sites(unittest.TestCase):
                          ("cmd", "SERVE", "[sites a.com] x|8000"))
 
 
+    def test_the_mcp_server_offers_every_parameter_of_every_tool(self):
+        import ast
+        tree = ast.parse((Path(P.__file__).parent / "main.py").read_text())
+        offered = {f.name[3:]: {a.arg for a in f.args.args} - {"ctx"} for f in tree.body
+                   if isinstance(f, ast.AsyncFunctionDef) and f.name.startswith("gt_")}
+        self.assertEqual(offered, {n: set(params) for n, (_, params) in goober_tools.TOOLS.items()})
+
+
 class ReadOnlyCommands(unittest.TestCase):
     def test_options_that_run_a_program_or_write_are_not_read_only(self):
         with tempfile.TemporaryDirectory() as d:
