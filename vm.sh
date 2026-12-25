@@ -151,6 +151,7 @@ ensure_key() {
 # Everything the OS layer is built from: a change to any of these rebuilds it.
 os_layer_hash() {
   cat "$ROOT_DIR/packer/os.pkr.hcl" "$ROOT_DIR/scripts/provision-os.sh" "$ROOT_DIR/packer/cloud-init/user-data.tftpl" \
+    "$ROOT_DIR/scripts/pins/install.sh" "$ROOT_DIR/scripts/pins/uv.txt" "$ROOT_DIR/scripts/pins/pins.json" \
     "$SSH_KEY.pub" | sha256 | cut -d' ' -f1 | tr -d '\n'
   echo "-dev_admin=$PKR_VAR_dev_admin"
 }
@@ -485,7 +486,8 @@ cmd_ssh() {  # usage: vm.sh ssh [admin] [ssh args / command]
 cmd_searxng() {  # install or update @WEB's SearXNG in the running VM (#97); needs goober-admin (GOOBER_DEV_ADMIN=1)
   [[ -f "$SSH_KEY" ]] || { echo "[!] No VM key at $SSH_KEY: build the VM first (./vm.sh build)."; exit 1; }
   ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
-    -p 2222 goober-admin@127.0.0.1 'sudo -n bash -s' < "$ROOT_DIR/scripts/install-searxng.sh" \
+    -p 2222 goober-admin@127.0.0.1 'd=$(mktemp -d) && tar -xf - -C "$d" && sudo -n env PINS="$d/pins" bash "$d/install-searxng.sh"; s=$?; rm -rf "$d"; exit $s' \
+    < <(tar -cf - -C "$ROOT_DIR/scripts" install-searxng.sh pins/searxng.txt) \
     || { echo "[!] Could not install over SSH as goober-admin (only GOOBER_DEV_ADMIN=1 builds have it). Use ./vm.sh rebuild."; exit 1; }
 }
 

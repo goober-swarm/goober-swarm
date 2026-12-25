@@ -5,13 +5,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${1:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)}"
 TOOLS="$ROOT/.tools" APPDIR="$ROOT/dist/AppDir" OUT="$ROOT/dist/GooberSwarm-x86_64.AppImage"
-TOOL="$TOOLS/appimagetool-x86_64.AppImage"
-TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+PINS="$ROOT/scripts/pins"
+source "$PINS/install.sh"   # versions and checksums (#353)
+TOOL="$TOOLS/appimagetool-$(pin files appimagetool version)" RUNTIME="$TOOLS/runtime-$(pin files appimage-runtime version)"
 
 mkdir -p "$TOOLS"
-if [[ ! -x "$TOOL" ]]; then
+if [[ ! -x "$TOOL" || ! -f "$RUNTIME" ]]; then
   echo "[*] Downloading appimagetool..."
-  curl -fsSL -o "$TOOL" "$TOOL_URL"
+  pinned_file appimage-runtime "$RUNTIME"
+  pinned_file appimagetool "$TOOL"
   chmod +x "$TOOL"
 fi
 
@@ -31,6 +33,6 @@ chmod +x "$APPDIR/AppRun"
 
 echo "[*] Packing..."
 rm -f "$OUT"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT" >/dev/null
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT" >/dev/null
 rm -rf "$APPDIR"
 echo "[+] $OUT ($(du -h "$OUT" | cut -f1))"

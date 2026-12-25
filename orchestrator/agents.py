@@ -259,6 +259,11 @@ AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream
 CLI_DIR = Path.home() / ".config" / "goober" / "cli"       # settings files we write for CLIs that take one
 LOGIN_DIRS = [".config", ".local/share", ".ssh", ".codex", ".claude", ".gemini", ".grok", ".copilot", ".kiro", ".rovodev", ".amp",
               ".vibe", ".venice", ".aws", ".gnupg"]
+# The CLIs are pinned in the image (scripts/pins, #353) and owned by root. These stop them from trying to update themselves.
+# Codex and Rovo Dev only say that there is a newer version. Kiro has a setting, which scripts/provision.sh writes.
+NO_UPDATES = {"DISABLE_AUTOUPDATER": "1", "COPILOT_AUTO_UPDATE": "false", "GROK_DISABLE_AUTOUPDATER": "1", "AMP_SKIP_UPDATE_CHECK": "1",
+              "AGY_CLI_DISABLE_AUTO_UPDATE": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "KILO_DISABLE_AUTOUPDATE": "1",
+              "NO_UPDATE_NOTIFIER": "1"}
 UNCHECKED = ("Its own tools are told to stay off, but we couldn't check that it obeys: that takes an account. The VM's sites "
              "list and connection log cover it either way.")
 AGY_SETTINGS = json.dumps({"permissions": {"deny": [
@@ -1094,7 +1099,7 @@ class AgentManager:
         local_bin = str(Path.home() / ".local" / "bin")
         path = os.environ.get("PATH", "")
         env = {**os.environ, **self.read_env_file(),
-               "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1"}
+               "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1", **NO_UPDATES}
         if not env.get("GOOGLE_GENERATIVE_AI_API_KEY") and env.get("GEMINI_API_KEY"):
             env["GOOGLE_GENERATIVE_AI_API_KEY"] = env["GEMINI_API_KEY"]
         if a: env = self.own_keys(a.config, env)

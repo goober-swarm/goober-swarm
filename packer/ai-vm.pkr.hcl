@@ -136,6 +136,12 @@ source "qemu" "ai_base" {
 build {
   sources = ["source.qemu.ai_base"]
 
+  # Versions and checksums of everything the script below downloads (#353).
+  provisioner "file" {
+    source      = "${path.root}/../scripts/pins"
+    destination = "/tmp"
+  }
+
   # The egress proxy runs from the image, root-owned, not from the writable 9p mount (#36).
   provisioner "file" {
     source      = "${path.root}/../orchestrator/egress.py"

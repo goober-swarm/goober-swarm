@@ -3,6 +3,7 @@
 # agent CLIs, the swarm's services and its root-owned files, then cleanup. The OS layer already set the dpkg no-docs
 # rules, purged snapd and installed the apt packages, Node.js, Chrome and uv.
 set -euxo pipefail
+source /tmp/pins/install.sh   # versions and checksums: scripts/pins (#353)
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -30,7 +31,16 @@ ExecStart=/usr/local/sbin/goober-persist
 WantedBy=multi-user.target
 INNER_EOF
 sudo systemctl enable goober-persist.service
-sudo npm install -g puppeteer-core chrome-devtools-mcp
+# Every npm program in the VM, from one lock file with the checksum of each package they pull in. Root owns them, so they
+# can't be changed by the Goobers or update themselves.
+sudo install -d -o root -g root -m 0755 /opt/goober-npm
+sudo install -o root -g root -m 0644 "$PINS/package.json" "$PINS/package-lock.json" /opt/goober-npm/
+(cd /opt/goober-npm && sudo npm ci --no-audit --no-fund)
+sudo chmod -R a+rX /opt/goober-npm
+for bin in claude copilot kilo codex amp grok opencode venice chrome-devtools-mcp; do
+  sudo ln -sfn "/opt/goober-npm/node_modules/.bin/$bin" "/usr/local/bin/$bin"
+done
+sudo ln -sfn /opt/goober-npm/node_modules/puppeteer-core /usr/lib/node_modules/puppeteer-core   # where browser.py and shared-browser look
 
 # Egress boundary (#34, #347): everything Goobers do on the network goes through this proxy (orchestrator/egress.py), which
 # allows only listed sites, refuses private and other non-public addresses, dials the address it checked, and writes a
@@ -268,36 +278,38 @@ sudo systemctl daemon-reload
 
 echo "==> [STEP 2/7] Installing the Orchestrator's Python Dependencies"
 # Orchestrator runtime. mcp>=2.3 is required (MCPServer API); uvicorn[standard] brings websockets for the terminals.
-sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" "mcp>=2.3,<3" pydantic
+sudo pip3 install --break-system-packages --ignore-installed --only-binary :all: --require-hashes -r "$PINS/orchestrator.txt"
 python3 -c "import fastapi, uvicorn, websockets, pydantic; from mcp.server.mcpserver import MCPServer" \
   || { echo "[!] Orchestrator Python dependencies are broken"; exit 1; }
 
 echo "==> [STEP 3/7] Installing Free AI CLIs Globally"
-# One package per npm call so a single failure doesn't skip the rest.
+# The npm ones came with step 1 (scripts/pins/package.json).
 # opencode-ai provides the `opencode` launcher; @xai-official/grok is xAI's Grok Build (published by xai-security).
 # Paid-only (optional, unused until signed in): @anthropic-ai/claude-code, @sourcegraph/amp, veniceai-cli
-for pkg in @openai/codex opencode-ai @github/copilot @kilocode/cli @xai-official/grok @anthropic-ai/claude-code @sourcegraph/amp veniceai-cli; do
-  sudo npm install -g "$pkg" || echo "[!] npm install $pkg failed"
-done
-# Mistral Vibe (Python): shared, world-readable tool dir so aiuser can run it (not root's ~/.local)
-sudo env UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv-python \
-  uv tool install --python 3.12 mistral-vibe || echo "[!] mistral-vibe install failed"
-sudo chmod -R a+rX /opt/uv-tools; [ -d /opt/uv-python ] && sudo chmod -R a+rX /opt/uv-python
-# Atlassian CLI (Rovo Dev lives under `acli rovodev`): official static Linux binary
-curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_$(dpkg --print-architecture)/acli" \
-  && sudo install -o root -g root -m 0755 /tmp/acli /usr/local/bin/acli && rm -f /tmp/acli \
-  || echo "[!] acli install failed"
-for bin in codex opencode copilot kilo grok vibe acli claude amp venice; do
+# Mistral Vibe (Python): its own world-readable environment, so aiuser can run it
+sudo uv venv --python /usr/bin/python3 /opt/goober-vibe
+sudo uv pip install --python /opt/goober-vibe/bin/python --only-binary :all: --require-hashes -r "$PINS/vibe.txt"
+sudo chmod -R a+rX /opt/goober-vibe
+sudo ln -sfn /opt/goober-vibe/bin/vibe /usr/local/bin/vibe
+# Three that come as one program each. If a publisher takes a version away the image is built without it; one with a
+# wrong checksum stops the build.
+dl=$(mktemp -d)
+# Atlassian CLI (Rovo Dev lives under `acli rovodev`)
+if pinned_file acli "$dl/acli.deb"; then
+  dpkg-deb -x "$dl/acli.deb" "$dl/acli" && sudo install -o root -g root -m 0755 "$dl/acli/usr/bin/acli" /usr/local/bin/acli
+fi
+# Antigravity CLI (agy), Google's successor to the deprecated Gemini CLI. It keeps its state in ~/.gemini/.
+if pinned_file agy "$dl/agy.tgz"; then
+  tar -xzf "$dl/agy.tgz" -C "$dl" antigravity && sudo install -o root -g root -m 0755 "$dl/antigravity" /usr/local/bin/agy
+fi
+# Kiro CLI (ex Amazon Q Developer)
+if pinned_file kiro-cli "$dl/kiro.zip"; then
+  unzip -q "$dl/kiro.zip" -d "$dl" && sudo install -o root -g root -m 0755 "$dl/kirocli/bin/kiro-cli" /usr/local/bin/kiro-cli
+fi
+rm -rf "$dl"
+for bin in codex opencode copilot kilo grok vibe acli claude amp venice agy kiro-cli; do
   command -v "$bin" >/dev/null || echo "[!] MISSING CLI: $bin"
 done
-
-# Antigravity CLI (agy), Google's successor to the deprecated Gemini CLI. Installed as aiuser into
-# ~/.local/bin (already on the orchestrator's PATH) so its background self-updater can write to it.
-# The installer verifies the binary's sha512 against Google's manifest. agy keeps its state in ~/.gemini/.
-sudo -u aiuser -H bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' || echo "[!] agy install failed"
-# Kiro CLI (ex Amazon Q Developer): self-updating, installs per-user into ~/.local/bin
-sudo -u aiuser -H bash -c 'curl -fsSL https://cli.kiro.dev/install | bash' || echo "[!] kiro-cli install failed"
-for bin in agy kiro-cli; do sudo -u aiuser -H test -x "/home/aiuser/.local/bin/$bin" || echo "[!] MISSING CLI: $bin"; done
 
 echo "==> [STEP 4/7] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
 mkdir -p /home/aiuser/workspace
@@ -342,8 +354,11 @@ sudo chmod +x /usr/local/bin/shared-browser
 # Pre-register chrome-devtools-mcp (connected to shared 127.0.0.1:9222 Chrome) for all AI CLIs
 mkdir -p /home/aiuser/.codex /home/aiuser/.config/opencode
 
+# Kiro CLI has no switch in its environment for this (orchestrator/agents.py: NO_UPDATES has the others)
+sudo -u aiuser -H kiro-cli settings app.disableAutoupdates true || echo "[!] kiro-cli setting failed"
+
 # agy (DERP) manages its own MCP config (~/.gemini/config/mcp_config.json)
-sudo -u aiuser -H /home/aiuser/.local/bin/agy mcp add chrome -- chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 \
+sudo -u aiuser -H agy mcp add chrome -- chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 \
   || echo "[!] agy mcp add chrome failed"
 
 cat << 'INNER_EOF' > /home/aiuser/.codex/config.toml
@@ -420,12 +435,15 @@ echo "==> [STEP 6/7] Installing the Gooberverse Link"
 # from the internet, so it runs as its own user (#35), locked down: no new privileges, read-only system, writes only its
 # own state folder (the swarm's identity key). It reaches the orchestrator only through /run/goober/link.sock, where the
 # orchestrator accepts nothing but this user's UID (SO_PEERCRED): a Goober can't pose as the daemon.
-if sudo curl -fsSL -o /usr/local/bin/goober-link \
-     "https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-$(uname -m)"; then
-  sudo chmod 755 /usr/local/bin/goober-link
+# It has to match SHA256SUMS, which the release workflow writes next to it (#353); if it doesn't, the build stops.
+LINK_URL="https://github.com/goober-swarm/goober-swarm/releases/latest/download"
+if curl -fsSL --retry 3 -o /tmp/SHA256SUMS "$LINK_URL/SHA256SUMS" && curl -fsSL --retry 3 -o /tmp/goober-link "$LINK_URL/goober-link-$(uname -m)"; then
+  matches /tmp/goober-link sha256 "$(awk -v f="goober-link-$(uname -m)" '$2 == f {print $1}' /tmp/SHA256SUMS)"
+  sudo install -o root -g root -m 0755 /tmp/goober-link /usr/local/bin/goober-link
 else
   echo "    (goober-link not downloaded: the Gooberverse stays off until it's installed)"
 fi
+rm -f /tmp/SHA256SUMS /tmp/goober-link
 sudo useradd --system --no-create-home --home-dir /var/lib/goober-link --shell /usr/sbin/nologin goober-link
 # The socket's directory: the orchestrator (aiuser) creates the socket, the daemon's group may enter, nobody else.
 echo "d /run/goober 0750 aiuser goober-link -" | sudo tee /etc/tmpfiles.d/goober.conf >/dev/null

@@ -31,7 +31,7 @@ jobs:
             link/target
           key: link-arm64-${{ hashFiles('link/Cargo.lock') }}
       - run: |
-          cargo build --release --manifest-path link/Cargo.toml
+          cargo build --release --locked --manifest-path link/Cargo.toml
           mkdir -p dist && cp link/target/release/goober-link dist/goober-link-aarch64 && strip dist/goober-link-aarch64
       - uses: actions/upload-artifact@v4
         with:
@@ -86,7 +86,7 @@ jobs:
 
       - name: Build goober-link (the Gooberverse service; the VM downloads it from the latest release)
         run: |
-          cargo build --release --manifest-path link/Cargo.toml
+          cargo build --release --locked --manifest-path link/Cargo.toml
           mkdir -p dist && cp link/target/release/goober-link dist/goober-link-x86_64 && strip dist/goober-link-x86_64
 
       - name: Build AppImage
@@ -110,7 +110,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          gh release create "$TAG" dist/GooberSwarm-x86_64.AppImage dist/GooberSwarm-macos-arm64.tar.gz dist/install-macos.sh \
+          (cd dist && sha256sum goober-link-x86_64 goober-link-aarch64 GooberSwarm-x86_64.AppImage GooberSwarm-macos-arm64.tar.gz \
+            install-macos.sh > SHA256SUMS && cat SHA256SUMS)   # scripts/provision.sh compares goober-link with it (#353)
+          gh release create "$TAG" dist/SHA256SUMS dist/GooberSwarm-x86_64.AppImage dist/GooberSwarm-macos-arm64.tar.gz dist/install-macos.sh \
             dist/goober-link-x86_64 dist/goober-link-aarch64 \
             --target "$GITHUB_SHA" --title "Goober Swarm $TAG" --notes-file .github/release-notes.md --latest
           for t in $(gh release list --limit 200 --json tagName -q '.[].tagName'); do

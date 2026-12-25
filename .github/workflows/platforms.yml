@@ -40,12 +40,13 @@ jobs:
           sudo useradd -m -s /bin/bash aiuser
           echo "aiuser ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/90-cloud-init-users >/dev/null
           sudo install -m 0755 scripts/provision-os.sh /opt/provision-os.sh
+          cp -R scripts/pins /tmp/ && chmod -R a+rX /tmp/pins
           sudo -u aiuser -H bash -c 'cd ~ && /opt/provision-os.sh'
       - name: Install the CLI layer (scripts/provision.sh)
         run: |
           # The files packer/ai-vm.pkr.hcl uploads, in the places it puts them.
           sudo install -m 0755 scripts/provision.sh /opt/provision.sh
-          mkdir -p /tmp/goober-task
+          mkdir -p /tmp/goober-task && cp -R scripts/pins /tmp/ && chmod -R a+rX /tmp/pins
           cp orchestrator/egress.py scripts/goober-persist.sh scripts/goober-firewall.sh scripts/install-searxng.sh /tmp/
           cp orchestrator/{task_runner,task_transfer,sandbox_inner,repo_snapshot,seccomp_policy,sandbox_cgroup}.py /tmp/goober-task/
           cp scripts/finalize-image.sh /tmp/goober-finalize-image

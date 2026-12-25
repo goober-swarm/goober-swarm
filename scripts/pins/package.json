@@ -1,0 +1,17 @@
+{
+  "name": "goober-clis",
+  "private": true,
+  "description": "The npm programs in the VM. scripts/pins/update.py writes the versions and the lock file.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.354",
+    "@github/copilot": "1.0.129",
+    "@kilocode/cli": "7.10.0",
+    "@openai/codex": "0.179.0",
+    "@sourcegraph/amp": "0.0.1797883240-geaeb9e",
+    "@xai-official/grok": "1.0.116",
+    "chrome-devtools-mcp": "1.17.0",
+    "opencode-ai": "1.19.6",
+    "puppeteer-core": "26.3.0",
+    "veniceai-cli": "2.1.0"
+  }
+}
