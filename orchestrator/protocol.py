@@ -2918,6 +2918,12 @@ class SwarmOrchestrator:
         else: res = self._edit(path, body)
         if not res.startswith("[OWNED]"):   # #115: how often its edits fail, per Goober
             self._stat(target, edits=1, edit_fails=int(res.startswith("[EDIT ERROR]")))
+            if self.reporter:
+                model = getattr(getattr(self.agents.get(target), "config", None), "model", "") or ""
+                if res.startswith("[EDIT ERROR]"):
+                    self._file_issue(self.reporter.edit_format_error(target, model, res))
+                elif res.startswith("[FS ERROR]"):
+                    self._file_issue(self.reporter.tool_error(target, model, res))
         self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
         if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
         fb.append(res)
@@ -3527,6 +3533,10 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✅ Verify gate passed:\n{text}", tid)
             return "", ""
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
+        if self.reporter:
+            a = self.agents.get(target)
+            model = getattr(getattr(a, "config", None), "model", "") or ""
+            self._file_issue(self.reporter.gate_failure(target, model, text))
         n = task["verify_held"] = task.get("verify_held", 0) + 1
         tail = results[-1][2][-3000:]
         if n <= verify.MAX_HOLDS:

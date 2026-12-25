@@ -82,6 +82,52 @@ class FailureReporter:
         if reason: lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
         return self._note(sig, title, "\n".join(lines), THRESHOLD)
 
+    def gate(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        """Repeated verify-gate failures."""
+        return self._failure(name, "GATE", "verify gate keeps failing", model, reason)
+
+    def gate_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.gate(name, model, reason)
+
+    def verify_gate(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.gate(name, model, reason)
+
+    def verify_gate_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.gate(name, model, reason)
+
+    def edit_format(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        """Repeated edit format errors."""
+        return self._failure(name, "EDIT_FORMAT", "edit format errors", model, reason)
+
+    def edit_format_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.edit_format(name, model, reason)
+
+    def edit_fail(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.edit_format(name, model, reason)
+
+    def edit_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.edit_format(name, model, reason)
+
+    def tool_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        """Repeated tool errors."""
+        return self._failure(name, "TOOL_ERROR", "tool errors", model, reason)
+
+    def tool_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.tool_error(name, model, reason)
+
+    def tool(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
+        return self.tool_error(name, model, reason)
+
+    def _failure(self, name: str, kind: str, label: str, model: str = "", reason: str = "") -> Optional[dict]:
+        m = f" ({model})" if model else ""
+        sig = f"{kind}:{name}"
+        title = f"{name}{m} {label}"
+        lines = [f"{name}{m} hit {label} {{n}} times in the past 24 hours.", ""]
+        if reason:
+            lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
+        body = "\n".join(lines) + "\n\nIdeas: check the tool output and retry."
+        return self._note(sig, title, body, THRESHOLD)
+
     def stall(self, why: str) -> Optional[dict]:
         """A task paused because nobody could take over (why: e.g. "BLIP returned TIMEOUT")."""
         body = ("Tasks paused {n} times in the past 24 hours because no Goober could take over, so they waited for "
