@@ -18,7 +18,9 @@ PAGES, ISSUE, CLONE, SWARM, COMMAND = ("a web page or search results", "an issue
                                        "a repository it cloned", "a message from another swarm",
                                        "what a command got from the internet")
 
-NET_CMD_RE = re.compile(r"\b(?:curl|wget|gh|git\s+clone)\b")
+# curl, wget and git clone anywhere; gh too, but not as a Python name in a test script (`gh = FakeGH()`, `gh.api()`,
+# `run(gh)`), which held a task's commands for the person's approval as if it had read the internet (2026-12-25, #241)
+NET_CMD_RE = re.compile(r"\b(?:curl|wget|git\s+clone)\b|(?<![.\w])gh\b(?!\s*[=.(\[,:])(?!(?<=\(gh)\))")
 URL_RE = re.compile(r"https?://[^\s'\"|;&)>]+")
 LOCAL = ("localhost", "127.0.0.1", "::1")
 
