@@ -315,7 +315,7 @@ cmd_up() {
 
   echo "[+] VM running$([[ "$display" == "none" ]] && echo " (no window)")!"
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
-  echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
+  echo "    MCP Server        : http://127.0.0.1:5762/mcp"
   echo "    SSH into VM       : ./vm.sh ssh   (key only; './vm.sh ssh admin' on GOOBER_DEV_ADMIN=1 builds)"
   echo "    Chrome debugging  : use an SSH tunnel only when needed: ./vm.sh ssh -L 9222:127.0.0.1:9222"
 }
