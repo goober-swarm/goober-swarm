@@ -273,5 +273,118 @@ class InTheTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f":{G.TOOLS_PORT}/", G.OPENCODE_MCP["url"])
 
 
+
+class ConductorToolsTests(unittest.IsolatedAsyncioTestCase):
+    """#183: swarm_status/roster are conductor-only reads; propose is deferred, recorded, and applies nothing."""
+
+    def test_mapping_gating_and_help(self):
+        self.assertEqual(G.to_command("swarm_status", {}), ("cmd", "SWARM_STATUS", ""))
+        self.assertEqual(G.to_command("roster", {}), ("cmd", "ROSTER", ""))
+        self.assertEqual(G.to_command("propose", {"action": "Cancel", "task": "t1", "target": "s2", "reason": "stuck | really"}),
+                         ("cmd", "PROPOSE", "cancel|t1|s2|stuck | really"))
+        with self.assertRaises(ValueError):
+            G.to_command("propose", {"action": "merge", "task": "t1"})
+        self.assertEqual(G.CONDUCTOR_ONLY, {"swarm_status", "roster", "propose"})
+        self.assertIn("propose", G.DEFERRED)
+        self.assertNotIn("goober_swarm_status", G.tools_help("helper"))
+        self.assertNotIn("goober_propose", G.tools_help("lead"))
+        self.assertIn("goober_swarm_status", G.tools_help("helper", conductor=True))
+        self.assertIn("goober_propose", G.tools_help("conductor"))
+
+    async def test_conductor_turn_reads_and_defers_propose(self):
+        async with Harness() as h:
+            tt = G.TurnTools(h.swarm)
+            tid = h.task()
+            task = h.swarm.tasks[tid]
+            ctx = P.TurnCtx(P.Msg(tid, "USER", "BLOOP", "goal", "", conductor=True), task, False, True, "", is_conductor=True)
+            token = tt.open(ctx)
+            status = await tt.call(f"Bearer {token}", "swarm_status", {})
+            self.assertIn(tid, status)
+            self.assertIn("lead=", status)
+            self.assertIn("stalls=", status)
+            roster = await tt.call(f"Bearer {token}", "roster", {})
+            self.assertIn("BLOOP", roster)
+            self.assertIn("answer_rate=", roster)
+            self.assertTrue("free" in roster or "paid" in roster)
+            before = (task.get("lead"), task.get("status"), task.get("steps"), task.get("result"))
+            out = await tt.call(f"Bearer {token}", "propose",
+                                {"action": "cancel", "task": tid, "target": "BLOOP", "reason": "stalled twice"})
+            self.assertIn("Recorded", out)
+            self.assertEqual(ctx.deferred, [("PROPOSE", f"cancel|{tid}|BLOOP|stalled twice")])
+            self.assertEqual(h.swarm.db.load_proposals(task_id=tid), [])   # deferred: nothing recorded yet
+            for cmd, arg in ctx.deferred:   # what the turn-end loop does
+                await h.swarm.run_tool(ctx, "cmd", cmd, arg)
+            props = h.swarm.db.load_proposals(task_id=tid)
+            self.assertEqual(len(props), 1)
+            self.assertEqual((props[0]["action"], props[0]["target"], props[0]["reason"]), ("cancel", "BLOOP", "stalled twice"))
+            self.assertEqual((task.get("lead"), task.get("status"), task.get("steps"), task.get("result")), before)
+            self.assertTrue(any(m["kind"] == "PROPOSE" for m in h.swarm.db.load_task_messages(tid)))
+            # a non-conductor turn cannot use them at all
+            ctx2 = P.TurnCtx(P.Msg(tid, "USER", "BLOOP", "goal", ""), task, True, False, "")
+            token2 = tt.open(ctx2)
+            self.assertIn("conductor", (await tt.call(f"Bearer {token2}", "swarm_status", {})).lower())
+            self.assertIn("[TOOL ERROR]", await tt.call(f"Bearer {token2}", "propose",
+                                                        {"action": "cancel", "task": tid, "target": "BLOOP", "reason": "x"}))
+            self.assertEqual(ctx2.deferred, [])
+
+
+
+    async def test_stall_triggers_one_conductor_turn_and_proposals_are_advisory(self):
+        async with Harness() as h:
+            # a free non-paid teammate to act as conductor (the lead is excluded)
+            from orchestrator import agents as A
+            cfg = A.AgentConfig(name="ZAP", provider="Fake", cmd=[], auth_cmd=[], talents="ZAP can test", tier="free")
+            h.swarm.agents.agents["ZAP"] = A.AgentState(config=cfg, talents=cfg.talents, auth_status="READY", status="READY")
+            h.swarm.settings["conductor"] = True
+            tid = h.task(lead="BLOOP")
+            task = h.swarm.tasks[tid]
+            # first stall: no wake yet (needs 2 stalls or 2 lead changes)
+            h.swarm._stall(task, P.Msg(tid, "BLOOP", "BLOOP", "goal", "hi"), "no one free")
+            await asyncio.sleep(0)
+            self.assertFalse(task.get("is_conductor"))
+            self.assertFalse(any(m.get("kind") == "CONDUCTOR" for m in h.swarm.db.load_task_messages(tid)))
+            # second stall triggers exactly one advisory conductor turn
+            h.swarm._stall(task, P.Msg(tid, "BLOOP", "BLOOP", "goal", "hi"), "no one free")
+            await asyncio.sleep(0)
+            self.assertTrue(task.get("is_conductor"))
+            conductor_msgs = [m for m in h.swarm.db.load_task_messages(tid) if m.get("kind") == "CONDUCTOR"]
+            self.assertEqual(len(conductor_msgs), 1)
+            self.assertIn("advisory only", conductor_msgs[0]["body"])
+            # the conductor turn was posted (harness parks it because the task is paused)
+            parked = [m for m in h.swarm.parked.get(tid, []) if getattr(m, "conductor", False)]
+            queued = []
+            for name, q in h.swarm.queues.items():
+                queued.extend([m for m in list(q._queue) if getattr(m, "conductor", False)])
+            conductor_turns = parked + queued
+            self.assertEqual(len(conductor_turns), 1)
+            conductor_msg = conductor_turns[0]
+            self.assertNotEqual(conductor_msg.target, "BLOOP")
+            self.assertEqual(conductor_msg.tid, tid)
+            self.assertFalse(h.swarm._paid(conductor_msg.target))
+            # run the conductor turn: proposals are stored and shown, task unchanged
+            before = (task.get("lead"), task.get("status"), task.get("steps"), list(task.get("active") or []))
+            tt = G.TurnTools(h.swarm)
+            ctx = P.TurnCtx(conductor_msg, task, False, True, "", is_conductor=True)
+            token = tt.open(ctx)
+            status = await tt.call(f"Bearer {token}", "swarm_status", {})
+            self.assertIn(tid, status)
+            roster = await tt.call(f"Bearer {token}", "roster", {})
+            self.assertIn("ZAP", roster)
+            out = await tt.call(f"Bearer {token}", "propose",
+                                {"action": "reassign_lead", "task": tid, "target": "ZAP", "reason": "lead stalled"})
+            self.assertIn("Recorded", out)
+            for cmd, arg in ctx.deferred:
+                await h.swarm.run_tool(ctx, "cmd", cmd, arg)
+            props = h.swarm.db.load_proposals(task_id=tid)
+            self.assertEqual(len(props), 1)
+            self.assertEqual(props[0]["action"], "reassign_lead")
+            self.assertEqual(props[0]["target"], "ZAP")
+            self.assertTrue(any(m["kind"] == "PROPOSE" for m in h.swarm.db.load_task_messages(tid)))
+            self.assertEqual((task.get("lead"), task.get("status"), task.get("steps"), list(task.get("active") or [])), before)
+            # a third stall does NOT trigger another conductor turn (latch)
+            h.swarm._stall(task, P.Msg(tid, "BLOOP", "BLOOP", "goal", "hi"), "no one free")
+            await asyncio.sleep(0)
+            conductor_msgs2 = [m for m in h.swarm.db.load_task_messages(tid) if m.get("kind") == "CONDUCTOR"]
+            self.assertEqual(len(conductor_msgs2), 1)
 if __name__ == "__main__":
     unittest.main()

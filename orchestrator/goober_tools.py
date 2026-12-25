@@ -75,12 +75,18 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
              "VERDICT: PASS, or LGTM is recognized.",
              {"report": ("the report", True), "verdict": ("approved|changes_needed (review parts only)", False)}),
     "blocked": ("You cannot continue: say why.", {"reason": ("why", True)}),
+    "swarm_status": ("CONDUCTOR ONLY: running/paused tasks with lead, age, last activity, stall count and last failure verdict. Read-only; changes nothing.", {}),
+    "roster": ("CONDUCTOR ONLY: each Goober's status, answer rate, rate-limit state and paid/free. Read-only; changes nothing.", {}),
+    "propose": ("CONDUCTOR ONLY: record an advisory proposal (applied at turn end, recorded in the task feed and DB; nothing is applied). action: reassign_lead|cancel|split_hint|pick_issue.",
+                {"action": ("reassign_lead|cancel|split_hint|pick_issue", True), "task": ("task id it concerns", True),
+                 "target": ("who/what it concerns (optional)", False), "reason": ("why (optional)", False)}),
 }
-DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff"}
+DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff", "propose"}
 GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "CREATE_ISSUE", "REPOS", "CLONE"}
 LEAD_ONLY = {"split", "to", "cancel", "wait"}
+CONDUCTOR_ONLY = {"swarm_status", "roster", "propose"}  # #183: only in a conductor turn (ctx.is_conductor)
 
-_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
+_TAG = re.compile(r"@(SWARM_STATUS|ROSTER|PROPOSE|READ|EDIT|WRITE|RUN|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
                   r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|CREATE_ISSUE|REPOS|CLONE)\b)?")
 
 
@@ -93,9 +99,11 @@ def tags_to_tools(text: str) -> str:
     return _TAG.sub(sub, text or "")
 
 
-def tools_help(role: str) -> str:
+def tools_help(role: str, conductor: bool = False) -> str:
     """The tools for this role, for the prompt (the CLI's tool list has the arguments)."""
-    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items() if role == "lead" or n not in LEAD_ONLY]
+    show_conductor = conductor or role == "conductor"
+    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items()
+             if (role == "lead" or n not in LEAD_ONLY) and (show_conductor or n not in CONDUCTOR_ONLY)]
     return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
             "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
             "read/search/diff/run/edit/write/git/fetch/web/shot/consult answer straight away; done, blocked, split, to, "
@@ -147,6 +155,15 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "SERVE", f"{a['command'].strip()}|{a['port'].strip()}"
     if tool == "consult":
         return "consult", a.get("name", "").strip(), a["question"].strip()
+    if tool == "swarm_status":
+        return "cmd", "SWARM_STATUS", ""
+    if tool == "roster":
+        return "cmd", "ROSTER", ""
+    if tool == "propose":
+        action = a.get("action", "").strip().lower()
+        if action not in ("reassign_lead", "cancel", "split_hint", "pick_issue"):
+            raise ValueError(f"propose: unknown action {a.get('action')!r} (use reassign_lead|cancel|split_hint|pick_issue)")
+        return "cmd", "PROPOSE", f"{action}|{a.get('task', '').strip()}|{a.get('target', '').strip()}|{a.get('reason', '').strip()}"
     key = {"diff": "path", "run": "command", "fetch": "url", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""
@@ -234,8 +251,13 @@ class TurnTools:
         try: kind, cmd, body = to_command(tool, args)
         except ValueError as e: return f"[TOOL ERROR] {e}"
         task = ctx.task
-        if task is not None and task.get("status") != "RUNNING":
+        # A conductor turn runs precisely because its task stalled/was paused (#183): its read-only and
+        # deferred-recording tools must still work there; every other tool keeps the paused refusal.
+        if task is not None and task.get("status") != "RUNNING" and not (
+                tool in CONDUCTOR_ONLY and getattr(ctx, "is_conductor", False)):
             return f"[TOOL ERROR] The task is {task.get('status', '?').lower()}: stop and end your turn."
+        if tool in CONDUCTOR_ONLY and not getattr(ctx, "is_conductor", False):
+            return f"[TOOL ERROR] goober_{tool} is only available in a conductor turn."
         if tool == "consult":   # Goober to Goober, through the orchestrator: answered now, within this turn
             ctx.log.append(f"@CONSULT:{args.get('name') or ''}|{args.get('question') or ''}"[:300])
             return await self.swarm.consult(ctx, str(args.get("name") or ""), str(args.get("question") or ""))

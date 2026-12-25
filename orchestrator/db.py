@@ -6,7 +6,7 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "restart_resume", "errors", "lead_was_busy", "worktree", "pushed", "pr", "ship_held",
              "stalled_at", "stall_resumes", "branch",
              # the time budget (#117, #155, #169): without these a restart measured it from created_at again
-             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "repo")  # extra task fields kept in the JSON `meta` column
+             "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "stall_count", "is_conductor", "repo")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [
@@ -135,12 +135,7 @@ class SwarmDB:
                             (time.time() if ts is None else ts, action or "", tid, target or "", reason or ""))
             return cur.lastrowid
 
-    # `append_proposal`/`record_proposal` aliases: the other append/record_* names in this class
-    def append_proposal(self, *args, **kwargs) -> int:
-        return self.save_proposal(*args, **kwargs)
 
-    def record_proposal(self, *args, **kwargs) -> int:
-        return self.save_proposal(*args, **kwargs)
 
     def load_proposals(self, task_id: str = None, limit: int = 300) -> List[dict]:
         """Proposals, oldest first (newest `limit`); all tasks when `task_id` is None."""
@@ -153,10 +148,6 @@ class SwarmDB:
 
     def load_task_proposals(self, tid: str, limit: int = 2000) -> List[dict]:
         return self.load_proposals(task_id=tid, limit=limit)
-
-    # The pull for proposals (there is no generic SwarmDB.pull): all proposals, newest `limit`, oldest first
-    def pull_proposals(self, limit: int = 300) -> List[dict]:
-        return self.load_proposals(limit=limit)
 
     def usage_summary(self, hours: float = 24.0) -> Dict[str, dict]:
         """Per-provider rollup over a window: turns, outcomes and tokens. Quotas live per provider."""
