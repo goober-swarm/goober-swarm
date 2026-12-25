@@ -389,6 +389,10 @@ async def end_task(client: Client, tid: str):
 
 
 # ---------- the commit gates (#349): the repo's own tests, before anything is pushed ----------
+# With debug info and a compiler per CPU, link/ takes more than the 2 GB one sandbox may use; this way it peaks at 1.2 GB.
+CARGO_SLIM = "CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2"
+
+
 class GateBox:
     """A private copy of a gate's fresh clone. run() answers like subprocess.run(capture_output=True, text=True), so a
     gate treats a sandbox that is not there like any command that could not start: it fails, and nothing is pushed.
@@ -433,7 +437,7 @@ class GateBox:
             if key not in self.ready: self._copy(key)
             r = self._call({"op": "run", "space": key, "timeout": limit, **_net(sites_for(line)),
                             "command": "export PYTHONDONTWRITEBYTECODE=1 GIT_TERMINAL_PROMPT=0 RUSTUP_HOME=/usr/local/rustup "
-                                       f"CARGO_TARGET_DIR=~/target; cd {shlex.quote(str(inside))} && {line}"},
+                                       f"CARGO_TARGET_DIR=~/target {CARGO_SLIM}; cd {shlex.quote(str(inside))} && {line}"},
                            timeout=limit + 2 * MAX_COMMAND)   # it may have to wait for other commands to end first
         except (SandboxError, T.TransferError) as e:
             raise OSError(f"sandbox: {e}") from None
