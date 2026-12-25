@@ -11,7 +11,7 @@ corvax = { version = "0.3", default-features = false }
 # Exact: its version is part of how two swarms talk, so moving it is a step of its own.
 corvax-iroh = "=0.1.2"
 futures-util = "0.3.34"
-iroh = "1.6"
+iroh = "1.7"
 iroh-gossip = "0.103"
 iroh-tickets = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
@@ -24,3 +24,7 @@ webpki-roots = "1"
 
 [dev-dependencies]
 corvax = { version = "0.3", default-features = false, features = ["testing"] }
+
+# iroh with a correction that saves most of the data. Why, and when it can go: vendor/README.md
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
