@@ -243,7 +243,8 @@ class WhoWroteIt(unittest.TestCase):
         script = 'cd /workspace && python3 -c "\nclass FakeGH: pass\ngh = FakeGH()\ngh.api(1)\nrun(gh)\n"'
         self.assertFalse(W.reads_net(script))
         for cmd in ('bash -c "curl https://a.com"', "timeout 9 gh api repos/o/r", "x=$(wget -qO- https://a.com)",
-                    "/usr/bin/curl https://a.com"):
+                    "/usr/bin/curl https://a.com", "$(which curl) https://a.com", "c=curl\n$c https://a.com",
+                    "$(which gh) api repos/o/r", "gh"):
             self.assertTrue(W.reads_net(cmd), cmd)
 
     def test_memory_from_such_a_task_is_marked(self):
