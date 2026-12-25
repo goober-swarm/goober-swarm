@@ -5,8 +5,9 @@ pausing because no Goober could take over. One signature is filed once a week at
 day, and never twice while an issue with the same title is open. Issues get the `goober:triage` label, never
 `goober:ready`: a person (or the coordinator) reads them first and relabels the ones worth working on.
 
-Privacy: an issue says which Goober, which model, how often and the orchestrator's own one-line reason. It never
-carries a task's goal, messages or files, which can be the user's private work. Off with GOOBER_SELF_ISSUES=0.
+Privacy: an issue says which Goober, which model, the kind of failure and how often (#241: gate, edit-format and
+tool-error issues name no reason at all). It never carries a task's goal, messages, files, commands or output, which
+can be the user's private work. Off with GOOBER_SELF_ISSUES=0.
 State: ~/.config/goober/failure_issues.json. GitHub access is the VM's signed-in `gh` (issue_bridge.GitHub).
 """
 import json, os, time
@@ -82,8 +83,17 @@ class FailureReporter:
         if reason: lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
         return self._note(sig, title, "\n".join(lines), THRESHOLD)
 
+    def _is_intended_refusal(self, reason: str) -> bool:
+        """Check if the reason indicates an intentional refusal."""
+        if not reason:
+            return False
+        refusal_indicators = ["[OWNED]", "[DELEGATE]", "[DENIED]", "denied approval"]
+        return any(indicator in reason for indicator in refusal_indicators)
+
     def gate(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated verify-gate failures."""
+        if self._is_intended_refusal(reason):
+            return None
         return self._failure(name, "GATE", "verify gate keeps failing", model, reason)
 
     def gate_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
@@ -97,6 +107,8 @@ class FailureReporter:
 
     def edit_format(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated edit format errors."""
+        if self._is_intended_refusal(reason):
+            return None
         return self._failure(name, "EDIT_FORMAT", "edit format errors", model, reason)
 
     def edit_format_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
@@ -110,6 +122,8 @@ class FailureReporter:
 
     def tool_error(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
         """Repeated tool errors."""
+        if self._is_intended_refusal(reason):
+            return None
         return self._failure(name, "TOOL_ERROR", "tool errors", model, reason)
 
     def tool_failure(self, name: str, model: str = "", reason: str = "") -> Optional[dict]:
@@ -123,8 +137,7 @@ class FailureReporter:
         sig = f"{kind}:{name}"
         title = f"{name}{m} {label}"
         lines = [f"{name}{m} hit {label} {{n}} times in the past 24 hours.", ""]
-        if reason:
-            lines[1:1] = ["", f"Last reason the orchestrator gave: {reason.strip().splitlines()[0][:300]}"]
+        # Privacy: do NOT include reason in issue body for gate/edit_format/tool_error
         body = "\n".join(lines) + "\n\nIdeas: check the tool output and retry."
         return self._note(sig, title, body, THRESHOLD)
 
