@@ -62,7 +62,9 @@ jobs:
           done
           exit $failed
       - name: The agent CLIs' own tools are off (#351)
-        run: cd / && sudo -u aiuser env PATH=/usr/bin:/bin:/usr/local/bin HOME=/home/aiuser PYTHONDONTWRITEBYTECODE=1 python3 "$GITHUB_WORKSPACE/orchestrator/check_cli_tools.py"
+        run: |   # from a copy: aiuser can't read this runner's own folder
+          sudo mkdir -p /opt/orchestrator && sudo cp -R orchestrator/. /opt/orchestrator/ && sudo chmod -R a+rX /opt/orchestrator
+          cd / && sudo -u aiuser env PATH=/usr/bin:/bin:/usr/local/bin HOME=/home/aiuser PYTHONDONTWRITEBYTECODE=1 python3 /opt/orchestrator/check_cli_tools.py
       - name: Start the swarm
         run: |
           sudo install -m 0755 link/target/release/goober-link /usr/local/bin/goober-link
