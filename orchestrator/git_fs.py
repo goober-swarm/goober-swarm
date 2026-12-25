@@ -200,6 +200,13 @@ class WorkspaceManager:
             if ahead.strip() not in ("", "0") and head.strip() != pushed: return f"{ahead.strip()} commit(s) not pushed"
         return ""
 
+    def changed(self) -> List[str]:
+        """Every file a push would change, committed or not. When git can't say, one name that nobody allows without the person."""
+        rc, base = self._git(["merge-base", "HEAD", "origin/HEAD"])
+        rc2, a = self._git(["diff", "--name-only", "--no-renames", base.strip()]) if rc == 0 else (1, "")
+        rc3, b = self._git(["ls-files", "--others", "--exclude-standard"])
+        return sorted({f.strip('"') for f in (a + "\n" + b).splitlines() if f.strip()}) if rc2 == rc3 == 0 else [".git/unknown"]
+
     def head(self) -> str:
         rc, out = self._git(["rev-parse", "HEAD"])
         return out.strip() if rc == 0 else ""

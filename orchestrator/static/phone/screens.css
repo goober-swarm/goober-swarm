@@ -146,10 +146,18 @@ nav button { min-height:44px; }
 .card { background:var(--card); border-radius:18px; padding:14px; overflow-wrap:anywhere; }
 .card.need { border:1px solid var(--accent, #d97757); }
 .card .hd { font-size:13px; color:var(--dim); display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.card .hd img { width:22px; height:22px; } .card.need .hd { color:var(--fg); font-size:14px; }
 .card p { margin:0; white-space:pre-wrap; }
-#sites:not(:empty) { display:flex; flex-direction:column; gap:10px; padding:4px 14px 10px; flex-shrink:0; max-height:50%; overflow-y:auto; }
+#sites:not(:empty) { display:flex; flex-direction:column; gap:10px; padding:4px 14px 10px; flex-shrink:0; max-height:62%; overflow-y:auto; }
 .card .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
 .card details { margin-top:8px; }
+.hint { display:inline-block; border:1px solid var(--line); border-radius:12px; padding:2px 10px; font-size:13px; margin-bottom:4px; }
+.hint.deny { border-color:var(--flag); color:var(--flag); }
+.card dl, .b dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:8px 0 0; font-size:14px; } .card dt, .b dt { color:var(--dim); } .card dd, .b dd { margin:0; min-width:0; overflow-wrap:anywhere; }
+.card pre { max-height:9em; overflow:auto; }
+.ring { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--dim); white-space:nowrap; } .card .hd .ring { margin-left:auto; }
+.ring i { width:18px; height:18px; border-radius:50%; background:conic-gradient(var(--accent, #d97757) var(--p,100%), var(--line) 0); -webkit-mask:radial-gradient(circle,transparent 5px,#000 5.5px); mask:radial-gradient(circle,transparent 5px,#000 5.5px); }
+.ring.soon { color:var(--flag); }
 .card summary { font-size:14px; min-height:32px; }
 .sdot { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; color:#0d1117; font-size:13px; font-weight:700; flex-shrink:0; background:#8b949e; }
 .row { border:0; text-align:left; background:var(--card); border-radius:18px; padding:12px 14px; display:flex; gap:12px; align-items:center; width:100%; min-height:56px; }

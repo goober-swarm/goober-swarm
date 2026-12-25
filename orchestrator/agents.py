@@ -264,6 +264,7 @@ LOGIN_DIRS = [".config", ".local/share", ".ssh", ".codex", ".claude", ".gemini",
 NO_UPDATES = {"DISABLE_AUTOUPDATER": "1", "COPILOT_AUTO_UPDATE": "false", "GROK_DISABLE_AUTOUPDATER": "1", "AMP_SKIP_UPDATE_CHECK": "1",
               "AGY_CLI_DISABLE_AUTO_UPDATE": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "KILO_DISABLE_AUTOUPDATE": "1",
               "NO_UPDATE_NOTIFIER": "1"}
+os.environ.setdefault("GH_TELEMETRY", "false")   # gh's usage statistics (cafe.github.com), for Goobers and our own calls (#361)
 UNCHECKED = ("Its own tools are told to stay off, but we couldn't check that it obeys: that takes an account. The VM's sites "
              "list and connection log cover it either way.")
 AGY_SETTINGS = json.dumps({"permissions": {"deny": [

@@ -22,6 +22,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import asks
 import qr
 
 log = logging.getLogger("goober.devices")
@@ -58,6 +59,9 @@ def diff(a: dict, b: dict) -> dict:
 def _some(d: dict, *names) -> dict:
     """These fields of d, without the empty ones: a merge patch can't say "null"."""
     return {n: d[n] for n in names if d.get(n) is not None}
+
+
+def _full(d: dict) -> dict: return {k: v for k, v in d.items() if v}
 
 
 def _line_of(d: dict) -> dict: return {"line": d["line"]} if d.get("line") else {}
@@ -208,7 +212,7 @@ class Devices:
                 "active": list(t.get("active") or [])[:20], "participants": list(t.get("participants") or [])[:20],
                 **_some(t, "status", "lead", "kind", "phase", "created_at"),
                 **({"repo": t["repo"]} if isinstance(t.get("repo"), str) and re.fullmatch(r"[\w.-]+/[\w.-]+", t["repo"]) else {}),
-                **({"asking": {"agent": ask.get("agent", "")}} if ask else {})}
+                **({"asking": {"agent": ask.get("agent", ""), **_some(ask, "at", "expires"), "text": str(ask.get("text") or "")[:2000]}} if ask else {})}
 
     def snapshot(self) -> dict:
         """The whole state of docs-src/phone-app.md. Everything in it is named here, one by one."""
@@ -217,8 +221,8 @@ class Devices:
         return {
             "swarm": {"name": v["name"], "enabled": bool(sw.enabled)},
             "tasks": {tid: self._task(tid, t) for tid, t in list(sw.tasks.items())[-30:]},
-            "runs": {rid: {"tid": r["tid"]} for rid, r in sw.pending_runs.items()},
-            "sites": {a["host"]: {"at": a.get("t") or now, **self._whose(a)} for a in sw.net.asked[-20:]},
+            "runs": {rid: _full(asks.run(r, sw.tasks, bool(sw.settings.get("sandbox")))) for rid, r in sw.pending_runs.items()},
+            "sites": {a["host"]: _full({k: v for k, v in asks.site(a, sw.tasks).items() if k != "host"}) for a in sw.net.asked[-20:]},
             "verse": {
                 "running": bool(v["running"]),
                 "friends": {f["id"]: {**_some(f, "name", "color"), **_line_of(f), "online": bool(f.get("online")),

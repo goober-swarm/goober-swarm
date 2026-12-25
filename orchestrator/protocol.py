@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import quote, urlsplit
-import browser, egress, goober_tools, network, repo_memory, selfdev, spans, task_sandbox, verify, webguard, websearch
+import browser, egress, goober_tools, judge, network, repo_memory, selfdev, sites, spans, task_sandbox, verify, webguard, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -169,6 +169,8 @@ VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "
                 "image", "picture", "gif", "video", "audio", "sound"}
 TASK_WS: contextvars.ContextVar = contextvars.ContextVar("task_ws", default=None)
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
+NO_ANSWER = ("The user didn't answer your question; they may be away. Decide yourself with the safest assumption and say in your report which one, "
+             "or go on with the work that doesn't need the answer. This isn't permission for anything: what needs the user's OK still does.")
 PUSH_WAITS = ("waits for the user's OK to push", "")   # _ship_before_done: the person was asked (#352)
 OPEN = ("queued", "running", "waiting")   # waiting: a part that starts once the parts it is `after` are done
 AFTER_RE = re.compile(r"(?:^|\|)\s*after\s*:\s*(s\d+(?:[\s,]+s\d+)*)\s*(?=\||$)", re.I)
@@ -188,10 +190,14 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "net_ask": False,           # ask the person whether to allow listed sites only (a swarm from before #347)
                     "web_guard": True,          # a task that read a stranger's text asks before risky steps (webguard, #352)
                     "guard_ask": False,         # ask the person whether to turn that on (a swarm from before #352)
+                    "questions": "all",         # who answers what the person would be asked: all | fishy | none (judge.LEVELS, #361)
+                    "ask_minutes": 15,          # a question nobody answers is a no after this long; 0: it waits
                     "sandbox_ask": False,       # ask the person whether to turn the sandbox on (a swarm from before #349)
                     "tool_goobers": ["*"]}      # Goobers that get the swarm's tools as tool calls (MCP, #116)
 RUN_MODES = ("off", "ask", "all")
 NET_MODES = ("listed", "open")
+ASK_MINUTES = (0, 5, 15, 60, 240)
+UNANSWERED_MAX = 2       # questions in one task that nobody answered: then the person is away, and it asks no more (#361)
 PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
 GROUP_CAP = {"opencode-pool": 2, "openrouter": 2}   # max concurrent turns per shared provider
@@ -685,7 +691,8 @@ class SwarmOrchestrator:
                         run_sites: Optional[List[str]] = None, net_mode: Optional[str] = None,
                         net_browse: Optional[str] = None, net_sites: Optional[List[str]] = None,
                         net_denied: Optional[List[str]] = None, net_filter: Optional[str] = None,
-                        safe_search: Optional[bool] = None, web_guard: Optional[bool] = None) -> dict:
+                        safe_search: Optional[bool] = None, web_guard: Optional[bool] = None,
+                        questions: Optional[str] = None, ask_minutes: Optional[int] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -709,6 +716,12 @@ class SwarmOrchestrator:
             if net_filter not in ("off", *egress.FILTERS): raise ValueError("net_filter must be off, malware or family")
             self.settings["net_filter"] = net_filter
         if web_guard is not None: self.settings["web_guard"], self.settings["guard_ask"] = bool(web_guard), False
+        if questions is not None:
+            if questions not in judge.LEVELS: raise ValueError(f"questions must be one of {judge.LEVELS}")
+            self.settings["questions"] = questions
+        if ask_minutes is not None:
+            if ask_minutes not in ASK_MINUTES: raise ValueError(f"ask_minutes must be one of {ASK_MINUTES}")
+            self.settings["ask_minutes"] = ask_minutes
         if safe_search is not None: self.settings["safe_search"] = bool(safe_search)
         self.settings.update(lists)
         if sandbox is not None: self.settings["sandbox"], self.settings["sandbox_ask"] = bool(sandbox), False
@@ -793,17 +806,124 @@ class SwarmOrchestrator:
         rec["web_reads"] = rec.get("web_reads", 0) + 1
         return ""
 
-    def _ask_person(self, tid: str, agent: str, cmd: str, sub: str, **what) -> Optional[str]:
-        """Puts a step in front of the person. None: it waits for them; the result comes as a message later."""
+    async def _gate(self, tid: str, agent: str, cmd: str, sub: str, step: str, text: str = "", **what) -> Tuple[bool, Optional[str]]:
+        """A step that isn't allowed by a setting. (True, None): a judge allowed it, do it now. (False, None): the person was
+        asked, and the result comes as a message later. (False, text): what the Goober is told instead."""
         for r in self.pending_runs.values():
             if r.get("tid") == tid and r.get("cmd") == cmd and r.get("port", 0) == what.get("port", 0):
-                return "ALREADY_WAITING"
-        rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
-        self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
-                                  "port": 0, "why": self._guarded(tid), **what}
+                return False, "ALREADY_WAITING"
+        rec = self._record(tid)
+        left = (rec or {}).get("unanswered") or []
+        if cmd in left or len(left) >= UNANSWERED_MAX:
+            self.log_msg(agent, "ORCHESTRATOR", "RUN", f"✗ not asked again, nobody answers: {cmd}", tid)
+            return False, self._no(cmd, "The user isn't answering now, so it wasn't asked again")
+        level, why = self.settings["questions"], ""
+        if level != "all":
+            github = bool(what.get("git") or what.get("pr") or what.get("clone"))
+            files = await asyncio.to_thread(self.ws.changed) if what.get("git", [""])[0] == "COMMIT" or what.get("pr") else []
+            ok, why = await self._judge(tid, agent, step, text or cmd, [("WHAT" if github else "COMMAND", text or cmd),
+                ("SITES IT MAY REACH", "\n".join(f"{h} ({sites.about(h)['what']})" for h in what.get("sites") or [])),
+                ("FILES CHANGED", "\n".join(files[:80])), ("THE TASK HAS READ", self._guarded(tid))],
+                hosts=what.get("sites") or [], files=files, command=not github)
+            if ok: return True, None
+            if level == "none":
+                self.log_msg("ORCHESTRATOR", agent, "RUN", f"✗ refused, {why}: {cmd}", tid)
+                return False, self._no(cmd, f"It was refused without asking the user ({why})")
+        self._ask_person(tid, agent, cmd, sub, fishy=why, **what)
+        return False, None
+
+    @staticmethod
+    def _no(cmd: str, why: str) -> str:
+        return (f"[RUN DENIED] {why}: `{cmd[:300]}`. It did not happen. Don't try it again or get around it: reach the goal another way, "
+                "or go on with the work that doesn't need it, and say in your report what is missing.")
+
+    def _ask_person(self, tid: str, agent: str, cmd: str, sub: str, **what):
+        """Puts a step in front of the person."""
+        rid, now, minutes = f"r{int(time.time() * 1000)}{random.randint(10, 99)}", time.time(), self.settings["ask_minutes"]
+        self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": now,
+                                  "expires": now + minutes * 60 if minutes else 0, "port": 0, "why": self._guarded(tid), **what}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         self._wait_begin(tid)
-        return None
+
+    def _asked_for(self, t: Optional[dict]) -> str:
+        """What the person asked for in this task, in their own words. Not a stranger's: another swarm's request and the text
+        of an issue are left out."""
+        if not t or t.get("kind") == "help": return "(a friend's swarm asked for this task; its text isn't shown to you)" if t else ""
+        if t.get("source") or webguard.ISSUE in (t.get("untrusted") or []): return f"{t.get('source') or 'A GitHub issue'}: {(t['goal'].splitlines() or [''])[0][:200]}"
+        later = [m["body"][:500] for m in self.db.load_task_messages(t["id"], kinds=("FOLLOWUP",)) if m["sender"] == "USER"][-5:]
+        return "\n".join([t["goal"][:1500], *(f"Later: {x}" for x in later)])
+
+    async def _judge(self, tid: str, agent: str, step: str, text: str, facts: List[Tuple[str, str]], hosts=(), files=(), command: bool = True) -> Tuple[bool, str]:
+        """Another Goober's judgement of one step: (allowed, why not). Fixed rules first (judge.py)."""
+        if why := judge.fixed(text, hosts, files, command): return False, why
+        rec = self._record(tid)
+        if rec is not None:
+            if (n := rec.get("judged", 0)) >= judge.MAX_PER_TASK: return False, "this task has had many steps judged already"
+            rec["judged"] = n + 1
+        cwd = self.ws_main.root / ".goober" / "reader"
+        cwd.mkdir(parents=True, exist_ok=True)
+        why, tried = "no Goober was free to judge it", {agent}
+        for _ in range(judge.TRIES):
+            name = next((x for x in self._candidates("security review of a command", exclude=tuple(tried)) if self._free(x)), "")
+            if not name: break
+            tried.add(name)
+            prompt, yes = judge.prompt(step, facts, self._asked_for(self.tasks.get(tid)))
+            verdict, reply = await self._answer_turn(self.tasks.get(tid), name, "", prompt, cwd=str(cwd), oneshot=True, limit=judge.TIMEOUT)
+            if verdict != "OK": continue
+            ok, why = judge.read(reply, yes)
+            self.log_msg(name, agent or "ORCHESTRATOR", "RUN", f"✓ judged fine: {text[:300]}" if ok else f"✗ judged, {why}: {text[:300]}", tid)
+            return ok, why
+        return False, why
+
+    # ---------- a question nobody answers is a no (#361) ----------
+    async def _questions(self):
+        while True:
+            try:
+                await self.expire_questions()
+                if self.enabled: await self.judge_sites()
+            except Exception: traceback.print_exc()
+            await asyncio.sleep(2)
+
+    async def expire_questions(self, now: Optional[float] = None):
+        now = now or time.time()
+        for rid in [i for i, r in self.pending_runs.items() if r.get("expires") and r["expires"] <= now]: await self.decide_run(rid, "expired")
+        for t in list(self.tasks.values()):
+            if not (ask := t.get("asking")): continue
+            if "expires" not in ask and self.settings["ask_minutes"]: ask["expires"] = now + self.settings["ask_minutes"] * 60   # asked before #361
+            if ask.get("expires") and ask["expires"] <= now: await self._ask_expired(t)
+        for a in self.net.expired(now):
+            self.net.give_up(a["host"])
+            self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"⌛ No answer about {a['host']}: it stays refused. You can still allow it in Settings.", self._site_task(a))
+
+    async def _ask_expired(self, t: dict):
+        ask, tid = t.pop("asking"), t["id"]
+        self._wait_end(tid)
+        t["unanswered"] = [*(t.get("unanswered") or []), f"@ASK {ask.get('text', '')[:200]}"]
+        self._save(t)
+        self.log_msg("ORCHESTRATOR", ask["agent"], "SYSTEM", "⌛ No answer: the Goober goes on without one. You can still write here.", tid)
+        if t["status"] in ("RUNNING", "PAUSED") and t.get("kind") != "chat":
+            await self._post(Msg(tid, "ORCHESTRATOR", ask["agent"], t["goal"], NO_ANSWER, ask.get("sub", "")))
+
+    def _site_task(self, a: dict) -> str:
+        tid = (a.get("who") or "").split(",")[0].split("~")[0]
+        return tid if tid in self.tasks else ""
+
+    async def judge_sites(self):
+        """Refused sites, before the person is asked. A yes is for an hour."""
+        for a in list(self.net.to_judge):
+            host, tid = a["host"], self._site_task(a)
+            who = (a.get("who") or "").split(",")[0].split("~")
+            ok, why = await self._judge(tid, who[1] if len(who) > 1 else "", "let it reach a site for one hour", a.get("cmd") or host,
+                [("SITE", f"{host} ({a['about']['what']})"), ("REACHED BY", {"browser": "a page in the browser", "command": "a command in the sandbox"}.get(a.get("by"), "a program in the swarm's VM")),
+                 ("COMMAND", a.get("cmd", ""))], hosts=[host])
+            if ok:
+                try: await asyncio.to_thread(self.net.once, host)
+                except OSError: continue
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✓ {host} may be reached for an hour: a judge found that it fits.", tid)
+            elif self.settings["questions"] == "none":
+                self.net.give_up(host)
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✗ {host} stays refused: {why}. You can allow it in Settings.", tid)
+            else: self.net.judged(host, why)
 
     async def _clone(self, tid: str, url: str, branch: str) -> str:
         res = await asyncio.to_thread(self.ws.clone_repo, url, branch)
@@ -820,10 +940,14 @@ class SwarmOrchestrator:
         """Runs a _git_write now, or asks first (None) when the task has read a stranger's text."""
         if not self._guarded(tid): return await self._git_write(task, tid, action, arg)
         what = {"COMMIT": "git push", "COMMENT": "gh issue comment", "CREATE_ISSUE": "gh issue create"}[action]
-        return self._ask_person(tid, agent, f"{what}: {arg}", sub, git=[action, arg])
+        ok, res = await self._gate(tid, agent, f"{what}: {arg}", sub, {"COMMIT": "commit and push to the task's own branch, and open its pull request",
+                                   "COMMENT": "comment on GitHub", "CREATE_ISSUE": "create an issue on GitHub"}[action], git=[action, arg])
+        if ok: return await self._git_write(task, tid, action, arg)
+        if res and task is not None and action == "COMMIT" and res != "ALREADY_WAITING": task["no_push"] = "nobody allowed it"
+        return res
 
     async def decide_run(self, rid: str, decision: str, pattern: str = "") -> str:
-        """The person's answer to a waiting step: allow (once) | task (this and the rest of the task, #352) | always
+        """The person's answer to a waiting step ("expired" when there was none): allow (once) | task (this and the rest of the task, #352) | always
         (allowlist `pattern` or the command) | deny. It runs in the task's own checkout."""
         r = self.pending_runs.get(rid)
         token = TASK_WS.set(self.task_ws(self.tasks.get(r["tid"])) if r else None)
@@ -838,6 +962,7 @@ class SwarmOrchestrator:
         sites, cmd = r.get("sites", []), r.get("bare", r["cmd"])
         if decision == "always" and r.get("git"): decision = "task"   # there is no list of allowed pushes
         if decision == "task" and (rec := self._record(r["tid"])) is not None: rec["trusted"] = True
+        if decision != "expired" and (rec := self._record(r["tid"])) is not None: rec.pop("unanswered", None)   # the person is here
         if decision == "always":
             if sites: self.update_settings(run_sites=self.settings["run_sites"] + sites)
             if (self.settings["run_mode"] != "all" or r.get("why")) and not self.run_allowed(cmd):
@@ -860,9 +985,14 @@ class SwarmOrchestrator:
                 if webguard.reads_net(cmd, sites): self._taint(r["tid"], webguard.COMMAND)
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
                 self._note_run(r["tid"], r["sub"], r["cmd"], res, r["agent"])
+        elif decision == "expired":
+            if (rec := self._record(r["tid"])) is not None: rec["unanswered"] = [*(rec.get("unanswered") or []), r["cmd"]]
+            if t is not None and (r.get("git") or [""])[0] == "COMMIT": t["no_push"] = "nobody answered"
+            self.log_msg("ORCHESTRATOR", r["agent"], "RUN", f"✗ no answer in time: {r['cmd']}", r["tid"])
+            res = self._no(r["cmd"], "The user didn't answer in time, which counts as a no")
         else:
             self.log_msg("USER", r["agent"], "RUN", f"✗ denied: {r['cmd']}", r["tid"])
-            if t is not None and (r.get("git") or [""])[0] == "COMMIT": t["no_push"] = True
+            if t is not None and (r.get("git") or [""])[0] == "COMMIT": t["no_push"] = "you said no"
             res = f"[RUN DENIED] The user did not allow `{r['cmd']}`. Continue without it."
         if t and t["status"] in ("RUNNING", "PAUSED"):
             await self._post(Msg(r["tid"], "ORCHESTRATOR", r["agent"], t["goal"], self._fit([res]), r["sub"]))
@@ -884,15 +1014,19 @@ class SwarmOrchestrator:
             pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
-        if not new and (self.run_allowed(bare) or (mode == "all" and not self._guarded(tid))):
+        go, res = not new and (self.run_allowed(bare) or (mode == "all" and not self._guarded(tid))), None
+        if not go:
+            self.net.forget(new)
+            go, res = await self._gate(tid, agent, cmd, sub, "start a server for this task" if port else "run a command in the project",
+                                       text=bare, port=port, bare=bare, sites=sites)
+        if go:
             if port: return await self._serve(tid, agent, cmd, port, sites)
             res = await self._run(cmd, tid, sites, agent)
             if webguard.reads_net(cmd, sites): self._taint(tid, webguard.COMMAND)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res, agent)
             return res
-        self.net.forget(new)
-        return self._ask_person(tid, agent, cmd, sub, port=port, bare=bare, sites=sites)
+        return res
 
     def _note_run(self, tid: str, sid: str, cmd: str, res: str, agent: str = ""):
         """Remember what a subtask really ran (shown with a review's verdict, so a claimed test run can be checked)."""
@@ -914,11 +1048,13 @@ class SwarmOrchestrator:
             pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, pull requests too."
-        if self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)):
+        go, res = self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)), None
+        if not go: go, res = await self._gate(tid, agent, cmd, sub, "open a pull request from the task's own branch", text=f"{title}\n\n{body}", pr=[title, body])
+        if go:
             res = await asyncio.to_thread(self.ws.open_pr, title, body)
             self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
             return res
-        return self._ask_person(tid, agent, cmd, sub, pr=[title, body])
+        return res
 
     async def _request_clone(self, tid: str, agent: str, url: str, branch: str, sub: str) -> Optional[str]:
         """@GIT:CLONE follows the run mode too (it fetches code and switches the swarm's active repo)."""
@@ -932,11 +1068,13 @@ class SwarmOrchestrator:
             pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, cloning too: `{cmd}`."
-        if self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)):
+        go, res = self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)), None
+        if not go: go, res = await self._gate(tid, agent, cmd, sub, "copy a repository into the workspace and work in it", clone=[norm, branch])
+        if go:
             res = await self._clone(tid, norm, branch)
             self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
             return res
-        return self._ask_person(tid, agent, cmd, sub, clone=[norm, branch])
+        return res
 
     @property
     def enabled(self) -> bool: return self.on.is_set()
@@ -1596,6 +1734,7 @@ class SwarmOrchestrator:
     def start_background(self):
         if self._bg is None or self._bg.done():
             self._bg = asyncio.create_task(self._background())
+            self._asks = asyncio.create_task(self._questions())
         resume, self._resume = self._resume, []
         if resume: asyncio.create_task(self._resume_after_restart(resume))
 
@@ -1834,7 +1973,7 @@ class SwarmOrchestrator:
         t = self.tasks.get(tid)
         if not t: raise ValueError(f"Unknown task: {tid}")
         self._reopen(t)
-        t.pop("web_reads", None); t.pop("no_push", None)
+        for k in ("web_reads", "no_push", "unanswered", "judged"): t.pop(k, None)
         await self._give_worktree(t, again=True)
         if images:
             self.log_msg("USER", t.get("lead") or "ALL", "SHOT", json.dumps(
@@ -2211,11 +2350,11 @@ class SwarmOrchestrator:
         return (self._usable(self.agents.get(name)) and not self._busy(name) and not self._group_full(name)
                 and not self._provider_rate_limited(name))
 
-    async def _answer_turn(self, task: Optional[dict], name: str, sub: str, prompt: str, **kw) -> Tuple[str, str]:
+    async def _answer_turn(self, task: Optional[dict], name: str, sub: str, prompt: str, limit: int = CONSULT_TIMEOUT, **kw) -> Tuple[str, str]:
         """One answer-only turn (no swarm tools) of a Goober for another one: (verdict, its text)."""
         if task: self._mark(task, name, True)
         t0 = time.time()
-        try: verdict, reply = await self.agents.run_raw(name, prompt, timeout=CONSULT_TIMEOUT, **kw)
+        try: verdict, reply = await self.agents.run_raw(name, prompt, timeout=limit, **kw)
         finally:
             if task: self._mark(task, name, False)
         self._stat(name, turns=1, secs=time.time() - t0, fails=0 if verdict == "OK" else 1)
@@ -2454,7 +2593,7 @@ class SwarmOrchestrator:
             who = egress.tag(tid, agent, "run")
             return await task_sandbox.run_command(
                 self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, RUN_TIMEOUT,
-                task_sandbox.sites_for(cmd, sites, self.net.command_sites()), who=who, tell=lambda hosts: self.net.command_blocked(hosts, who))
+                task_sandbox.sites_for(cmd, sites, self.net.command_sites()), who=who, tell=lambda hosts: self.net.command_blocked(hosts, who, cmd))
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         env.update(self.net.env(egress.tag(tid, agent, "run")))
@@ -2667,7 +2806,7 @@ class SwarmOrchestrator:
             who = egress.tag(tid, agent, "serve")
             res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port,
                                                    task_sandbox.sites_for(cmd, sites, self.net.command_sites()),
-                                                   who=who, tell=lambda hosts: self.net.command_blocked(hosts, who))
+                                                   who=who, tell=lambda hosts: self.net.command_blocked(hosts, who, cmd))
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
             return res
         live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]
@@ -2847,7 +2986,9 @@ class SwarmOrchestrator:
             fb.append(res)
         elif cmd == "ASK":
             if not task: fb.append("[ROUTER] @ASK works inside a task."); return
-            task["asking"] = {"agent": target, "sub": m.sub}
+            if len(task.get("unanswered") or []) >= UNANSWERED_MAX: fb.append(NO_ANSWER); return
+            now, minutes = time.time(), self.settings["ask_minutes"]
+            task["asking"] = {"agent": target, "sub": m.sub, "text": arg[:2000], "at": now, "expires": now + minutes * 60 if minutes else 0}
             self.log_msg(target, "USER", "ASK", arg, tid)
             self._wait_begin(tid)
             ctx.waiting = True
@@ -3337,7 +3478,7 @@ class SwarmOrchestrator:
             if task.get("pr"): return "", f"{report}\n\nPull request: {task['pr']}"
             if task.get("pushed"): return "", f"{report}\n\n⚠ The branch was pushed but no pull request was opened."
             return None
-        if task.get("no_push"): return "", f"{report}\n\n⚠ Not pushed: you said no. The work is in {task['worktree']}."
+        if task.get("no_push"): return "", f"{report}\n\n⚠ Not pushed: {task['no_push']}. The work is in {task['worktree']}."
         if any(r["tid"] == tid and (r.get("git") or [""])[0] == "COMMIT" for r in self.pending_runs.values()): return PUSH_WAITS
         n = task["ship_held"] = task.get("ship_held", 0) + 1
         if n == 1:

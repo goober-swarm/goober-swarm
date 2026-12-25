@@ -30,6 +30,7 @@ Goober does the same harm through it.
 ## What you can do {#advice}
 
 1. **Keep *Ask me* on** for commands, or at least the question after reading a stranger's text. *Allow everything* means that nobody looks.
+   If the questions tire you, [let a Goober judge](#questions) before you allow everything.
 2. **Keep the sandbox and the list of sites on.** New installs start that way.
 3. **Use accounts made for the swarm**, with access to only the repositories it works on. A GitHub token for one repository is better than your
    own login. The same goes for AI keys: set a spending limit at the provider.
@@ -63,15 +64,51 @@ connect directly to any site.
 Only ports 80 and 443 work. Your home network, your tailnet and the computer that runs the VM are refused for all of them,
 also when a listed name points there.
 
-When something is stopped because the site isn't on the list, the web app says which Goober tried to reach which site, and asks you:
-**For an hour**, **Always** (it asks you to confirm, since every Goober can then reach the site), or **No** (it stays refused and isn't
-asked about again). This is also so for a [sandboxed](concepts.html#sandbox) command that didn't say which site it needs: your answer then
-counts for commands. You get a desktop notification when the web app is in the background, and a [Telegram](configuration.html#telegram)
-message with the same buttons if you use that. The [phone app](phone-app.html) shows the question too, without *Always*. Some AI CLIs also try to send usage statistics to other companies. *No* is a fine answer
-there.
+When something is stopped because the site isn't on the list, the swarm [asks you](#questions): **For an hour**, **Always** (it asks you
+to confirm, since every Goober can then reach the site), or **No** (it stays refused and isn't asked about again). This is also so for a
+[sandboxed](concepts.html#sandbox) command that didn't say which site it needs: your answer then counts for commands. You get a desktop
+notification when the web app is in the background, and a [Telegram](configuration.html#telegram) message with the same buttons if you use
+that. The [phone app](phone-app.html) shows the question too, without *Always*.
+
+The sites that the installed AI tools need are on the list from the start. Settings → *The default list* shows it. The GitHub command line
+tool's own usage statistics are turned off.
 
 A swarm from before this keeps every public site open, and the web app asks once whether to switch to the list. Listed names are
 exact: `example.com` doesn't include `www.example.com`. Write `*.example.com` for everything under it.
+
+## Questions, and how many you get {#questions}
+
+Each question says who asks, for which task, what it is about, and what a yes and a no lead to (#361). A site also gets a label: what it
+probably is, and what we would answer. For example, `us.i.posthog.com` is usage tracking, so the label says *I'd say No*. The label goes by a list of
+known names. Nobody looks at the site itself, so it is a hint, not a check.
+
+**Settings → *Questions*** decides who answers:
+
+| Level | What happens |
+|---|---|
+| ✋ Ask me about everything | You get every question. This is the default. |
+| ⚖ A Goober judges, and asks me when it looks fishy | Another Goober looks at each step first. An ordinary step towards your task happens. You are asked about the rest, with the judge's reason. |
+| 🤖 Never ask | The same, but the rest is refused, and the Goober finds another way. |
+
+It covers everything you would be asked for permission: commands, sites, clones, pushes, pull requests and posts on GitHub. With a judge, known trackers
+are refused without a question. *Running commands* and the lists still come first: what they allow isn't judged, and what is off stays off.
+
+The idea comes from Claude Code's auto mode. What keeps a trick from getting past the judge:
+
+- **It sees little.** It gets your own words, the step, and facts from the swarm. It doesn't get web pages, results or the Goober's reasons, where a
+  stranger's instructions could sit. It has no tools.
+- **Some things it can never allow:** downloads that run at once, logins and keys, uploads, force pushes, changes to the machine, publishing a
+  package, known trackers and places to drop data, and pushes that change GitHub's workflow files.
+- **Only a clear yes counts.** An odd answer, no answer, or no free Goober means that you are asked.
+- **A yes is small:** this one step, or a site for an hour. A judge never puts anything on a list.
+
+A judge is an AI model, and can be wrong or be fooled by the step itself. Its decisions are in the task's page. It also uses a short
+turn of a Goober each time.
+
+**A question doesn't wait forever.** The ring next to it shows how long is left: 15 minutes, unless you change Settings → *No answer from
+me*. No answer counts as a no, never as a yes. The Goober is told, and finds another way or goes on with other work. The same step isn't asked again, and
+after two unanswered questions a task stops asking until you write in it. When a Goober asks you something with `goober_ask`, it goes on
+with the safest assumption and says so. Sites that nobody answered about are in Settings, where you can still allow them.
 
 ## After a Goober reads a stranger's text {#reading}
 
@@ -87,8 +124,7 @@ instructions, but a model can fall for it anyway. So the swarm remembers what a 
 | Messages from other swarms | Comments and new issues on GitHub |
 
 This also holds with *Allow everything*. The question says what the task read. Answer it with **Allow once**, **Allow everything in this
-task** or **Deny**. Allow a step only if it fits what you asked for. A task that waits for your answer costs nothing, but it does wait, so
-tasks that work while you are away stop there.
+task** or **Deny**. Allow a step only if it fits what you asked for.
 
 Settings → *After reading a stranger's text* turns this off. Then a web page can steer what a Goober runs and publishes with
 nobody looking. A swarm from before this isn't changed by the update: the web app asks once.

@@ -60,11 +60,14 @@ function sample() {
   const state = {
     swarm:{name:'Sample swarm', enabled:true},
     tasks:{
-      t1: task('Add a dark theme to the recipe site, and keep it readable', 'RUNNING', 'Claude', 1500, {active:['Claude', 'Gemini'], asking:{agent:'Claude'}}),
+      t1: task('Add a dark theme to the recipe site, and keep it readable', 'RUNNING', 'Claude', 1500, {active:['Claude', 'Gemini'], asking:{agent:'Claude', text:'Should the theme follow the phone\'s setting, or do you want a switch on the page?', at:t - 60, expires:t + 840}}),
       t2: task('Find out why the tests are slow', 'RUNNING', 'Codex', 700, {active:['Codex'], phase:'Looking around'}),
       t3: task('Write a short README for the weather script', 'DONE', 'Gemini', 90000, {result:'The README explains how to install the script, run it and choose a city.'}),
     },
-    runs:{r1:{tid:'t2'}}, sites:{'docs.example.org':{agent:'Codex', tid:'t2', at:t - 60}},
+    runs:{r1:{tid:'t2', agent:'Codex', cmd:'python3 -m pytest --durations=10', goal:'Find out why the tests are slow', at:t - 30, expires:t + 870,
+      yes:'It runs once, in the sandbox: on a copy of the project, without your logins and keys.', no:'It doesn\'t happen. Codex is told, and finds another way or goes on without it.'}},
+    sites:{'docs.example.org':{agent:'Codex', tid:'t2', by:'command', cmd:'curl https://docs.example.org/pytest', goal:'Find out why the tests are slow', at:t - 60, expires:t + 840, what:'documentation', suggest:'once',
+      means:'It offers documentation to read.', yes:'Every command the swarm runs may reach it. Commands have none of your logins.', no:'It doesn\'t happen. Codex is told, and finds another way or goes on without it.'}},
     verse:{running:true,
       friends:{robin:{name:'Robin\'s swarm', color:'#7ee787', online:true, line:'We build weather tools in the evenings.'}, kim:{name:'Kim\'s workshop', color:'#ffa657', online:false, seen:t - 7200}},
       requests:{q1:{name:'Noor\'s swarm', color:'#d2a8ff', at:t - 300}}, invites:{},

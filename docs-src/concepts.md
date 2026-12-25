@@ -125,7 +125,7 @@ who gets them.
 | Mode | What happens |
 |---|---|
 | ⛔ Off | Goobers can't run commands; they're told to do without. |
-| ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
+| ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**, or [a Goober judges it](security.html#questions). |
 | ⚠ Allow everything | Every command runs without asking. In the sandbox, a site that isn't on your list still asks, and so does a task that has [read a stranger's text](security.html#reading). |
 
 Whatever the mode, every result a Goober gets back (command output, files, pages) is checked for your own secrets

@@ -231,7 +231,7 @@ class Seeing(unittest.IsolatedAsyncioTestCase):
             tid = w.h.task("Make it fast"); t = w.swarm.tasks[tid]
             t.update(worktree=f"/home/x/{SECRET}", files=[SECRET], asking={"agent": "BLOOP", "sub": SECRET}, repo="own/er")
             w.swarm.settings["run_allow"] = [SECRET]; w.swarm.agents.read_env_file = lambda: {"KEY": SECRET}
-            w.swarm.pending_runs["r1"] = {"id": "r1", "tid": tid, "agent": "BLOOP", "cmd": SECRET, "sub": "", "ts": 1}
+            w.swarm.pending_runs["r1"] = {"id": "r1", "tid": tid, "agent": "BLOOP", "cmd": "make", "sub": SECRET, "ts": 1, "sites": [SECRET], "expires": 9}
             v = w.verse.s
             v["friends"][FRIEND] = {"name": "Ann", "color": "#112233", "cx": SECRET, "talk": {"on": True, "x": SECRET}}
             v["invites"][SECRET] = {"expires": time.time() + 99, "created": 1}
@@ -245,7 +245,8 @@ class Seeing(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(SECRET, json.dumps(p.got))
             self.assertEqual(set(s), {"swarm", "tasks", "runs", "sites", "verse"})
             self.assertEqual(set(s["tasks"][tid]), {"goal", "result", "last", "active", "participants", "status", "lead", "kind", "created_at", "repo", "asking"})
-            self.assertEqual(s["runs"], {"r1": {"tid": tid}})
+            self.assertEqual({k: v for k, v in s["runs"]["r1"].items() if k not in ("yes", "no")}, {"tid": tid, "agent": "BLOOP", "goal": "Make it fast", "cmd": "make", "at": 1, "expires": 9})
+            self.assertIn("It runs once", s["runs"]["r1"]["yes"])
             self.assertEqual(s["verse"]["requests"], {"q": {"name": "Bo", "color": "#112233", "at": 5}})
             self.assertEqual(s["verse"]["invites"], {"p": {"name": "Cy", "color": "#112233", "at": 6}})
             self.assertEqual(s["verse"]["rooms"]["c"]["last"], {"who": "Ann", "side": "them", "text": "hi", "at": 7})
@@ -312,7 +313,8 @@ class Doing(unittest.IsolatedAsyncioTestCase):
             w.swarm.net._ask = mock.Mock(side_effect=OSError)
             w.swarm.net.command_blocked(["a.com:443"], f"{tid}~BLOOP~run"); w.swarm.net.command_blocked(["b.com:443"], "gone~~")
             s = w.dev.snapshot()["sites"]
-            self.assertEqual({k: v for k, v in s["a.com"].items() if k != "at"}, {"agent": "BLOOP", "tid": tid}); self.assertEqual(set(s["b.com"]), {"at"})
+            self.assertEqual({k: s["a.com"].get(k) for k in ("agent", "tid", "by", "what")}, {"agent": "BLOOP", "tid": tid, "by": "command", "what": "Not a site I know"})
+            self.assertGreater(s["a.com"]["expires"], time.time()); self.assertFalse({"agent", "tid", "goal"} & set(s["b.com"]))
             self.assertEqual((await p.do("site.allow", host="a.com", decision="always"))["t"], "ok")
             self.assertIn("a.com", w.swarm.net.command_sites()); self.assertEqual(w.swarm.settings["run_sites"], before["run_sites"])
             self.assertIn("already", (await p.do("site.allow", host="evil.com"))["why"])
