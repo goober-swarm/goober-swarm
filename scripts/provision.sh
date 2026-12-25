@@ -233,6 +233,8 @@ Wants=goober-egress.service
 Type=simple
 User=aiuser
 Environment="HOME=/home/aiuser"
+# Nothing the browser saw stays (#350). goober_fetch and goober_shot leave nothing here; other tools use this profile.
+ExecStartPre=/bin/rm -rf /home/aiuser/.chrome-shared
 ExecStart=/usr/bin/google-chrome-stable \
   --headless=new \
   --no-sandbox \
@@ -244,6 +246,8 @@ ExecStart=/usr/bin/google-chrome-stable \
   --proxy-bypass-list=<-loopback> \
   --disable-quic \
   --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+  --disk-cache-size=1 \
+  --media-cache-size=1 \
   --user-data-dir=/home/aiuser/.chrome-shared
 Restart=always
 RestartSec=2
@@ -296,7 +300,7 @@ sudo -u aiuser -H bash -c 'curl -fsSL https://cli.kiro.dev/install | bash' || ec
 for bin in agy kiro-cli; do sudo -u aiuser -H test -x "/home/aiuser/.local/bin/$bin" || echo "[!] MISSING CLI: $bin"; done
 
 echo "==> [STEP 4/7] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
-mkdir -p /home/aiuser/workspace /home/aiuser/.chrome-shared
+mkdir -p /home/aiuser/workspace
 
 cat << 'INNER_EOF' | sudo tee /usr/local/bin/shared-browser >/dev/null
 #!/usr/bin/env node

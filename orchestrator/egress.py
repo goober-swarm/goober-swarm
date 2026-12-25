@@ -90,6 +90,50 @@ def parse_host_port(target: str, default_port: int) -> Optional[Tuple[str, int]]
     return (host, port) if 0 < port < 65536 else None
 
 
+# A person can choose a resolver that knows bad sites (#350): Cloudflare's for families. It answers 0.0.0.0 for them.
+FILTERS = {"malware": ("1.1.1.2", "1.0.0.2"), "family": ("1.1.1.3", "1.0.0.3")}
+
+
+def dns_answers(reply: bytes, qid: bytes) -> List[str]:
+    """The addresses in a DNS reply (A and AAAA records)."""
+    if reply[:2] != qid: raise OSError("not our answer")
+    if reply[3] & 15 not in (0, 3): raise OSError("the filtering resolver failed")
+    count, i, out = struct.unpack(">H", reply[6:8])[0], 12, []
+    def skip(i):
+        while n := reply[i]:
+            if n >= 0xC0: return i + 2
+            i += n + 1
+        return i + 1
+    i = skip(i) + 4
+    for _ in range(count):
+        i = skip(i)
+        kind, _c, _t, n = struct.unpack(">HHIH", reply[i:i + 10])
+        i += 10
+        if kind == 1 and n == 4: out.append(socket.inet_ntop(socket.AF_INET, reply[i:i + 4]))
+        elif kind == 28 and n == 16: out.append(socket.inet_ntop(socket.AF_INET6, reply[i:i + 16]))
+        i += n
+    return out
+
+
+async def filtered_resolve(host: str, servers: Iterable[str]) -> List[str]:
+    """Look a name up at a filtering resolver. If it can't be asked, the name isn't found: never the unfiltered answer."""
+    query = b"".join(bytes([len(x)]) + x.encode("ascii") for x in host.split(".")) + b"\0"
+    loop = asyncio.get_running_loop()
+    for server in servers:
+        out = []
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.setblocking(False)
+                s.connect((server, 53))
+                for qtype in (1, 28):
+                    qid = os.urandom(2)
+                    await loop.sock_sendall(s, qid + struct.pack(">HHHHH", 0x100, 1, 0, 0, 0) + query + struct.pack(">HH", qtype, 1))
+                    out += dns_answers(await asyncio.wait_for(loop.sock_recv(s, 4096), 3), qid)
+            return out
+        except (OSError, asyncio.TimeoutError, IndexError, struct.error): continue
+    raise OSError("the filtering resolver didn't answer")
+
+
 def judge(ip_s: str, port: int, local_ports_ok: Callable[[int], bool]) -> Optional[str]:
     """None if this address may be reached, else why not."""
     try:
@@ -373,7 +417,12 @@ class Service:
         self.state, self.client_uid = Path(state), client_uid
         self.log = Log(self.state)
         self.log.tidy()
-        self.rules = {"mode": "listed", "browse": "open", "sites": list(BASE_SITES), "denied": []}
+        self.rules = {"mode": "listed", "browse": "open", "filter": "off", "sites": list(BASE_SITES), "denied": []}
+        plain_resolve = resolve
+
+        async def resolve(host: str, port: int) -> List[str]:
+            servers = FILTERS.get(self.rules["filter"])
+            return await (filtered_resolve(host, servers) if servers and _is_name(host) else plain_resolve(host, port))
         try: self.rules.update(self.clean(json.loads((self.state / "rules.json").read_text())))
         except (OSError, ValueError): pass
         self.once: Dict[str, float] = {}
@@ -393,6 +442,7 @@ class Service:
         out = {}
         if r.get("mode") in ("listed", "open"): out["mode"] = r["mode"]
         if r.get("browse") in ("listed", "open"): out["browse"] = r["browse"]
+        if r.get("filter") in ("off", *FILTERS): out["filter"] = r["filter"]
         for k in ("sites", "denied"):
             if isinstance(r.get(k), list):
                 sites = [clean_site(x) for x in r[k][:2000]]
@@ -576,6 +626,11 @@ async def _first_bytes(reader: asyncio.StreamReader) -> Tuple[bytes, str, int]:
     hosts = [ln.partition(":")[2].strip() for ln in raw.decode("latin-1").split("\r\n")[1:] if ln.lower().startswith("host:")]
     hp = parse_host_port(hosts[0], 80) if len(hosts) == 1 else None
     return raw, _site(hp[0]) if hp else "", 80
+
+
+def _is_name(host: str) -> bool:
+    try: return not ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError: return host != "localhost"
 
 
 def _site(name: str) -> str:

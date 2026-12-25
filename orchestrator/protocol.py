@@ -180,6 +180,8 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "searxng_url": "http://127.0.0.1:8888",   # @WEB asks this SearXNG first, the VM's own (#97)
                     "net_mode": "listed",       # what the VM's own programs may reach: listed sites | open (any public site) (#347)
                     "net_browse": "open",       # the same choice for goober_fetch and the browser
+                    "net_filter": "off",        # a resolver that refuses known bad sites: off | malware | family (egress.FILTERS, #350)
+                    "safe_search": True,        # leave explicit results out of web searches (#350)
                     "net_sites": [],            # sites the person added to the VM's list (egress.BASE_SITES)
                     "net_denied": [],           # sites the person said no to: refused without asking again
                     "net_ask": False,           # ask the person whether to allow listed sites only (a swarm from before #347)
@@ -640,7 +642,8 @@ class SwarmOrchestrator:
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
         # @WEB, shared so the whole swarm keeps one polite pace; the SearXNG URL saved in Settings survives a restart
-        self.web = websearch.WebSearch(searxng_url=self.settings.get("searxng_url") or "")
+        self.web = websearch.WebSearch(searxng_url=self.settings.get("searxng_url") or "",
+                                       safe=lambda: self.settings["safe_search"])
         self.sandbox = task_sandbox.Client()        # Settings → Where commands run: the task runner (#33)
         ws.gate_client = self.gate_client           # the commit gates run the repo's tests there too (#349)
         try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
@@ -674,7 +677,8 @@ class SwarmOrchestrator:
                         searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None,
                         run_sites: Optional[List[str]] = None, net_mode: Optional[str] = None,
                         net_browse: Optional[str] = None, net_sites: Optional[List[str]] = None,
-                        net_denied: Optional[List[str]] = None) -> dict:
+                        net_denied: Optional[List[str]] = None, net_filter: Optional[str] = None,
+                        safe_search: Optional[bool] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -694,6 +698,10 @@ class SwarmOrchestrator:
             if v not in NET_MODES: raise ValueError(f"{k} must be one of {NET_MODES}")
             self.settings[k] = v
         if net_mode is not None: self.settings["net_ask"] = False
+        if net_filter is not None:
+            if net_filter not in ("off", *egress.FILTERS): raise ValueError("net_filter must be off, malware or family")
+            self.settings["net_filter"] = net_filter
+        if safe_search is not None: self.settings["safe_search"] = bool(safe_search)
         self.settings.update(lists)
         if sandbox is not None: self.settings["sandbox"], self.settings["sandbox_ask"] = bool(sandbox), False
         if searxng_url is not None:

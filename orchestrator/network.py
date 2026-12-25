@@ -36,7 +36,7 @@ class Network:
         sites = {*egress.BASE_SITES, *s["net_sites"], *host_of(s.get("searxng_url", "")),
                  *host_of(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", ""))}
         if not s["sandbox"]: sites |= {*REGISTRIES, *s["run_sites"]}    # then commands run as the VM's user and use its list
-        return {"mode": s["net_mode"], "browse": s["net_browse"], "sites": sorted(sites), "denied": s["net_denied"]}
+        return {"mode": s["net_mode"], "browse": s["net_browse"], "filter": s["net_filter"], "sites": sorted(sites), "denied": s["net_denied"]}
 
     def sync(self) -> bool:
         """Send the rules if they (or the proxy) changed, and read what was refused. Blocking, a few ms."""

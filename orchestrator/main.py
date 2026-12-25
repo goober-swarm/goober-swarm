@@ -920,6 +920,8 @@ class SettingsReq(BaseModel):
     searxng_url: Optional[str] = None
     net_mode: Optional[str] = None             # what the VM's own programs may reach (#347)
     net_browse: Optional[str] = None           # the same for the browser
+    net_filter: Optional[str] = None           # a resolver that refuses known bad sites (#350)
+    safe_search: Optional[bool] = None
     net_sites: Optional[List[str]] = None
     net_denied: Optional[List[str]] = None
     tool_goobers: Optional[List[str]] = None   # Goobers that get the swarm's tools as tool calls (#116)
@@ -1029,7 +1031,8 @@ async def api_settings(req: SettingsReq):
     `paid` (last|equal|never), `sandbox` (bool: run commands as goober-task in a sandbox),
     `run_sites` (sites every sandboxed command may reach: "example.com", "*.example.com" or "*"),
     `net_mode` and `net_browse` (listed|open: what the VM's programs and its browser may reach, #347), `net_sites` (sites added
-    to the VM's list), `net_denied` (sites refused without asking),
+    to the VM's list), `net_denied` (sites refused without asking), `net_filter` (off|malware|family: a DNS resolver that refuses known bad
+    sites), `safe_search` (bool),
     `searxng_url` (str: http/https URL for web search, trailing slash stripped)."""
     # Best-effort observational policy check — never blocks or enforces existing run mode
     try:
@@ -1045,7 +1048,8 @@ async def api_settings(req: SettingsReq):
         searxng_val = url
     try:
         out = swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid, req.sandbox, searxng_val,
-                                    req.tool_goobers, req.run_sites, req.net_mode, req.net_browse, req.net_sites, req.net_denied)
+                                    req.tool_goobers, req.run_sites, req.net_mode, req.net_browse, req.net_sites, req.net_denied,
+                                    req.net_filter, req.safe_search)
     except ValueError as e: raise HTTPException(400, str(e))
     await asyncio.to_thread(swarm.net.sync)
     # Apply live to the shared search object if accessible

@@ -159,7 +159,7 @@ class Service(unittest.IsolatedAsyncioTestCase):
     async def test_rules_and_log_survive_a_restart(self):
         await self.ask(op="rules", mode="open", sites=["a.example"], denied=["b.example"])
         again = E.Service(self.dir / "state")
-        self.assertEqual(again.rules, {"mode": "open", "browse": "open", "sites": ["a.example"], "denied": ["b.example"]})
+        self.assertEqual(again.rules, {"mode": "open", "browse": "open", "filter": "off", "sites": ["a.example"], "denied": ["b.example"]})
 
     def test_the_log_has_a_limit(self):
         with mock.patch.object(E, "LOG_BYTES", 300), mock.patch.object(E, "LOG_FILES", 3):

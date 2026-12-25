@@ -2,7 +2,9 @@
 // @SHOT runner: renders pages in the VM's shared headless Chrome and saves webp frames + a text "layout digest".
 // Usage: node shot.js '<json spec>'   spec = {url, out, width, height, steps: [[verb, ...args]], settle, wait_limit, tabs}
 // Prints one JSON line: {frames: [{path,label}], digest: {...}} or {error}.
-// Read-only: @SHOT is local-only; checked @FETCH may navigate public pages. No uploads, downloads or profiles.
+// Read-only: @SHOT is local-only; checked @FETCH may navigate public pages. No uploads or downloads. Every call has a browser
+// context of its own, thrown away at the end (#350): no cookies, cache or history stay, and none are seen from other calls.
+// A fetch is for text, so it loads no pictures, media or fonts, and stops at FETCH_LIMIT bytes.
 const puppeteer = require('puppeteer-core');
 
 const spec = JSON.parse(process.argv[2]);
@@ -12,6 +14,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const WAIT_LIMIT_MS = Math.max(0, Math.min(+spec.wait_limit * 1000 || 30000, 30000));
 const MAX_TABS = Math.max(1, Math.min(+spec.tabs || 8, 8));
 const WAIT_DEFAULT_MS = 5000;
+const FETCH_LIMIT = +spec.byte_limit || 25e6;
+const NOT_TEXT = new Set(['image', 'media', 'font']);
 const BLOCKED_PORTS = new Set([5700, 5762, 5763, 5764, 5765, 5766, 5767, 5768, 9222, 9223]);
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '']);
 
@@ -39,7 +43,10 @@ function readProp(node, key) {
 }
 
 (async () => {
-  let browser;
+  let browser, context, received = 0;
+  const over = () => spec.mode === 'fetch' && received > FETCH_LIMIT;
+  // The caller ends a call that takes too long with SIGTERM: the context goes with it.
+  process.on('SIGTERM', () => Promise.race([context ? context.close().catch(() => {}) : null, sleep(3000)]).then(() => process.exit(1)));
   const pages = [], frames = [], consoleErrors = [], failed = [], waits = [];
   let activeTab = 0;
   const active = () => pages[activeTab] || null;
@@ -47,7 +54,17 @@ function readProp(node, key) {
   try {
     browser = await puppeteer.connect({browserURL: CDP, defaultViewport: null});
 
+    context = await browser.createBrowserContext({downloadBehavior: {policy: 'deny'}});
+
     const setupPage = async p => {
+      if (spec.mode === 'fetch') {
+        const net = await p.createCDPSession();
+        await net.send('Network.enable');
+        net.on('Network.dataReceived', d => {
+          const was = over(); received += d.encodedDataLength || d.dataLength;
+          if (over() && !was) { consoleErrors.push('stopped loading: the page is too big'); net.send('Page.stopLoading').catch(() => {}); }
+        });
+      }
       await p.setViewport({width: spec.width || 1280, height: spec.height || 800, deviceScaleFactor: 1});
       // 4xx/5xx are reported with their URL below, so skip the URL-less console copy
       p.on('console', m => {
@@ -64,7 +81,9 @@ function readProp(node, key) {
       p.on('requestfailed', r => failed.push(`${r.url().slice(0, 150)} (${r.failure() && r.failure().errorText})`));
       await p.setRequestInterception(true);
       p.on('request', req => {
-        if (req.isNavigationRequest() && req.frame() === p.mainFrame() && !navAllowed(req.url())) {
+        if (spec.mode === 'fetch' && (over() || NOT_TEXT.has(req.resourceType()))) {
+          req.abort('blockedbyclient').catch(() => {});
+        } else if (req.isNavigationRequest() && req.frame() === p.mainFrame() && !navAllowed(req.url())) {
           req.abort('blockedbyclient').catch(() => {});
         } else {
           req.continue().catch(() => {});
@@ -74,7 +93,7 @@ function readProp(node, key) {
 
     const newTab = async url => {
       if (pages.length >= MAX_TABS) return -1;
-      const p = await browser.newPage();
+      const p = await context.newPage();
       await setupPage(p);
       pages.push(p);
       const idx = pages.length - 1;

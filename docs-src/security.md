@@ -24,6 +24,23 @@ there.
 A swarm from before this keeps every public site open, and the web app asks once whether to switch to the list. Listed names are
 exact: `example.com` doesn't include `www.example.com`. Write `*.example.com` for everything under it.
 
+## What the browser keeps {#browser}
+
+Nothing. Every page a Goober fetches or looks at opens in a browser session of its own, which is thrown away afterwards: no cookies, history,
+cache or downloads (#350). `goober_fetch` reads text only, so it doesn't load pictures, video or fonts, and it stops at 25 MB.
+`goober_shot` does load a page's pictures, and saves its screenshots in the workspace. The browser's own folder is emptied each time
+the VM starts.
+
+Two settings lower the chance that a page nobody wants is opened at all:
+
+- **Web search results**: *without explicit content* is the default, for SearXNG and DuckDuckGo.
+- **Refuse known bad sites** is off by default. When it is on, the proxy looks names up at
+  [Cloudflare's 1.1.1.1 for Families](https://developers.cloudflare.com/1.1.1.1/setup/#1111-for-families), which refuses sites known for malware
+  and phishing, and adult sites if you choose that. Cloudflare then sees the names of the sites you connect to, instead of your internet
+  provider. If it can't be asked, the site is refused. Web search itself doesn't use it.
+
+No filter knows every bad page.
+
 ## The connection log {#log}
 
 Settings → *Sites the VM may reach* → **Connections** shows what the VM connected to, newest first. A task has the same button for its

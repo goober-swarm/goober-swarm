@@ -2445,6 +2445,10 @@ function renderSettings(d) {
       ${q('webapp.html#run-approvals')}</div>
     <div class="srow"><label>SearXNG for goober_web (tried before DuckDuckGo)</label>
       <input id="searxng_url" aria-label="searxng_url" style="max-width:220px" value="${s.searxng_url}" onchange="setSetting('searxng_url', this.value)" placeholder="http://127.0.0.1:8888 is the VM's own; empty: DuckDuckGo only"></div>
+    <div class="srow"><label>Web search results</label>
+      <select aria-label="Web search results" onchange="setSetting('safe_search', this.value === 'on')">
+        <option value="on" ${s.safe_search ? 'selected' : ''}>Without explicit content</option>
+        <option value="off" ${!s.safe_search ? 'selected' : ''}>Unfiltered</option></select></div>
     <div class="srow"><label>Where commands run</label>
       <select aria-label="Where commands run" onchange="setSetting('sandbox', this.value === 'on')">
         <option value="on" ${s.sandbox ? 'selected' : ''}>🧱 In the sandbox: a copy of the repo, no logins or keys</option>
@@ -2465,6 +2469,12 @@ function renderSettings(d) {
       <select aria-label="Sites the browser may reach" onchange="setSetting('net_browse', this.value)">
         <option value="open" ${s.net_browse === 'open' ? 'selected' : ''}>Any public site (Goobers can read the web)</option>
         <option value="listed" ${s.net_browse === 'listed' ? 'selected' : ''}>🧱 Listed sites only</option></select></div>
+    <div class="srow"><label>Refuse known bad sites</label>
+      <select aria-label="Refuse known bad sites" onchange="setSetting('net_filter', this.value)">
+        <option value="off" ${s.net_filter === 'off' ? 'selected' : ''}>Off</option>
+        <option value="malware" ${s.net_filter === 'malware' ? 'selected' : ''}>Malware and phishing</option>
+        <option value="family" ${s.net_filter === 'family' ? 'selected' : ''}>Malware, phishing and adult sites</option></select>
+      <span class="meta">asks Cloudflare's filter about every site</span> ${q('security.html#browser')}</div>
     <div class="srow"><label>Your sites</label>
       ${s.net_sites.map(p => `<span class="chip">${esc(p)}<button aria-label="Remove site" onclick="delNet('net_sites', ${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('')}
       ${s.net_denied.map(p => `<span class="chip" title="Refused without asking">⛔ ${esc(p)}<button aria-label="Ask about this site again" onclick="delNet('net_denied', ${escA(JSON.stringify(p))})" title="Ask again">×</button></span>`).join('')}

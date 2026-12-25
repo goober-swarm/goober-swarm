@@ -57,7 +57,7 @@ general:
   instance_name: "goober-search"
   enable_metrics: false
 search:
-  safe_search: 0
+  safe_search: 2   # the default; the orchestrator says what the person chose with every search (#350)
   formats: [html, json]     # @WEB reads JSON
 server:
   bind_address: "127.0.0.1"
