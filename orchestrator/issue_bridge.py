@@ -690,7 +690,7 @@ def swarm_checks(swarm) -> List[dict]:
     mode = swarm.settings.get("run_mode")
     out = [{"name": "run mode", "ok": mode in ("off", "all"), "detail": {
         "off": "off: Goobers run no shell commands; the pre-push gate still tests every commit",
-        "all": "all: Goobers run shell commands unattended (not sandboxed yet, B1)",
+        "all": f"all: Goobers run shell commands unattended, {'in the sandbox' if swarm.settings.get('sandbox') else 'outside the sandbox'}",
     }.get(mode, f"{mode}: every command outside the allowlist waits for a person, so unattended tasks stall. "
                 f"Set run mode to off (the gate still tests every push) or all")}]
     free = [n for n, a in swarm.agents.agents.items()

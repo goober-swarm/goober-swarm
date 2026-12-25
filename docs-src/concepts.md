@@ -126,14 +126,30 @@ who gets them.
 |---|---|
 | ⛔ Off | Goobers can't run commands; they're told to do without. |
 | ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
-| ⚠ Allow everything | Everything runs as `aiuser` in the VM; no per-command sandbox is applied. |
+| ⚠ Allow everything | Every command runs without asking. In the sandbox, a site that isn't on your list still asks. |
 
 Whatever the mode, every result a Goober gets back (command output, files, pages) is checked for your own secrets
 first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹withheld›`; one in disguise (reversed,
 base64, in pieces) withholds the whole result. So even a Goober that runs `cat` on a key file can't send your keys
 to its model provider. The check covers the usual shapes, not every possible encoding.
 
-**Security boundary:** the current `goober_run` and `goober_serve` implementations execute shell commands directly as `aiuser`; they are not yet connected to the Bubblewrap-based `RestrictedExecutor`. Permission prompts and output secret-redaction are not process isolation. Commands can access files available to `aiuser`, including credential files and browser/CLI state. Treat repository scripts and commands as trusted code; do not run untrusted repositories in this VM. See the [repository command sandbox design](command-sandbox.html) for the planned isolation architecture and rollout gates.
+### Where they run: the sandbox {#sandbox}
+
+On a new install every command runs in the **sandbox**: as a separate user, on a copy of the repo, without your AI logins,
+saved keys, `.git` or `.env` files. Changed files are copied back when the command ends. The repo's tests before a push run
+there too. If the sandbox isn't working, commands fail; they never run outside it instead.
+
+A command has **no internet** unless it needs it:
+
+- **Package managers** (`npm`, `pip`, `cargo`, `go` and others) reach their registries without asking.
+- **Any other site** has to be named by the Goober, and you are asked: **Allow once**, **Always allow** or **Deny**. This
+  also holds when every command is allowed.
+- Your list is in Settings → *Sites commands may reach*: `example.com`, `*.example.com`, or `*` for all of the internet.
+
+A swarm from before the sandbox was the default isn't changed by an update: the web app asks once. You can switch in
+Settings → *Where commands run*. Outside the sandbox a command runs as `aiuser`, who can read your AI logins, saved keys and
+browser data, and reach any site: do that only with code you trust. The Goobers' own CLIs run as `aiuser` either way. More
+in [the command sandbox](command-sandbox.html).
 
 **Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
 command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.

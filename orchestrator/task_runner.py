@@ -9,7 +9,8 @@ into a private folder kept per task and repo (a "space"). Each command then runs
   * that folder at /workspace (read-write) and a private home; the system's /usr and /etc read-only; fresh /tmp;
   * new user, PID, IPC, UTS, network and cgroup namespaces, no capabilities, no nested namespaces, the seccomp
     deny-list (seccomp_policy), a cgroup of its own with memory, CPU and process limits, and a clean environment;
-  * no network but an HTTP(S) proxy that goes through the egress rules (public addresses only; sandbox_inner).
+  * no network but an HTTP(S) proxy that reaches only the sites sent with that command (#349: none unless the
+    orchestrator names them) and never a private address (egress, sandbox_inner).
 After a run the runner reports what changed; the orchestrator fetches what it wants and decides what to copy back.
 Anything missing (bubblewrap, cgroup delegation, seccomp) is an error: there is no unsandboxed fallback.
 """
@@ -41,6 +42,8 @@ CGROUP_ROOT = os.environ.get("GOOBER_SANDBOX_CGROUP_ROOT", "")
 INNER = Path(__file__).with_name("sandbox_inner.py")
 SANDBOX_HOME = "/home/goober"
 PROXY_PORT = 3128
+RUSTUP_HOME = "/usr/local/rustup"
+MAX_SITES = 200
 SPACE_RE = re.compile(r"^[0-9a-f]{24}$")
 MAX_TIMEOUT = 600
 MAX_RUNS = 2                       # commands at once, all tasks together
@@ -79,7 +82,7 @@ class Output:
         return (bytes(self.head) + mid + bytes(self.tail)).decode("utf-8", "replace")
 
 
-def bwrap_argv(bwrap: str, ws: Path, home: Path, ctl_fd: int, command: str, *, net: bool, port: int = 0) -> list:
+def bwrap_argv(bwrap: str, ws: Path, home: Path, ctl_fd: int, command: str, *, port: int = 0) -> list:
     """The bubblewrap command line for one sandboxed command (shell syntax stays inside the sandbox)."""
     a = [bwrap, "--die-with-parent", "--new-session",
          "--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--unshare-cgroup-try",
@@ -93,14 +96,14 @@ def bwrap_argv(bwrap: str, ws: Path, home: Path, ctl_fd: int, command: str, *, n
           "--bind", str(ws), "/workspace", "--bind", str(home), SANDBOX_HOME, "--chdir", "/workspace", "--clearenv"]
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": SANDBOX_HOME, "LANG": "C.UTF-8", "TERM": "dumb",
            "TMPDIR": "/tmp", "CI": "1", "USER": "goober", "LOGNAME": "goober"}
-    if net:
-        proxy = f"http://127.0.0.1:{PROXY_PORT}"
-        for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"): env[k] = proxy
-        env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1"
+    if os.path.isdir(RUSTUP_HOME): env["RUSTUP_HOME"] = RUSTUP_HOME   # rustup's cargo can't pick a toolchain without it
+    # The proxy is there even when no site is allowed: it says what was refused instead of a bare "unknown host".
+    proxy = f"http://127.0.0.1:{PROXY_PORT}"
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"): env[k] = proxy
+    env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1"
     if port: env["PORT"] = str(port)
     for k, v in env.items(): a += ["--setenv", k, v]
-    inner = ["/usr/bin/python3", "-I", str(INNER), "--ctl", str(ctl_fd)]
-    if net: inner += ["--proxy-port", str(PROXY_PORT)]
+    inner = ["/usr/bin/python3", "-I", str(INNER), "--ctl", str(ctl_fd), "--proxy-port", str(PROXY_PORT)]
     if port: inner += ["--serve-port", str(port)]
     return a + ["--"] + inner + ["--", "/bin/sh", "-c", command]
 
@@ -122,8 +125,10 @@ def launch(cgroup: str, argv: list):
 class Sandbox:
     """One running sandboxed command, its cgroup and its control channel."""
 
-    def __init__(self, space: "Space", command: str, *, net: bool, port: int = 0, egress=None):
-        self.space, self.command, self.net, self.port, self.egress = space, command, net, port, egress
+    def __init__(self, space: "Space", command: str, *, sites=(), port: int = 0):
+        from egress import Egress
+        self.space, self.command, self.port = space, command, port
+        self.egress = Egress(local_ports_ok=lambda port: False, sites=sites)   # its own: what it refused is this command's
         self.out, self.up = Output(), asyncio.Event()
         self.proc = self.cg = self.ctl = self.listener = None
         self.tasks = []
@@ -141,7 +146,7 @@ class Sandbox:
         mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         try:
             argv = bwrap_argv(bwrap, self.space.ws, self.space.home, theirs.fileno(), self.command,
-                              net=self.net, port=self.port)
+                              port=self.port)
             self.proc = await asyncio.create_subprocess_exec(
                 sys.executable, "-I", str(Path(__file__).resolve()), "--launch", str(self.cg.path), "--", *argv,
                 pass_fds=[theirs.fileno()], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
@@ -172,7 +177,7 @@ class Sandbox:
             asyncio.get_running_loop().remove_reader(self.ctl)
         elif msg == b"U":
             self.up.set()
-        elif msg[:1] == b"E" and len(msg) == 5 and self.net and self.egress:
+        elif msg[:1] == b"E" and len(msg) == 5:
             self.tasks.append(asyncio.ensure_future(self._egress(msg[1:])))
 
     async def _egress(self, rid: bytes):
@@ -212,6 +217,10 @@ class Sandbox:
                 pass
             finally:
                 conn.close()
+
+    def blocked(self) -> list:
+        """The sites this command tried to reach and was refused, each once, in order."""
+        return list(dict.fromkeys(f"{r['host']}:{r['port']}" for r in self.egress.refused))[:20]
 
     async def wait(self, timeout: float):
         """Exit code, or None after killing it on timeout."""
@@ -257,8 +266,8 @@ class Space:
 
 
 class Runner:
-    def __init__(self, client_uid: int, egress=None):
-        self.client_uid, self.egress = client_uid, egress
+    def __init__(self, client_uid: int):
+        self.client_uid = client_uid
         self.spaces = {}
         self.runs = asyncio.Semaphore(MAX_RUNS)
 
@@ -341,8 +350,18 @@ class Runner:
                 os.close(root)
         return {"ok": True, "changed": changed}
 
+    @staticmethod
+    def sites(h: dict) -> list:
+        """The sites this command may reach: none unless the orchestrator names them. `net` from an older one is ignored."""
+        from egress import clean_site
+        raw = h.get("sites", [])
+        if not isinstance(raw, list) or len(raw) > MAX_SITES: raise ValueError("bad sites")
+        out = [clean_site(s) for s in raw]
+        if None in out: raise ValueError("bad sites")
+        return out
+
     async def run(self, space: Space, h: dict):
-        command, timeout, net = h.get("command"), h.get("timeout", 180), bool(h.get("net", True))
+        command, timeout, sites = h.get("command"), h.get("timeout", 180), self.sites(h)
         if not isinstance(command, str) or not command.strip(): raise ValueError("no command")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
             raise ValueError("bad timeout")
@@ -352,7 +371,7 @@ class Runner:
                 before = T.walk(root)
             finally:
                 os.close(root)
-            sb = Sandbox(space, command, net=net, egress=self.egress)
+            sb = Sandbox(space, command, sites=sites)
             await sb.start()
             try:
                 code = await sb.wait(timeout)
@@ -367,7 +386,7 @@ class Runner:
             finally:
                 os.close(root)
         return {"exit": code, "timed_out": code is None, "output": sb.out.text(), "changes": changes[:20_000],
-                "more_changes": max(0, len(changes) - 20_000)}
+                "more_changes": max(0, len(changes) - 20_000), "blocked": sb.blocked()}
 
     def fetch(self, space: Space, h: dict):
         """A tar of the asked-for files, and of every regular file under the asked-for folders."""
@@ -391,7 +410,7 @@ class Runner:
         return {"ok": True, "files": len(entries), "skipped": skipped[:200]}, data
 
     async def serve(self, space: Space, h: dict):
-        command, port, net = h.get("command"), h.get("port"), bool(h.get("net", True))
+        command, port, sites = h.get("command"), h.get("port"), self.sites(h)
         if not isinstance(command, str) or not command.strip(): raise ValueError("no command")
         if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535 or port in BLOCKED_PORTS:
             raise ValueError(f"port {port} is not allowed")
@@ -400,7 +419,7 @@ class Runner:
         if sum(len(s.servers) for s in self.spaces.values()) >= MAX_SERVERS:
             raise ValueError(f"at most {MAX_SERVERS} sandboxed servers at once")
         space.ensure()
-        sb = Sandbox(space, command, net=net, port=port, egress=self.egress)
+        sb = Sandbox(space, command, sites=sites, port=port)
         await sb.start()
         try:
             await sb.serve_on(port)
@@ -415,9 +434,9 @@ class Runner:
         if sb.up.is_set() and sb.proc.returncode is None:
             space.servers[port] = sb
             asyncio.ensure_future(self._reap(space, port, sb))
-            return {"up": True, "log": sb.out.text()[-1500:]}
+            return {"up": True, "log": sb.out.text()[-1500:], "blocked": sb.blocked()}
         await sb.close()
-        return {"up": False, "log": sb.out.text()[-1500:]}
+        return {"up": False, "log": sb.out.text()[-1500:], "blocked": sb.blocked()}
 
     async def _reap(self, space: Space, port: int, sb: Sandbox):
         await sb.proc.wait()
@@ -446,9 +465,7 @@ def tidy():
 
 
 async def serve(path: str, client_uid: int):
-    from egress import Egress
-    egress = Egress(local_ports_ok=lambda port: False)   # sandboxes reach public addresses only
-    runner = Runner(client_uid, egress)
+    runner = Runner(client_uid)
     if os.path.lexists(path):
         if not stat.S_ISSOCK(os.lstat(path).st_mode): raise SystemExit(f"{path} exists and is not a socket")
         os.unlink(path)

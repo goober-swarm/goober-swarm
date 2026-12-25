@@ -17,11 +17,11 @@ Work model (fully automatic orchestration)
 - Goobers can SEE their work: @SHOT renders pages in the VM's headless Chrome. The user sees the frames in the chat;
   every Goober gets a text layout report, and Goobers whose vision was verified also get the images attached.
 """
-import asyncio, contextvars, fnmatch, json, os, random, re, shutil, signal, socket, time, traceback
+import asyncio, contextvars, fnmatch, json, os, random, re, shlex, shutil, signal, socket, time, traceback
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Deque, Dict, List, Optional, Set, Tuple
+from typing import Deque, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import quote
 import browser, goober_tools, repo_memory, selfdev, spans, task_sandbox, verify, websearch
 import browser, marketing, task_sandbox, websearch
@@ -175,8 +175,10 @@ DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
                     "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
                     "paid": "last",             # paid Goobers: last (only when no free one fits) | equal | never
-                    "sandbox": False,           # run @RUN/@SERVE as goober-task in a sandbox (#33; fails closed)
+                    "sandbox": True,            # run @RUN/@SERVE as goober-task in a sandbox (#33, #349; fails closed)
+                    "run_sites": [],            # sites every sandboxed command may reach: "example.com", "*.example.com", "*"
                     "searxng_url": "http://127.0.0.1:8888",   # @WEB asks this SearXNG first, the VM's own (#97)
+                    "sandbox_ask": False,       # ask the person whether to turn the sandbox on (a swarm from before #349)
                     "tool_goobers": ["*"]}      # Goobers that get the swarm's tools as tool calls (MCP, #116)
 RUN_MODES = ("off", "ask", "all")
 PAID_MODES = ("last", "equal", "never")
@@ -316,8 +318,8 @@ def safe_readonly(cmd: str, repo) -> bool:
         opts = [a for a in args if a.startswith("-")]
         if prog == "git":
             if not args or args[0] not in GIT_SAFE: return False
-            if any(a.startswith(("-c", "--output", "--ext-diff", "--no-index", "--exec", "--upload", "--receive", "-o"))
-                   for a in args[1:]): return False
+            # options that write a file or start a program; git also takes them shortened (--outp)
+            if any(re.match(r"-[coO]|--(ou|op|ex[te]|no-i|up|rec)", a) for a in args[1:]): return False
             if args[0] == "branch":   # listing only: `git branch name`, -d, -m … change branches
                 flags = {x for x in args[1:] if x.startswith("-")}
                 if flags - {"-a", "-v", "-vv", "-r", "--all", "--list", "--show-current", "--contains", "--merged", "--no-merged"}:
@@ -341,7 +343,7 @@ def safe_readonly(cmd: str, repo) -> bool:
                                             for a in args):
             if hidden_under(repo, [a for a in args if not a.startswith("-")][1:] or ["."]): return False
         elif prog in ("sort", "tree"):
-            if any(a.startswith(("-o", "--output")) for a in args): return False
+            if any(re.match(r"-[a-zA-Z]*o|--o|--compress|--files0", a) for a in args): return False
     return True
 
 
@@ -633,7 +635,8 @@ class SwarmOrchestrator:
         self.settings = self._load_settings()
         # @WEB, shared so the whole swarm keeps one polite pace; the SearXNG URL saved in Settings survives a restart
         self.web = websearch.WebSearch(searxng_url=self.settings.get("searxng_url") or "")
-        self.sandbox = task_sandbox.Client()        # Settings → Sandbox: @RUN/@SERVE through the task runner (#33)
+        self.sandbox = task_sandbox.Client()        # Settings → Where commands run: the task runner (#33)
+        ws.gate_client = self.gate_client           # the commit gates run the repo's tests there too (#349)
         try:   # a copy-back that a crash interrupted is undone before anything else touches the repo
             for repo in task_sandbox.recover(ws.root): print(f"[sandbox] undid an interrupted copy-back in {repo}")
         except task_sandbox.SandboxError as e:
@@ -644,8 +647,14 @@ class SwarmOrchestrator:
     # ---------- settings & global on/off ----------
     @staticmethod
     def _load_settings() -> dict:
-        try: return {**DEFAULT_SETTINGS, **json.loads(STATE_FILE.read_text())}
+        try: saved = json.loads(STATE_FILE.read_text())
         except (OSError, ValueError): return dict(DEFAULT_SETTINGS)
+        # The sandbox was off by default before #349. A swarm from then keeps what it has until the person answers
+        # the question the web app shows (sandbox_ask); any answer is saved with sandbox_ask false.
+        if "sandbox_ask" not in saved:
+            saved["sandbox"] = bool(saved.get("sandbox", False))
+            saved["sandbox_ask"] = not saved["sandbox"]
+        return {**DEFAULT_SETTINGS, **saved}
 
     def _save_settings(self):
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -654,7 +663,8 @@ class SwarmOrchestrator:
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
                         run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
                         paid: Optional[str] = None, sandbox: Optional[bool] = None,
-                        searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None) -> dict:
+                        searxng_url: Optional[str] = None, tool_goobers: Optional[List[str]] = None,
+                        run_sites: Optional[List[str]] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -667,7 +677,12 @@ class SwarmOrchestrator:
         if paid is not None:
             if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
             self.settings["paid"] = paid
-        if sandbox is not None: self.settings["sandbox"] = bool(sandbox)
+        if run_sites is not None:
+            sites = {s: task_sandbox.clean_site(s) for s in run_sites if s.strip()}
+            if bad := [s for s, ok in sites.items() if not ok]:
+                raise ValueError(f"{bad[0]!r} is not a site: write a name like example.com or *.example.com")
+            self.settings["run_sites"] = sorted(set(sites.values()))
+        if sandbox is not None: self.settings["sandbox"], self.settings["sandbox_ask"] = bool(sandbox), False
         if searxng_url is not None:
             url = searxng_url.rstrip("/")
             if url and not url.startswith(("http://", "https://")):
@@ -677,6 +692,14 @@ class SwarmOrchestrator:
             self.settings["tool_goobers"] = sorted({n.strip().upper() for n in tool_goobers if n.strip()})   # "*": all
         self._save_settings()
         return self.settings
+
+    # ---------- the sandbox (#33, #349) ----------
+    def gate_client(self) -> Optional[task_sandbox.Client]:
+        """Where the commit gates run the repo's tests: the sandbox, or None (outside it) when the person turned it off."""
+        return self.sandbox if self.settings.get("sandbox") else None
+
+    def run_gate(self, repo: Path, sha: str) -> selfdev.GateResult:
+        return selfdev.run_gate(repo, sha, sandbox=self.gate_client())
 
     # ---------- @RUN permissions ----------
     def run_allowed(self, cmd: str) -> bool:
@@ -696,8 +719,11 @@ class SwarmOrchestrator:
         if not r: raise ValueError(f"Unknown or already decided run: {rid}")
         t = self.tasks.get(r["tid"])
         self._wait_end(r["tid"])
+        sites, cmd = r.get("sites", []), r.get("bare", r["cmd"])
         if decision == "always":
-            self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or r["cmd"]])
+            if sites: self.update_settings(run_sites=self.settings["run_sites"] + sites)
+            if self.settings["run_mode"] != "all" and not self.run_allowed(cmd):
+                self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or cmd])
         if decision in ("allow", "always"):
             self.log_msg("USER", r["agent"], "RUN", f"✓ allowed: {r['cmd']}", r["tid"])
             if r.get("clone"):
@@ -707,9 +733,9 @@ class SwarmOrchestrator:
                 res = await asyncio.to_thread(self.ws.open_pr, *r["pr"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
             elif r.get("port"):
-                res = await self._serve(r["tid"], r["agent"], r["cmd"], r["port"])
+                res = await self._serve(r["tid"], r["agent"], cmd, r["port"], sites)
             else:
-                res = await self._run(r["cmd"], r["tid"])
+                res = await self._run(cmd, r["tid"], sites)
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
                 self._note_run(r["tid"], r["sub"], r["cmd"], res, r["agent"])
         else:
@@ -721,17 +747,23 @@ class SwarmOrchestrator:
 
     async def _request_run(self, tid: str, agent: str, cmd: str, sub: str, port: int = 0) -> Optional[str]:
         """Apply the run mode (to @RUN, and to @SERVE with a port). Returns output now, or None when the user
-        has to approve first."""
+        has to approve first. In the sandbox, a site that isn't on the list asks in every run mode (#349)."""
         mode = self.settings["run_mode"]
+        try: sites, bare = task_sandbox.split_sites(cmd)
+        except ValueError as e: return f"[RUN ERROR] {e}"
+        if not bare.strip(): return "[RUN ERROR] no command"
+        if not self.settings.get("sandbox"): sites = []   # outside the sandbox every site is reachable anyway
+        new = task_sandbox.unknown_sites(sites, self.settings["run_sites"])
+        cmd = task_sandbox.with_sites(new, bare)          # what the person is asked, and what the log says
         try:
             check("RUN", {"cmd": cmd})   # audit log only (#55): never shown in the task, where "observational deny" read as a refusal
         except Exception:
             pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
-        if mode == "all" or self.run_allowed(cmd):
-            if port: return await self._serve(tid, agent, cmd, port)
-            res = await self._run(cmd, tid)
+        if not new and (mode == "all" or self.run_allowed(bare)):
+            if port: return await self._serve(tid, agent, cmd, port, sites)
+            res = await self._run(cmd, tid, sites)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
             self._note_run(tid, sub, cmd, res, agent)
             return res
@@ -740,7 +772,7 @@ class SwarmOrchestrator:
                 return "ALREADY_WAITING"
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
-                                  "port": port}
+                                  "port": port, "bare": bare, "sites": sites}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         self._wait_begin(tid)
         return None
@@ -2300,12 +2332,18 @@ class SwarmOrchestrator:
                          f"({t['stall_resumes']} automatic retries).", t["id"])
             await self.toggle_task(t["id"])
 
-    async def _run(self, cmd: str, tid: str = "") -> str:
+    async def _run(self, cmd: str, tid: str = "", sites: Iterable[str] = ()) -> str:
         """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env.
-        With Settings → Sandbox on, it runs as goober-task in a sandbox instead (task_sandbox; fails closed)."""
+        In the sandbox (the default) it runs as goober-task on a private copy, and reaches only the sites it was given
+        (task_sandbox; fails closed)."""
         if self.settings.get("sandbox"):
-            return await task_sandbox.run_command(self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd,
-                                                  RUN_TIMEOUT)
+            if args := self._git_reading(cmd):   # the sandbox has no .git: the orchestrator reads it, without a shell
+                code, text = await asyncio.to_thread(self.ws._git, args, None, RUN_TIMEOUT)
+                if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
+                return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
+            return await task_sandbox.run_command(
+                self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, RUN_TIMEOUT,
+                task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]))
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         try:
@@ -2324,6 +2362,11 @@ class SwarmOrchestrator:
         text = out.decode(errors="replace")
         if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
         return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
+
+    def _git_reading(self, cmd: str) -> List[str]:
+        """The arguments of a single git command that only reads (safe_readonly), else []."""
+        if re.search(r"[;&|]", cmd) or not re.match(r"\s*git\s", cmd) or not safe_readonly(cmd, self.ws.active_repo): return []
+        return ["--no-pager", "-c", "core.fsmonitor=false", *shlex.split(cmd)[1:]]
 
     # ---------- seeing & finding things: @SHOT @FETCH @SEARCH @DIFF @SERVE ----------
     def _shot_src(self, path) -> str:
@@ -2478,11 +2521,12 @@ class SwarmOrchestrator:
         return f"DIFF {path.strip() or '(repo)'}: {what}\n{BT3}diff\n{stat}\n{diff or '(no changes to tracked files)'}\n{BT3}" + \
             (f"\nNew, untracked files:\n{new}" if new.strip() else "")
 
-    async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
+    async def _serve(self, tid: str, agent: str, cmd: str, port: int, sites: Iterable[str] = ()) -> str:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
         self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
         if self.settings.get("sandbox"):
-            res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port)
+            res = await task_sandbox.serve_command(self.sandbox, self.ws.active_repo, tid, cmd, port,
+                                                   task_sandbox.sites_for(cmd, sites, self.settings["run_sites"]))
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res.splitlines()[0][:300], tid)
             return res
         live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]
@@ -2537,6 +2581,7 @@ class SwarmOrchestrator:
                 expected = (t or {}).get("repo") or ""
                 self._task_ws[wt] = WorkspaceManager(str(self.ws_main.root), repo=wt,
                                                        expected_repo=expected if "/" in expected else "")
+                self._task_ws[wt].gate_client = self.gate_client
             return self._task_ws[wt]
         root = (t or {}).get("root")
         if not root: return None

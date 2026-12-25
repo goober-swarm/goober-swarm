@@ -171,6 +171,9 @@ This inspection changes no runtime behavior. Until the sequence above is impleme
 
 ## Trust-boundary blocker: shared orchestrator/task Unix identity (verified 2026-12-09)
 
+> This describes 2026-12-09. Since #33 and #349 commands run as `goober-task` in the [command sandbox](command-sandbox.html) by
+> default; the baseline store below is still not connected to it.
+
 The baseline store's owner-only directory checks are **not currently a security boundary against task code** in this repository's deployed configuration:
 
 - `scripts/provision.sh` writes `ai-orchestrator.service` with `User=aiuser` and `HOME=/home/aiuser`.
