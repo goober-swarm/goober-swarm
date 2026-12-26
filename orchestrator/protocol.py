@@ -328,11 +328,23 @@ DROP_OUTPUT_RE = re.compile(r"(?<!\S)(?:2>\s*&1|[12&]?>\s*/dev/null)(?=\s|[;|&]|
 PLAIN_VAR_RE = re.compile(r"\$(?:(?:HOME|PWD|USER)(?!\w)|\?)")
 
 
+# a quoted text on one line with nothing in it that the shell expands; the last choice is a quote that isn't one of those
+QUOTED_RE = re.compile(r"""\\.|'[^'\n]*'|"(?:[^"\\$`\n]|\\[^\n$`])*"|["']""")
+
+
+def _plain_quotes(cmd: str) -> str:
+    """`grep "a\\|b"`: what looks like shell syntax inside quotes is only text. Unchanged when a quote is unclear:
+    in "'$(x)'" the inner quotes don't stop the shell."""
+    found = QUOTED_RE.findall(cmd)
+    if any(q[0] == "\\" or q in ("'", '"') for q in found): return cmd
+    return QUOTED_RE.sub(lambda m: m[0][0] + re.sub(r"\\.|[|;&<>(){}\\`$]", "_", m[0][1:-1]) + m[0][-1], cmd)
+
+
 def safe_readonly(cmd: str, repo, sandboxed: bool = False) -> bool:
     """`sandboxed`: it will run in the task sandbox, which has only a copy of the repo without .env and keys, no network and a
     read-only system. There it may look anywhere: outside the repo is nothing of the person's."""
     import shlex
-    if sandboxed: cmd = PLAIN_VAR_RE.sub("VAR", DROP_OUTPUT_RE.sub(" ", cmd)).strip().replace("\n", ";")
+    if sandboxed: cmd = _plain_quotes(PLAIN_VAR_RE.sub("VAR", DROP_OUTPUT_RE.sub(" ", cmd))).strip().replace("\n", ";")
     if not cmd.strip() or re.search(r"[`$<>(){}\n\\]|\bsudo\b|(?<!&)&(?!&)", cmd): return False   # (one &: "ls & rm x" is two commands)
     for seg in re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd.strip()):
         try: toks = shlex.split(seg)
@@ -996,6 +1008,10 @@ class SwarmOrchestrator:
     async def _clone(self, tid: str, url: str, branch: str) -> str:
         res = await asyncio.to_thread(self.ws.clone_repo, url, branch)
         if not res.startswith("[GIT ERROR]") and selfdev.SELF_REPO.lower() not in url.lower(): self._taint(tid, webguard.CLONE)
+        t = self.tasks.get(tid)
+        if t and not res.startswith("[GIT ERROR]") and self._task_ws.get(t.get("worktree") or "") is self.ws:
+            t["cloned"] = self.ws.active_repo.name   # it works there from now on, also after a restart
+            self._save(t)
         return res
 
     async def _git_write(self, task: Optional[dict], tid: str, action: str, arg: str) -> str:
@@ -3100,6 +3116,8 @@ class SwarmOrchestrator:
                 self._task_ws[wt] = WorkspaceManager(str(self.ws_main.root), repo=wt,
                                                        expected_repo=expected if "/" in expected else "")
                 self._task_ws[wt].gate_client = self.gate_client
+                if (name := t.get("cloned")) and "/" not in expected and (self.ws_main.root / name / ".git").is_dir():
+                    self._task_ws[wt].active_repo = self.ws_main.root / name   # the repo it cloned before the restart
             return self._task_ws[wt]
         root = (t or {}).get("root")
         if not root: return None
