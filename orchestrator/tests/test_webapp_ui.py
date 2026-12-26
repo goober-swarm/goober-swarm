@@ -59,6 +59,10 @@ class WebAppUIContract(unittest.TestCase):
         taken = re.search(r"req\.decision not in \(([^)]*)\)", api)[1]
         self.assertEqual(set(re.findall(r'"(\w+)"', taken)), offered)
 
+    def test_allow_all_is_about_the_task_not_a_command_named_all(self):
+        body = self.script.split("async function runCommand(t)", 1)[1]
+        self.assertLess(body.index("(all|everything)$/i.test(t)) return need() && allowTask(task.id)"), body.index("setSetting('run_allow'"))
+
     def test_paired_devices(self):
         # #289: the notice is a button shown with `hidden`, and Settings has everything the owner needs.
         self.assertRegex(self.html, r'<button class="badge" id="devnote" hidden')

@@ -125,7 +125,8 @@ instructions, but a model can fall for it anyway. So the swarm remembers what a 
 | Text files attached to the task, by you or an MCP client | |
 
 This also holds with *Allow everything*. The question says what the task read. Answer it with **Allow once**, **Allow everything in this
-task** or **Deny**. Allow a step only if it fits what you asked for.
+task** or **Deny**. *Everything in this task* also answers the questions that wait, and lasts until the task ends. A site that isn't
+on your list still asks. Read-only commands in the sandbox never ask. Allow a step only if it fits what you asked for.
 
 Settings → *After reading a stranger's text* turns this off. Then a web page can steer what a Goober runs and publishes with
 nobody looking. A swarm from before this isn't changed by the update: the web app asks once.

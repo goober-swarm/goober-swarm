@@ -160,7 +160,8 @@ In *Ask me*, **read-only commands never ask**: `git status/log/diff/show/branch/
 `find` (without `-exec`/`-delete`), `cat`/`head`/`tail`/`nl`, `sed -n '10,40p'`, `sort`, `uniq`, `diff`, `jq`, and
 syntax checks (`python3 -m py_compile`, `node --check`), chained with `&&`, `;` or `|`. They only count if every path stays
 in the repo, nothing is redirected or substituted, and nothing reaches the swarm's hidden files (`.env`, the database,
-`.goober/`). Anything else (installing, running tests or code, the network, writing) still asks.
+`.goober/`). In the [sandbox](#sandbox) they may look outside the repo and throw output away (`2>/dev/null`), since nothing of yours is there.
+Anything else (installing, running tests or code, the network, writing) still asks.
 
 ## Policy system {#policy}
 
