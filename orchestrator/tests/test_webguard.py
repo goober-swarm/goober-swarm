@@ -177,6 +177,20 @@ class AsksAfterReading(Case):
         await self.turn("@RUN:touch four")
         self.assertFalse((self.h.repo / "four").exists())
 
+    async def test_a_cloned_repo_stays_the_tasks_repo_over_a_restart(self):
+        root = self.sw.ws_main.root
+        wt, clone = root / "goober-tasks" / self.tid, root / "their-repo"
+        for d in (wt, clone): d.mkdir(parents=True); subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+        self.t["worktree"] = str(wt)
+        token = P.TASK_WS.set(self.sw.task_ws(self.t))
+        try:
+            with mock.patch.object(git_fs.WorkspaceManager, "_git", lambda *a, **k: (0, "")):
+                self.assertIn("switched to it", await self.sw._clone(self.tid, "https://github.com/x/their-repo.git", ""))
+        finally: P.TASK_WS.reset(token)
+        self.sw._task_ws.clear()   # the restart
+        self.assertEqual(self.sw.task_ws(self.h.db.load_tasks()[self.tid]).active_repo, clone)
+        self.assertEqual(self.sw.ws_main.active_repo, self.h.repo)
+
     async def test_a_goober_can_not_allow_the_task_itself(self):
         self.sw._taint(self.tid, W.PAGES)
         await self.turn("/allow all\n@RUN:touch pwned")

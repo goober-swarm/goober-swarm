@@ -170,12 +170,15 @@ class ReadOnlyCommands(unittest.TestCase):
 
     def test_in_the_sandbox_reading_may_look_anywhere(self):
         for c in ["ls /workspace /home /tmp 2>&1", "find /home -name \"x\" -type d 2>&1 | head -20", "ls /tmp 2>&1 | head -10; echo \"===\"; pwd",
-                  "pwd && ls -la && whoami && git --version", "ls /home/aiuser/ 2>/dev/null; echo $HOME", "cd /tmp\nls ..", "ls x 2>&1; echo $?"]:
+                  "pwd && ls -la && whoami && git --version", "ls /home/aiuser/ 2>/dev/null; echo $HOME", "cd /tmp\nls ..", "ls x 2>&1; echo $?",
+                  'grep -n "KEEP\\|delay\\|1.0" /workspace/a.py | head -30', "grep -E '(a|b);$' a.py", 'echo "a (b) & c"', "sed -n '/a;/p' a.py"]:
             self.assertTrue(P.safe_readonly(c, self.repo, True), c)
             self.assertFalse(P.safe_readonly(c, self.repo), c)
         for c in ["ls > a.py", "ls 2> a.py", "ls 2>&1 > a.py", "echo x >/dev/null/../a", "ls & touch x", "ls 2>&1 & touch x", "cat $(id)", "echo $HOMEX", "ls\ntouch x",
                   "find / -delete", "find / -exec rm {} ;", "python3 /tmp/x.py", "sort -o a.py b", "curl -sI http://x", "git clone x",
-                  "cat .env", "bash -c ls", "ls; make", "git --version; rm x", "cd x && npm test", "ls >/dev/nullx", "uniq a b"]:
+                  "cat .env", "bash -c ls", "ls; make", "git --version; rm x", "cd x && npm test", "ls >/dev/nullx", "uniq a b",
+                  "cat \"'$(touch x)'\"", "cat \"'`touch x`'\"", 'echo "a" ; touch "b"', "echo \\' ; touch x '", "echo 'a'; touch 'b'", "ls # '\ntouch x '",
+                  'echo "\\\\" ; touch x', "sed -n '1p;w x' a.py", "cat '.env'", 'echo "a|b" > x', "find / '-exec' rm x"]:
             self.assertFalse(P.safe_readonly(c, self.repo, True), c)
 
 
