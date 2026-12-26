@@ -2263,11 +2263,15 @@ class SwarmOrchestrator:
                 + "".join(f"  {task_context.PREFIX}{n}\n" for n in names))
 
     def _read_context(self, task: Optional[dict], path: str, lo: int, hi: int) -> Optional[str]:
-        """An attached file, or None when `path` isn't one. The bare name works too, unless the repo has such a file."""
+        """An attached file, or None when `path` isn't one. The bare name works too, also behind a folder a Goober guessed
+        (it looked for dr_mirror.py in its checkout), unless the repo has such a file."""
         if not (names := (task or {}).get("context_files")): return None
         p = path.strip().strip("`'\"").removeprefix("./")
         if p.rstrip("/") == task_context.PREFIX.rstrip("/"): return "\n".join(names)
         name = p.removeprefix(task_context.PREFIX)
+        if name == p and p not in names and p.rsplit("/", 1)[-1] in names and self.ws.read_file(p).startswith("[FS ERROR] Not found"):
+            p = name = p.rsplit("/", 1)[-1]
+            if not self.ws.read_file(p).startswith("[FS ERROR]"): return None   # the repo's own file: say "not found" as before
         if name == p and (p not in names or not self.ws.read_file(p).startswith("[FS ERROR]")): return None
         if name not in names: return f"[FS ERROR] No such attached file: {name}. There are: {', '.join(names)}"
         try: rows = task_context.lines(self.ws_main.root, task["id"], name)
