@@ -1908,7 +1908,8 @@ class SwarmOrchestrator:
             self._save(t)
 
     def _new_task(self, goal: str, lead: str, kind: str = "work", **extra) -> dict:
-        tid = f"task-{int(time.time() * 1000)}"
+        n = int(time.time() * 1000)
+        while (tid := f"task-{n}") in self.tasks: n += 1   # two tasks in one millisecond: the second took the first one's place
         if kind in ("work", "demo") and extra.get("mode") not in MODES: extra["mode"] = choose_mode(goal)
         t = {"id": tid, "goal": goal, "lead": lead, "status": "RUNNING", "steps": 0, "result": "", "created_at": time.time(),
              "opened_at": time.time(), "opened_steps": 0, "leads": [lead] if lead else [],
