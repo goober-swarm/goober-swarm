@@ -258,7 +258,7 @@ class Tools(unittest.TestCase):
         tree = ast.parse((Path(P.__file__).parent / "main.py").read_text())
         tools = {f.name: [a.arg for a in f.args.args] for f in tree.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                  and any(ast.unparse(d) == "mcp.tool()" for d in f.decorator_list)}
-        self.assertEqual(tools["submit_task"], ["goal", "lead_agent", "output_format", "context_files"])
+        self.assertEqual(tools["submit_task"], ["goal", "lead_agent", "output_format", "context_files", "deny_all"])
         self.assertEqual(tools["get_task"], ["task_id"])
         self.assertEqual(tools["cancel_task"], ["task_id"])
 
