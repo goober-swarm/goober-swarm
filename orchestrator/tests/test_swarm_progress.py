@@ -87,6 +87,21 @@ class LeadRunReadsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(h.swarm._lead_run_reads(t, "BLOOP", "cat a.py | tail -5"), ["a.py"])
 
 
+class LeadReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_paths_that_do_not_exist_cost_nothing_and_a_full_path_is_the_same_file(self):
+        async with Harness() as h:
+            t, repo = h.swarm.tasks[h.task()], h.ws.active_repo
+            for i in range(P.LEAD_READ_BUDGET + 2): self.assertTrue(h.swarm._lead_may_read(t, "BLOOP", f"nope{i}.py"))
+            self.assertEqual(t.get("lead_reads", []), [])
+            for i in range(P.LEAD_READ_BUDGET + 1): (repo / f"r{i}.py").write_text(f"file {i}")
+            may = [h.swarm._lead_may_read(t, "BLOOP", f"r{i}.py") for i in range(P.LEAD_READ_BUDGET + 1)]
+            self.assertEqual(may, [True] * P.LEAD_READ_BUDGET + [False])
+            self.assertTrue(h.swarm._lead_may_read(t, "BLOOP", f"{repo}/r0.py"))
+            self.assertEqual(h.ws.read_file(f"{repo}/r0.py"), "file 0")
+            self.assertIn("Not found", h.ws.read_file("/etc/passwd"))
+            self.assertIn("Blocked", h.ws.read_file(f"{repo}/../../x"))
+
+
 class ToolClaimTests(unittest.IsolatedAsyncioTestCase):
     def test_claims_from_the_logs_are_recognised(self):
         for text in ("The UCP `@READ` tools aren’t available in this session, so I can’t read the files.",

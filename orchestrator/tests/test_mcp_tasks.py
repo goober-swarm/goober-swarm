@@ -90,6 +90,12 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.sw._read_context(self.sw.tasks[tid], "a.py", 0, 0))
         self.assertIn("attached", self.sw._read_context(self.sw.tasks[tid], "task-context/a.py", 0, 0))
 
+    async def test_an_attached_file_is_found_behind_a_guessed_folder(self):
+        tid = await self.submit(context_files={"mine.py": "attached", "a.py": "attached"})
+        t, repo = self.sw.tasks[tid], self.h.ws.active_repo
+        for p in (f"{repo}/mine.py", "src/mine.py", "mine.py"): self.assertIn("attached", self.sw._read_context(t, p, 0, 0), p)
+        for p in (f"{repo}/a.py", "src/a.py", "src/other.py"): self.assertIsNone(self.sw._read_context(t, p, 0, 0), p)
+
     async def test_all_of_one_very_long_line_can_be_read(self):
         tid = await self.submit(context_files={"big.json": "x" * 60000 + "END"})
         t = self.sw.tasks[tid]

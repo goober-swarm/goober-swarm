@@ -1409,9 +1409,13 @@ class SwarmOrchestrator:
         return f"[FS OK] Edited {path} ({len(hunks)} change{'s' if len(hunks) > 1 else ''})" if res.startswith("[FS OK]") else res
 
     def _lead_may_read(self, task: dict, lead: str, path: str) -> bool:
-        """Lead read budget: files the task changed, and files already read, are free; new ones count. Unlimited when
-        nobody else could take a reading part."""
-        path = split_range(path)[0].strip().lstrip("./")
+        """Lead read budget: files the task changed, and files already read, are free; new ones count, and a path that
+        doesn't exist isn't a file read. Unlimited when nobody else could take a reading part."""
+        path = split_range(path)[0].strip()
+        try:
+            if not self.ws._safe_path(path).exists(): return True   # (the read itself says so)
+        except (OSError, ValueError): return True
+        path = path.removeprefix(f"{self.ws.active_repo}/").lstrip("./")
         read = task.setdefault("lead_reads", [])
         if path in read or path in task.get("files", []): return True
         if len(read) >= LEAD_READ_BUDGET and self._candidates("", exclude=(lead,), n=1): return False
@@ -2259,11 +2263,15 @@ class SwarmOrchestrator:
                 + "".join(f"  {task_context.PREFIX}{n}\n" for n in names))
 
     def _read_context(self, task: Optional[dict], path: str, lo: int, hi: int) -> Optional[str]:
-        """An attached file, or None when `path` isn't one. The bare name works too, unless the repo has such a file."""
+        """An attached file, or None when `path` isn't one. The bare name works too, also behind a folder a Goober guessed
+        (it looked for dr_mirror.py in its checkout), unless the repo has such a file."""
         if not (names := (task or {}).get("context_files")): return None
         p = path.strip().strip("`'\"").removeprefix("./")
         if p.rstrip("/") == task_context.PREFIX.rstrip("/"): return "\n".join(names)
         name = p.removeprefix(task_context.PREFIX)
+        if name == p and p not in names and p.rsplit("/", 1)[-1] in names and self.ws.read_file(p).startswith("[FS ERROR] Not found"):
+            p = name = p.rsplit("/", 1)[-1]
+            if not self.ws.read_file(p).startswith("[FS ERROR]"): return None   # the repo's own file: say "not found" as before
         if name == p and (p not in names or not self.ws.read_file(p).startswith("[FS ERROR]")): return None
         if name not in names: return f"[FS ERROR] No such attached file: {name}. There are: {', '.join(names)}"
         try: rows = task_context.lines(self.ws_main.root, task["id"], name)
