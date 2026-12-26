@@ -280,8 +280,8 @@ def apply_changes(ws_root, repo, baseline: Dict[str, str], writes: Dict[str, tup
 
 
 # ---------- the operations ----------
-async def _prepare(client: Client, tid: str, repo: Path):
-    key = space_key(tid, repo)
+async def _prepare(client: Client, tid: str, repo: Path, key: str = ""):
+    key = key or space_key(tid, repo)
     paths = await asyncio.to_thread(list_files, repo)
     root = T.open_root(repo)
     try:

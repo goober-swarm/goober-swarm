@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import quote, urlsplit
-import browser, egress, goober_tools, judge, network, repo_memory, selfdev, sites, spans, task_context, task_sandbox, verify, webguard, websearch
+import browser, egress, goober_tools, jobs, judge, network, repo_memory, selfdev, sites, spans, task_context, task_sandbox, verify, webguard, websearch
 import browser, marketing, task_sandbox, websearch
 from agents import AgentManager
 from db import SwarmDB
@@ -61,7 +61,7 @@ OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.
                           r"\bdenied (?:shell|terminal|file|write) access", re.I)
 # The colon is optional on a bare tag: the help text itself shows "@WAIT", and a lead that answered "@WAIT" was told it
 # used no tags, then replaced as lead after two nudges (tasks for issues #47, #51, #55 changed lead every wait).
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|JOB|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|NOTE|TOOLS|DONE|BLOCKED)"
                     r"(?::[ \t]*|[ \t]*$)(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
@@ -268,6 +268,7 @@ TAG_LINES = [
             "                        You get a layout report (+ the images if you can see them); the user sees them.\n"
             "                        Use it to check and iterate on anything visual."),
     ("all", "  @SHOW:path|caption    show an image, GIF, video or sound you made (e.g. with ffmpeg/ImageMagick) to the user"),
+    ("all", "  @JOB:start command     run something longer than 3 minutes in the background (also: @JOB:status, @JOB:stop j1)"),
     ("all", "  @SERVE:command|PORT   start a dev server in the background (for @SHOT); stops when the task ends"),
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown.\n"
             "                        @FETCH:url question = another Goober reads it and answers that: shorter, and\n"
@@ -664,6 +665,7 @@ class SwarmOrchestrator:
                 self._resume.append(t["id"])   # (restart_resume: a second restart came before the first one resumed it)
                 if t["status"] == "RUNNING": t["lead_was_busy"] = t["lead"] in (t.get("active") or [])
                 if t["status"] == "RUNNING": t["paused_at"] = time.time()
+                t.pop("job_wait", None)
                 if (since := t.pop("waiting_since", None)) is not None:   # its approvals were in memory: gone now
                     self._credit_wait(t, since, t.get("paused_at") or time.time())
                     if t.get("asking"): t["waiting_since"] = time.time()
@@ -689,6 +691,7 @@ class SwarmOrchestrator:
         self._repeats: Dict[Tuple[str, str], Tuple[frozenset, int]] = {}   # (task, Goober) -> (last commands, times in a row)
         self._bg: Optional[asyncio.Task] = None
         self._loose: Dict[str, dict] = {}           # what direct messages (outside a task) read: _record
+        self._job_lock = asyncio.Lock()
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
         # @WEB, shared so the whole swarm keeps one polite pace; the SearXNG URL saved in Settings survives a restart
@@ -891,7 +894,7 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", agent, "RUN", f"✗ refused, this task allows nothing: {cmd}", tid)
             return False, self._no(cmd, DENY_ALL)
         for r in self.pending_runs.values():
-            if r.get("tid") == tid and r.get("cmd") == cmd and r.get("port", 0) == what.get("port", 0):
+            if r.get("tid") == tid and r.get("cmd") == cmd and r.get("port", 0) == what.get("port", 0) and bool(r.get("job")) == bool(what.get("job")):
                 return False, "ALREADY_WAITING"
         left = (rec or {}).get("unanswered") or []
         if cmd in left or len(left) >= UNANSWERED_MAX:
@@ -1067,6 +1070,8 @@ class SwarmOrchestrator:
                 self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
             elif r.get("port"):
                 res = await self._serve(r["tid"], r["agent"], cmd, r["port"], sites)
+            elif r.get("job"):
+                res = await self._start_job(r["tid"], r["agent"], cmd, sites, r["sub"])
             else:
                 res = await self._run(cmd, r["tid"], sites, r["agent"])
                 if webguard.reads_net(cmd, sites): self._taint(r["tid"], webguard.COMMAND)
@@ -1085,8 +1090,8 @@ class SwarmOrchestrator:
             await self._post(Msg(r["tid"], "ORCHESTRATOR", r["agent"], t["goal"], self._fit([res]), r["sub"]))
         return decision
 
-    async def _request_run(self, tid: str, agent: str, cmd: str, sub: str, port: int = 0) -> Optional[str]:
-        """Apply the run mode (to @RUN, and to @SERVE with a port). Returns output now, or None when the user
+    async def _request_run(self, tid: str, agent: str, cmd: str, sub: str, port: int = 0, job: bool = False) -> Optional[str]:
+        """Apply the run mode (to @RUN, to @JOB, and to @SERVE with a port). Returns output now, or None when the user
         has to approve first. In the sandbox, a site that isn't on the list asks in every run mode (#349)."""
         mode = self.settings["run_mode"]
         try: sites, bare = task_sandbox.split_sites(cmd)
@@ -1102,13 +1107,15 @@ class SwarmOrchestrator:
             pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
+        if job and not self.settings.get("sandbox"): return "[JOB ERROR] Jobs need the command sandbox, which the user has switched off."
         go, res = not new and (self.run_allowed(bare) or self._may_act(tid)), None
         if not go:
             self.net.forget(new)
-            go, res = await self._gate(tid, agent, cmd, sub, "start a server for this task" if port else "run a command in the project",
-                                       text=bare, port=port, bare=bare, sites=sites)
+            go, res = await self._gate(tid, agent, cmd, sub, "start a server for this task" if port else "run a command in the background for up to 24 hours" if job
+                                       else "run a command in the project", text=bare, port=port, bare=bare, sites=sites, **({"job": True} if job else {}))
         if go:
             if port: return await self._serve(tid, agent, cmd, port, sites)
+            if job: return await self._start_job(tid, agent, bare, sites, sub)
             res = await self._run(cmd, tid, sites, agent)
             if webguard.reads_net(cmd, sites): self._taint(tid, webguard.COMMAND)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
@@ -1858,6 +1865,7 @@ class SwarmOrchestrator:
         if self._bg is None or self._bg.done():
             self._bg = asyncio.create_task(self._background())
             self._asks = asyncio.create_task(self._questions())
+            self._jobs = asyncio.create_task(self._watch_jobs())
         resume, self._resume = self._resume, []
         if resume: asyncio.create_task(self._resume_after_restart(resume))
 
@@ -2247,7 +2255,7 @@ class SwarmOrchestrator:
     def _wait_end(self, tid: str):
         t = self.tasks.get(tid)
         if t is None or t.get("waiting_since") is None: return
-        if t.get("asking") or any(r.get("tid") == tid for r in self.pending_runs.values()): return
+        if t.get("asking") or t.get("job_wait") or any(r.get("tid") == tid for r in self.pending_runs.values()): return
         since, now = t.pop("waiting_since"), time.time()
         self._credit_wait(t, since, min(now, t.get("paused_at") or now))   # a pause credits its own time on resume
         self._save(t)
@@ -3052,6 +3060,87 @@ class SwarmOrchestrator:
         return f"DIFF {path.strip() or '(repo)'}: {what}\n{BT3}diff\n{stat}\n{diff or '(no changes to tracked files)'}\n{BT3}" + \
             (f"\nNew, untracked files:\n{new}" if new.strip() else "")
 
+    # ---------- long-running jobs (jobs.py) ----------
+    async def _start_job(self, tid: str, agent: str, cmd: str, sites: Iterable[str], sub: str) -> str:
+        t = self.tasks.get(tid)
+        if t is None or t["status"] not in ("RUNNING", "PAUSED"): return "[JOB ERROR] Jobs work inside a task."
+        self._policy_observe(agent, tid, "RUN", {"cmd": cmd[:200]})
+        async with self._job_lock:
+            if len(jobs.running(t)) >= jobs.MAX_PER_TASK: return f"[JOB ERROR] At most {jobs.MAX_PER_TASK} jobs at once in a task: wait for one, or stop it."
+            if sum(len(jobs.running(x)) for x in self.tasks.values()) >= jobs.MAX_ALL: return f"[JOB ERROR] At most {jobs.MAX_ALL} jobs at once in the swarm: try again later."
+            jid, allowed = f"j{len(t.get('jobs') or []) + 1}", task_sandbox.sites_for(cmd, sites, self.net.command_sites())
+            try: job = await jobs.start(self.sandbox, self.ws.root, self.ws.active_repo, tid, jid, cmd, allowed, egress.tag(tid, agent, "run"))
+            except task_sandbox.SandboxError as e: return f"[JOB ERROR] It did not start: {e}"
+            job.update(agent=agent, sub=sub)
+            if t["status"] not in ("RUNNING", "PAUSED"):   # cancelled meanwhile
+                await jobs.drop(self.sandbox, job)
+                return "[JOB ERROR] The task has ended."
+            t.setdefault("jobs", []).append(job)
+        if webguard.reads_net(cmd, sites): self._taint(tid, webguard.COMMAND)
+        self._save(t)
+        self.log_msg(agent, "ORCHESTRATOR", "RUN", f"▶ job {jid} started: {cmd[:300]}", tid)
+        return (f"JOB {jid} STARTED: {cmd[:300]}\nIt runs in the background, for at most {jobs.MAX_HOURS} hours. You get a message when it ends: do other work "
+                "until then, or call goober_wait and end your turn. Don't start it again and don't keep asking for its status.")
+
+    def _job(self, tid: str, jid: str) -> dict:
+        j = next((j for j in (self.tasks.get(tid) or {}).get("jobs") or [] if j["id"] == jid), None)
+        if j is None: raise ValueError(f"There is no job {jid or '(no id)'} in this task")
+        return j
+
+    async def stop_job(self, tid: str, jid: str, by: str) -> str:
+        j = self._job(tid, jid)
+        if j["state"] != "running": raise ValueError(f"Job {jid} has already ended")
+        if s := await jobs.look(j): j["tail"] = s["tail"]
+        return await self._end_job(self.tasks[tid], j, "stopped", tell=by == "USER", by=by)
+
+    async def _end_job(self, t: dict, j: dict, state: str, tell: bool = True, by: str = "ORCHESTRATOR") -> str:
+        """It ended: bring its files back, and tell the Goober that waits for it."""
+        if j["state"] != "running": return ""
+        j["state"], j["ended"] = state, time.time()
+        self._save(t)
+        note = await jobs.finish(self.sandbox, j)
+        await jobs.drop(self.sandbox, j)
+        res = jobs.describe(j) + note + ("\nThe user stopped it: don't start it again unless they ask." if by == "USER" else "")
+        self.log_msg(by, j["agent"], "RUN", f"■ {res[:1500]}", t["id"])
+        self._note_run(t["id"], j["sub"], j["command"], f"RUN {j['command']} -> exit {j['exit'] if state == 'done' else state}", j["agent"])
+        if tell and t["status"] in ("RUNNING", "PAUSED"):
+            part = self._sub(t, j["sub"]) if j["sub"] else None
+            mine = part and part["status"] in OPEN
+            await self._post(Msg(t["id"], "ORCHESTRATOR", (part.get("to") or t["lead"]) if mine else t["lead"], t["goal"],
+                                 self._fit([res]), j["sub"] if mine else ""))
+        return res
+
+    async def _watch_jobs(self):
+        while True:
+            for t in list(self.tasks.values()):
+                for j in jobs.running(t):
+                    try: await self._look_at_job(t, j)
+                    except Exception: traceback.print_exc()
+            await asyncio.sleep(jobs.EVERY)
+
+    async def _look_at_job(self, t: dict, j: dict):
+        s = await jobs.look(j)
+        if j["state"] != "running": return
+        if s is None:
+            j["missed"] = j.get("missed", 0) + 1
+            if j["missed"] >= jobs.LOST_AFTER: await self._end_job(t, j, "lost")
+            return
+        j["missed"], j["tail"], j["exit"], j["why"] = 0, s["tail"], s["exit"], s["why"]
+        if not s["running"]: await self._end_job(t, j, "done")
+
+    async def _job_command(self, ctx: "TurnCtx", arg: str) -> Optional[str]:
+        """@JOB / goober_job: start COMMAND | status | stop ID."""
+        action, _, rest = arg.strip().partition(" ")
+        tid, action, rest = ctx.m.tid, action.lower(), rest.strip()
+        if action == "start" and rest: return await self._request_run(tid, ctx.m.target, rest, ctx.m.sub, job=True)
+        try:
+            if action == "stop": return await self.stop_job(tid, rest, by=ctx.m.target)
+            if action == "status":
+                for j in jobs.running(ctx.task): await self._look_at_job(ctx.task, j)
+                return "\n\n".join(jobs.describe(j) for j in (ctx.task or {}).get("jobs") or []) or "[JOB] This task has no jobs."
+        except ValueError as e: return f"[JOB ERROR] {e}"
+        return "[JOB ERROR] Use start COMMAND, status, or stop ID."
+
     async def _serve(self, tid: str, agent: str, cmd: str, port: int, sites: Iterable[str] = ()) -> str:
         """@SERVE: a background dev server for this task; it is stopped when the task ends."""
         self._policy_observe(agent, tid, "SERVE", {"cmd": cmd[:200], "port": port})
@@ -3099,6 +3188,11 @@ class SwarmOrchestrator:
             except ProcessLookupError: pass
 
     def _stop_servers(self, tid: str):
+        for j in jobs.running(self.tasks.get(tid)):   # (after a restart nobody else knows of its space)
+            j["state"], j["ended"] = "stopped", time.time()
+            try: asyncio.get_running_loop().create_task(jobs.drop(self.sandbox, j))
+            except RuntimeError: pass
+            self._save(self.tasks[tid])
         for x in self.servers.pop(tid, []): self._stop_server(x["proc"])
         if tid in task_sandbox.SPACES:   # sandboxed servers and private copies go with the task
             try: asyncio.get_running_loop().create_task(task_sandbox.end_task(self.sandbox, tid))
@@ -3224,6 +3318,10 @@ class SwarmOrchestrator:
                 return
             res = await self._request_run(tid, target, arg, m.sub)
             if res is None: ctx.waiting = True   # output is sent once the user decides
+            else: fb.append(res)
+        elif cmd == "JOB":
+            res = await self._job_command(ctx, arg)
+            if res is None: ctx.waiting = True
             else: fb.append(res)
         elif cmd == "SHOT":
             text, frames = await self._shot(tid, target, arg)
@@ -3440,6 +3538,7 @@ class SwarmOrchestrator:
                 fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
                           "The results are above: use them, finish what's left, then report with @DONE.")
                 return
+            if self._wait_for_jobs(ctx): return   # it isn't done before its job is
             ctx.done = True
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "DONE", arg, tid)
@@ -3467,6 +3566,7 @@ class SwarmOrchestrator:
                     self._finish(tid, "DONE", arg)
             else:
                 self.log_msg(target, sender, "DONE", arg, tid)
+        elif cmd in ("WAIT", "BLOCKED") and self._wait_for_jobs(ctx): return
         elif cmd == "WAIT" or (cmd == "BLOCKED" and task and is_lead and not is_helper and self._open_subs(task)
                                and not [c for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "WAIT")]):
             # a lead waiting for its parts isn't blocked (FIZZ ended task 7 with "@BLOCKED waiting for s1, s3, s5")
@@ -3496,6 +3596,17 @@ class SwarmOrchestrator:
                 self.log_msg(target, sender, "BLOCKED", arg, tid)
                 if is_lead and not ctx.routed: self._finish(tid, "BLOCKED", arg)
 
+    def _wait_for_jobs(self, ctx: "TurnCtx") -> bool:
+        """This Goober has nothing to do until a job of its own ends: that wakes it. The task's clock stands still meanwhile."""
+        m, t = ctx.m, ctx.task
+        own = [j for j in jobs.running(t) if j["sub"] == m.sub or not (m.sub or self._sub(t, j["sub"]))]
+        if not own: return False
+        ctx.waiting = True
+        t["job_wait"] = m.target
+        self._wait_begin(m.tid)
+        self.log_msg(m.target, "ORCHESTRATOR", "SYSTEM", f"⏳ {m.target} waits for job {', '.join(j['id'] for j in own)}", m.tid)
+        return True
+
     async def _handle(self, m: Msg):
         token = TASK_WS.set(self.task_ws(self.tasks.get(m.tid)))
         try: return await self._handle_msg(m)
@@ -3520,10 +3631,15 @@ class SwarmOrchestrator:
             if task: return await self._report(task, target, m.sub, "BLOCKED", f"{target} unavailable, nobody else free")
             return self.log_msg("ORCHESTRATOR", sender, "BLOCKED", f"{target} unavailable")
 
+        if task and task.get("job_wait") == target:
+            task.pop("job_wait")
+            self._wait_end(tid)
         self._mark(task, target, True)
         self._set_sub(task, m.sub, "running", to=target)
         t0 = time.time()
         prompt = self.build_prompt(m, task)
+        if live := jobs.running(task):
+            prompt += "\nJOBS RUNNING in the background (don't start them again): " + "; ".join(f"{j['id']} for {jobs.age(j)}: {j['command'][:150]}" for j in live) + "\n"
         if m.images and not self.sees(target):
             prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
         is_lead = bool(task) and task["lead"] == target and not (m.sub and self._sub(task, m.sub))
@@ -3618,7 +3734,8 @@ class SwarmOrchestrator:
                 await self.run_tool(ctx, "cmd", cmd, arg)
             if ctx.log and not (ctx.fb or ctx.deferred):
                 ctx.fb.append("[TURN] Your turn ended. Carry on with the goal, and call goober_done when it is complete "
-                              "(or goober_blocked with why).")
+                              "(or goober_blocked with why)."
+                              + (" If only a job is left, call goober_wait." if jobs.running(task) else ""))
             elif not ctx.log and (CMD_RE.search(reply) or WRITE_RE.search(reply) or find_edits(reply)):
                 # MCP is the only way to work (#116): tags written as text do nothing, and it must hear so
                 ctx.fb.append("[TOOLS] You wrote @ tags as text. They do nothing: nothing was read, run or changed. "
