@@ -666,6 +666,7 @@ class SwarmOrchestrator:
         self.queues: Dict[str, asyncio.Queue] = {}
         self.workers: Dict[str, asyncio.Task] = {}
         self.inflight: Dict[str, Set[str]] = {}     # agent -> task ids it is handling right now
+        self.working: Set[str] = set()              # agents whose worker is on a message, the steps after the turn included
         self.reserved: Set[str] = set()              # agents just picked for a part, not started yet
         self.stopped: Set[str] = set()               # agents whose current turn we killed on purpose
         self.parked: Dict[str, List[Msg]] = {}       # task id -> messages held while the task is paused
@@ -827,6 +828,14 @@ class SwarmOrchestrator:
         (and this one has read nothing by a stranger). A site that isn't on the list still asks."""
         return bool((self._record(tid) or {}).get("trusted")) or (self.settings["run_mode"] == "all" and not self._guarded(tid))
 
+    def _reads_only(self, cmd: str) -> bool:
+        """In the sandbox, it only looks at files: it runs without asking and without a network."""
+        return bool(self.settings.get("sandbox")) and safe_readonly(cmd, self.ws.active_repo, True)
+
+    def _known_sites(self, tid: str) -> List[str]:
+        """The sites a command of this task may reach without a question: the person's list, and those they allowed for it."""
+        return [*self.net.command_sites(), *((self._record(tid) or {}).get("allowed_sites") or [])]
+
     def allow_task(self, tid: str) -> int:
         """The person allowed everything in this task, now and until it ends. The questions already waiting are answered too,
         except those about a new site. Only the person's own click or command gets here. Returns how many were answered."""
@@ -835,7 +844,9 @@ class SwarmOrchestrator:
         rec["trusted"] = True
         rec.pop("unanswered", None)
         if tid in self.tasks: self._save(rec)
-        known = self.net.command_sites()
+        for r in self.pending_runs.values():
+            if r["tid"] == tid and r.get("sites") and not r.get("port") and self._reads_only(r.get("bare", r["cmd"])): r["sites"] = []
+        known = self._known_sites(tid)
         rids = [i for i, r in self.pending_runs.items() if r["tid"] == tid and not task_sandbox.unknown_sites(r.get("sites") or [], known)]
         if not rids: return 0
         runs = [(i, self.pending_runs.pop(i)) for i in rids]   # all at once, so that no card stays open while the first one runs
@@ -1018,7 +1029,10 @@ class SwarmOrchestrator:
         self._wait_end(r["tid"])
         sites, cmd = r.get("sites", []), r.get("bare", r["cmd"])
         if decision == "always" and r.get("git"): decision = "task"   # there is no list of allowed pushes
-        if decision == "task": self.allow_task(r["tid"]); for_task = True   # the others that wait are answered with it
+        if decision == "task":   # the others that wait are answered with it; the sites this question named count for the task too
+            if sites and (rec := self._record(r["tid"])) is not None:
+                rec["allowed_sites"] = list(dict.fromkeys([*(rec.get("allowed_sites") or []), *sites]))
+            self.allow_task(r["tid"]); for_task = True
         if decision != "expired" and (rec := self._record(r["tid"])) is not None: rec.pop("unanswered", None)   # the person is here
         if decision == "always":
             if sites: self.update_settings(run_sites=self.settings["run_sites"] + sites)
@@ -1062,8 +1076,9 @@ class SwarmOrchestrator:
         try: sites, bare = task_sandbox.split_sites(cmd)
         except ValueError as e: return f"[RUN ERROR] {e}"
         if not bare.strip(): return "[RUN ERROR] no command"
-        if not self.settings.get("sandbox"): sites = []   # outside the sandbox every site is reachable anyway
-        new = task_sandbox.unknown_sites(sites, self.net.command_sites())
+        if not self.settings.get("sandbox") or self._reads_only(bare):
+            sites = []   # outside the sandbox every site is reachable anyway; `ls` needs none, whatever was named with it
+        new = task_sandbox.unknown_sites(sites, self._known_sites(tid))
         cmd = task_sandbox.with_sites(new, bare)          # what the person is asked, and what the log says
         try:
             check("RUN", {"cmd": cmd})   # audit log only (#55): never shown in the task, where "observational deny" read as a refusal
@@ -1349,7 +1364,9 @@ class SwarmOrchestrator:
 
     def _busy(self, name: str) -> bool:
         a = self.agents.get(name)
-        return bool(self.inflight.get(name)) or name in self.reserved or (a is not None and a.status == "RUNNING")
+        q = self.queues.get(name)   # its turn is over, but its reply is still being worked through (tests, a review), or more waits
+        return (bool(self.inflight.get(name)) or name in self.reserved or (a is not None and a.status == "RUNNING")
+                or name in self.working or (q is not None and not q.empty()))
 
     def _group_full(self, name: str) -> bool:
         g = self._group(name)
@@ -1935,7 +1952,7 @@ class SwarmOrchestrator:
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
             t["rate_handoffs"] = 0
-            if ended: t.pop("trusted", None)   # "for the rest of this task" ended with it (#352)
+            if ended: t.pop("trusted", None); t.pop("allowed_sites", None)   # "for the rest of this task" ended with it (#352)
             self._nudges.pop(t["id"], None)
             for k in [k for k in self._looking if k[0] == t["id"]]: self._looking.pop(k, None)
             for k in ("error", "json_retried", "paused_why"): t.pop(k, None)
@@ -2452,6 +2469,7 @@ class SwarmOrchestrator:
             if t and t["status"] == "PAUSED":
                 self.parked.setdefault(m.tid, []).append(m); continue
             try:
+                self.working.add(name)
                 async with sem:  # shared free pools (OpenCode, OpenRouter) get a few concurrent turns, not all
                     await self._handle(m)
             except Exception as e:
@@ -2468,6 +2486,7 @@ class SwarmOrchestrator:
                     else:
                         self._stall(t, m, f"the orchestrator kept failing ({type(e).__name__}: {e})")
             finally:
+                self.working.discard(name)
                 self._mark(t, name, False)
 
     def _not_for(self, task: Optional[dict]) -> tuple:
@@ -2499,8 +2518,8 @@ class SwarmOrchestrator:
         if m.attempts >= MAX_REROUTES: return False
         text = (self._sub(task, m.sub) or {}).get("msg") or (task or {}).get("goal") or m.body
         ex = (m.target, m.sender) + self._not_for(task) + tuple((task or {}).get("failed", {}))
-        cands = self._candidates(text, exclude=ex, n=1)
-        alt = cands[0] if cands else self.pick_lead(exclude=ex)
+        cands = self._candidates(text, exclude=ex)   # one that can start now goes before a better one with work waiting
+        alt = next((x for x in cands if self._free(x) and self._paid(x) <= self._paid(cands[0])), cands[0] if cands else self.pick_lead(exclude=ex))
         if not alt: return False
         self.log_msg("ORCHESTRATOR", alt, "REROUTE", f"{m.target} {why}; handing to {alt}", m.tid)
         body = m.body

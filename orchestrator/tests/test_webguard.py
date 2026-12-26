@@ -135,6 +135,36 @@ class AsksAfterReading(Case):
         self.assertTrue((self.h.repo / "later").exists())
         self.assertTrue(self.h.db.load_tasks()[self.tid]["trusted"])   # over a restart
 
+    async def test_a_site_named_with_a_command_that_only_looks_is_no_question(self):
+        self.sw.settings["sandbox"] = True
+        ran = []
+        async def run(cmd, tid="", sites=(), agent=""): ran.append((cmd, list(sites))); return f"RUN {cmd} -> exit 0"
+        with mock.patch.object(self.sw, "_run", run):
+            for c in ("ls -la /", 'echo "hello"', "find / -name x 2>/dev/null"):
+                self.assertIn("exit 0", await self.sw._request_run(self.tid, "BLOOP", f"[sites www.x.example] {c}", ""))
+            self.assertEqual([s for _, s in ran], [[], [], []])   # and none of them got the site
+            self.assertIsNone(await self.sw._request_run(self.tid, "BLOOP", "[sites www.x.example] make", ""))
+            self.sw._ask_person(self.tid, "BLOOP", "[sites www.x.example] pwd", "", bare="pwd", sites=["www.x.example"])   # from before
+            self.assertEqual(self.sw.allow_task(self.tid), 1)
+            await asyncio.gather(*self.sw._answering)
+            self.assertEqual(([r["bare"] for r in self.pending()], ran[-1]), (["make"], ("pwd", [])))
+
+    async def test_allowing_the_task_on_a_question_about_a_site_allows_that_site_in_it(self):
+        self.sw.settings["sandbox"] = True
+        async def run(cmd, tid="", sites=(), agent=""): return f"RUN {cmd} -> exit 0"
+        with mock.patch.object(self.sw, "_run", run):
+            for c in ("[sites x.example] make a", "[sites x.example] make b", "[sites y.example] make c"):
+                self.assertIsNone(await self.sw._request_run(self.tid, "BLOOP", c, ""))
+            await self.sw.decide_run(self.pending()[0]["id"], "task")
+            await asyncio.gather(*self.sw._answering)
+            self.assertEqual([r["bare"] for r in self.pending()], ["make c"])
+            self.assertIn("exit 0", await self.sw._request_run(self.tid, "BLOOP", "[sites x.example] make d", ""))
+            other = self.h.task()
+            self.assertIsNone(await self.sw._request_run(other, "BLOOP", "[sites x.example] make e", ""))
+        self.assertEqual(self.h.db.load_tasks()[self.tid]["allowed_sites"], ["x.example"])
+        self.sw._finish(self.tid, "DONE", "ok"); await self.sw.continue_task(self.tid, "more")
+        self.assertNotIn("allowed_sites", self.t)
+
     async def test_allowing_the_task_works_when_every_command_asks(self):
         self.sw.settings["run_mode"] = "ask"
         await self.turn("@RUN:touch one"); await self.turn("@RUN:touch two")

@@ -10,6 +10,7 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "unanswered", "no_push",
              "untrusted",   # what a stranger wrote that the task has read: a restart must not make it trusted (#352)
              "trusted",     # "allow everything in this task": an update of the app must not start the questions again
+             "allowed_sites",   # the sites the person allowed together with it
              "output_format", "json_retried", "context_files", "user_files", "error", "paused_why",
              "deny_all")  # extra task fields kept in the JSON `meta` column
 
