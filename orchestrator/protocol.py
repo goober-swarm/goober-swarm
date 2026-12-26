@@ -1140,12 +1140,11 @@ class SwarmOrchestrator:
         self._file_issue(self.reporter.tool_error(name, self._agent_model(name), res), tid)
 
     def _task_for_agent(self, name: str) -> str:
-        """The task this agent is currently working on (lead or active), or "" when unknown."""
-        for t in self.tasks.values():
-            if (t.get("status") or "").lower() not in OPEN: continue
-            if t.get("lead") == name or name in (t.get("active") or []):
-                return t["id"]
-        return ""
+        """The open task this agent works on (as lead or on a part). "" when there is none, or more than one: a turn that failed
+        doesn't say which task it was for, and a link in the wrong task is worse than none."""
+        mine = [t["id"] for t in self.tasks.values() if (t.get("status") or "").lower() in OPEN
+                and (t.get("lead") == name or name in (t.get("active") or []))]
+        return mine[0] if len(mine) == 1 else ""
 
     def _on_turn(self, name: str, verdict: str, reply: str = ""):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its

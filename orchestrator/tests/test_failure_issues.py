@@ -334,6 +334,14 @@ class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
             posts = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
             self.assertEqual(len(posts), 1)   # issue still filed, just not linked to a task
 
+    async def test_a_goober_with_two_open_tasks_links_neither(self):
+        async with Harness(names=("BLOOP", "SPLAT")) as h:
+            one = h.task(goal="one", lead="SPLAT")
+            self.assertEqual(h.swarm._task_for_agent("SPLAT"), one)
+            h.task(goal="two", lead="SPLAT")
+            self.assertEqual(h.swarm._task_for_agent("SPLAT"), "")
+            self.assertEqual(h.swarm._task_for_agent("BLOOP"), "")
+
     async def test_issue_link_persists_after_restart(self):
         # The link is a task feed message in the DB; a fresh orchestrator reloads it.
         async with Harness(names=("BLOOP", "SPLAT")) as h:
