@@ -171,6 +171,11 @@ TASK_WS: contextvars.ContextVar = contextvars.ContextVar("task_ws", default=None
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
 NO_ANSWER = ("The user didn't answer your question; they may be away. Decide yourself with the safest assumption and say in your report which one, "
              "or go on with the work that doesn't need the answer. This isn't permission for anything: what needs the user's OK still does.")
+DENY_ALL = "Whoever gave this task said no to everything that needs permission, so nobody was asked"
+DENIED_ASK = ("Nobody answers questions in this task. Decide yourself with the safest assumption and say in your report which one, "
+              "or go on with the work that doesn't need the answer.")
+DENY_HINT = ("\n\nNO PERMISSIONS: nobody can allow anything or answer questions in this task. A step that needs permission is refused at once, "
+             "so don't plan with one: use what you have, and finish.")
 PUSH_WAITS = ("waits for the user's OK to push", "")   # _ship_before_done: the person was asked (#352)
 OPEN = ("queued", "running", "waiting")   # waiting: a part that starts once the parts it is `after` are done
 AFTER_RE = re.compile(r"(?:^|\|)\s*after\s*:\s*(s\d+(?:[\s,]+s\d+)*)\s*(?=\||$)", re.I)
@@ -858,10 +863,13 @@ class SwarmOrchestrator:
     async def _gate(self, tid: str, agent: str, cmd: str, sub: str, step: str, text: str = "", **what) -> Tuple[bool, Optional[str]]:
         """A step that isn't allowed by a setting. (True, None): a judge allowed it, do it now. (False, None): the person was
         asked, and the result comes as a message later. (False, text): what the Goober is told instead."""
+        rec = self._record(tid)
+        if (rec or {}).get("deny_all"):
+            self.log_msg("ORCHESTRATOR", agent, "RUN", f"✗ refused, this task allows nothing: {cmd}", tid)
+            return False, self._no(cmd, DENY_ALL)
         for r in self.pending_runs.values():
             if r.get("tid") == tid and r.get("cmd") == cmd and r.get("port", 0) == what.get("port", 0):
                 return False, "ALREADY_WAITING"
-        rec = self._record(tid)
         left = (rec or {}).get("unanswered") or []
         if cmd in left or len(left) >= UNANSWERED_MAX:
             self.log_msg(agent, "ORCHESTRATOR", "RUN", f"✗ not asked again, nobody answers: {cmd}", tid)
@@ -1734,7 +1742,7 @@ class SwarmOrchestrator:
                     + self._help(name, "lead", m.goal) + self.memory_text(task) + self.ledger_text(task)
                     + self._context_text(task)
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}"
-                    + (JSON_HINT if task.get("output_format") == "json" else ""))
+                    + (JSON_HINT if task.get("output_format") == "json" else "") + (DENY_HINT if task.get("deny_all") else ""))
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
         latest = "" if sub and m.body == sub["msg"] else f"\nLATEST MESSAGE FROM {m.sender}:\n{m.body}"
@@ -1924,8 +1932,9 @@ class SwarmOrchestrator:
         self._save(t)
 
     async def submit_task(self, goal: str, lead: Optional[str] = None, kind: str = "work", output_format: str = "",
-                          context_files: Optional[Dict[str, str]] = None, **extra) -> str:
-        """`output_format` "json": the answer is one JSON value, checked. `context_files`: name -> text (task_context)."""
+                          context_files: Optional[Dict[str, str]] = None, deny_all: bool = False, **extra) -> str:
+        """`output_format` "json": the answer is one JSON value, checked. `context_files`: name -> text (task_context).
+        `deny_all`: what needs a person's permission is refused at once, and nobody is asked."""
         ld = (lead or "").upper()
         if ld and not self.agents.get(ld): raise ValueError(f"Unknown Goober: {ld}")
         fmt = (output_format or "").strip().lower()
@@ -1933,6 +1942,7 @@ class SwarmOrchestrator:
         files = task_context.check(context_files)
         if fmt: extra = {"mode": "solo", **extra, "output_format": fmt}
         if files: extra["context_files"] = list(files)
+        if deny_all: extra["deny_all"] = True
         t = self._new_task(goal, ld, kind, **extra)
         if files:
             try: task_context.write(self.ws_main.root, t["id"], files)
@@ -3204,6 +3214,9 @@ class SwarmOrchestrator:
             fb.append(res)
         elif cmd == "ASK":
             if not task: fb.append("[ROUTER] @ASK works inside a task."); return
+            if task.get("deny_all"):
+                self.log_msg("ORCHESTRATOR", target, "SYSTEM", f"✗ not asked, this task asks nobody: {arg[:300]}", tid)
+                fb.append(DENIED_ASK); return
             if len(task.get("unanswered") or []) >= UNANSWERED_MAX: fb.append(NO_ANSWER); return
             now, minutes = time.time(), self.settings["ask_minutes"]
             task["asking"] = {"agent": target, "sub": m.sub, "text": arg[:2000], "at": now, "expires": now + minutes * 60 if minutes else 0}

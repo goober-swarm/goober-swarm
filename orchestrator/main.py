@@ -109,12 +109,14 @@ class CancelledTask(BaseModel):
 
 @mcp.tool()
 async def submit_task(goal: str, lead_agent: str = "", output_format: str = "",
-                      context_files: Optional[Dict[str, str]] = None) -> Annotated[CallToolResult, SubmittedTask]:
+                      context_files: Optional[Dict[str, str]] = None,
+                      deny_all: bool = False) -> Annotated[CallToolResult, SubmittedTask]:
     """Submit a coding or research goal to the Goober AI swarm. The orchestrator picks the lead automatically unless
     `lead_agent` names one. Returns the `task_id`; poll get_task with it. `output_format` "json": the final answer is one
     raw JSON value, checked, with one retry. `context_files`: text files for the task by relative name, for example
-    {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends."""
-    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files)
+    {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends.
+    `deny_all` true: whatever needs a person's permission in this task is refused at once, and nobody is asked."""
+    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files, deny_all=deny_all)
     except ValueError as e: raise ToolError(str(e)) from e
     text = f"Submitted task {tid}"
     return CallToolResult(content=[TextContent(type="text", text=text)],
