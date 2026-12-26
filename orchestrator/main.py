@@ -1174,13 +1174,30 @@ async def api_network_log(task: str = "", limit: int = 500, before: float = 0, d
                     headers={"Content-Disposition": 'attachment; filename="goober-connections.jsonl"'})
 
 
+_deciding = set()   # answers whose command still runs
+
+
 @app.post("/api/runs/{rid}")
 async def api_run_decision(rid: str, req: RunDecisionReq):
     """Answer a pending @RUN: `allow` (once), `task` (this and the rest of the task),
     `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
     if req.decision not in ("allow", "task", "always", "deny"): raise HTTPException(400, "decision: allow | task | always | deny")
-    try: return {"decision": await swarm.decide_run(rid, req.decision, req.pattern)}
+    job = asyncio.create_task(swarm.decide_run(rid, req.decision, req.pattern))
+    _deciding.add(job); job.add_done_callback(_deciding.discard)
+    # The command can run for minutes. A browser has six connections to one site, so a few held answers froze the whole page.
+    await asyncio.wait({job}, timeout=1)
+    try:
+        if job.done(): job.result()
     except ValueError as e: raise HTTPException(404, str(e))
+    return {"decision": req.decision}
+
+
+@app.post("/api/tasks/{tid}/allow")
+async def api_task_allow(tid: str):
+    """Allow everything in this task until it ends, and answer the questions that wait. A new site still asks."""
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    if swarm.tasks[tid]["status"] not in ("RUNNING", "PAUSED"): raise HTTPException(409, "This task has ended. Send it a message first")
+    return {"answered": swarm.allow_task(tid)}
 
 
 @app.post("/api/tasks/{tid}/cancel")

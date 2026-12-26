@@ -117,6 +117,41 @@ class AsksAfterReading(Case):
         await self.sw.continue_task(self.tid, "one more thing")
         self.assertEqual(self.sw._guarded(self.tid), W.PAGES)
 
+    async def test_allowing_the_task_answers_all_that_waits_but_no_new_site(self):
+        self.sw._taint(self.tid, W.PAGES)
+        other = self.h.task(); self.sw._taint(other, W.PAGES)
+        for i in range(12): self.assertIsNone(await self.sw._request_run(self.tid, ("BLOOP", "SPLAT")[i % 2], f"touch f{i}", ""))
+        await self.turn("@GIT:COMMIT:mine")
+        self.sw._ask_person(self.tid, "BLOOP", "[sites x.example] make", "", bare="make", sites=["x.example"])
+        self.sw._ask_person(other, "BLOOP", "touch other", "", bare="touch other")
+        await self.sw.decide_run(self.pending()[3]["id"], "task")
+        self.assertEqual({r["cmd"] for r in self.pending()} - {f"touch f{i}" for i in range(12)}, {"[sites x.example] make", "touch other"})
+        await asyncio.gather(*self.sw._answering)
+        self.assertEqual([r["cmd"] for r in self.pending()], ["[sites x.example] make", "touch other"])
+        self.assertEqual([i for i in range(12) if not (self.h.repo / f"f{i}").exists()], [], self.pending())
+        self.assertEqual(self.sw._shipped, ["mine"])
+        self.sw._taint(self.tid, W.COMMAND)   # more reading later, and another Goober
+        self.assertIn("exit 0", await self.sw._request_run(self.tid, "FIZZ", "touch later", ""))
+        self.assertTrue((self.h.repo / "later").exists())
+        self.assertTrue(self.h.db.load_tasks()[self.tid]["trusted"])   # over a restart
+
+    async def test_allowing_the_task_works_when_every_command_asks(self):
+        self.sw.settings["run_mode"] = "ask"
+        await self.turn("@RUN:touch one"); await self.turn("@RUN:touch two")
+        self.assertEqual(self.sw.allow_task(self.tid), 2)
+        await asyncio.gather(*self.sw._answering)
+        await self.turn("@RUN:touch three")
+        self.assertEqual(self.pending(), [])
+        self.assertTrue(all((self.h.repo / f).exists() for f in ("one", "two", "three")))
+        self.sw.settings["run_mode"] = "off"
+        await self.turn("@RUN:touch four")
+        self.assertFalse((self.h.repo / "four").exists())
+
+    async def test_a_goober_can_not_allow_the_task_itself(self):
+        self.sw._taint(self.tid, W.PAGES)
+        await self.turn("/allow all\n@RUN:touch pwned")
+        self.assertFalse(self.pwned); self.assertEqual(len(self.pending()), 1)
+
     async def test_allow_once_pushes_once(self):
         self.sw._taint(self.tid, W.PAGES)
         await self.turn("@GIT:COMMIT:x")

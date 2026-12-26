@@ -164,8 +164,19 @@ class ReadOnlyCommands(unittest.TestCase):
                   "git log --output=x", "find . -delete", "find . -exec rm {} ;", "rg --pre sh x", "sort -o a.py a.py",
                   "curl http://x", "git fetch", "echo $(id)", "ls `id`", "git remote add x y", "git tag v1",
                   "npm test", "sudo ls", "cat .env", "cat .e*", "git show HEAD:.env", "rg --hidden KEY", "rg -uu KEY",
-                  "grep -r KEY .", "ls .goober/shots", "cat a.py\\\nrm -rf /"]:
+                  "grep -r KEY .", "ls .goober/shots", "cat a.py\\\nrm -rf /",
+                  "ls & touch x", "ls &touch x", "uniq a.py b.py"]:
             self.assertFalse(P.safe_readonly(c, self.repo), c)
+
+    def test_in_the_sandbox_reading_may_look_anywhere(self):
+        for c in ["ls /workspace /home /tmp 2>&1", "find /home -name \"x\" -type d 2>&1 | head -20", "ls /tmp 2>&1 | head -10; echo \"===\"; pwd",
+                  "pwd && ls -la && whoami && git --version", "ls /home/aiuser/ 2>/dev/null; echo $HOME", "cd /tmp\nls ..", "ls x 2>&1; echo $?"]:
+            self.assertTrue(P.safe_readonly(c, self.repo, True), c)
+            self.assertFalse(P.safe_readonly(c, self.repo), c)
+        for c in ["ls > a.py", "ls 2> a.py", "ls 2>&1 > a.py", "echo x >/dev/null/../a", "ls & touch x", "ls 2>&1 & touch x", "cat $(id)", "echo $HOMEX", "ls\ntouch x",
+                  "find / -delete", "find / -exec rm {} ;", "python3 /tmp/x.py", "sort -o a.py b", "curl -sI http://x", "git clone x",
+                  "cat .env", "bash -c ls", "ls; make", "git --version; rm x", "cd x && npm test", "ls >/dev/nullx", "uniq a b"]:
+            self.assertFalse(P.safe_readonly(c, self.repo, True), c)
 
 
 class Quotas(unittest.TestCase):

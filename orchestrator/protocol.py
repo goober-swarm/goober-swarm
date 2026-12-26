@@ -323,18 +323,28 @@ def hidden_under(repo, targets) -> bool:
     return False
 
 
-def safe_readonly(cmd: str, repo) -> bool:
+# Harmless in the sandbox only: throwing output away, and variables that hold nothing secret there.
+DROP_OUTPUT_RE = re.compile(r"(?<!\S)(?:2>\s*&1|[12&]?>\s*/dev/null)(?=\s|[;|&]|$)")
+PLAIN_VAR_RE = re.compile(r"\$(?:(?:HOME|PWD|USER)(?!\w)|\?)")
+
+
+def safe_readonly(cmd: str, repo, sandboxed: bool = False) -> bool:
+    """`sandboxed`: it will run in the task sandbox, which has only a copy of the repo without .env and keys, no network and a
+    read-only system. There it may look anywhere: outside the repo is nothing of the person's."""
     import shlex
-    if not cmd.strip() or re.search(r"[`$<>(){}\n\\]|\bsudo\b", cmd): return False
+    if sandboxed: cmd = PLAIN_VAR_RE.sub("VAR", DROP_OUTPUT_RE.sub(" ", cmd)).strip().replace("\n", ";")
+    if not cmd.strip() or re.search(r"[`$<>(){}\n\\]|\bsudo\b|(?<!&)&(?!&)", cmd): return False   # (one &: "ls & rm x" is two commands)
     for seg in re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd.strip()):
         try: toks = shlex.split(seg)
         except ValueError: return False
+        if sandboxed and toks and toks[0] in ("cd", "whoami", "id", "uname"): continue
         if not toks or toks[0] not in SAFE_PROGS: return False
         prog, args = toks[0], toks[1:]
+        if args == ["--version"]: continue
         for a in args:   # every path stays inside the repo (no /abs, ~, .., or symlinks pointing out), off hidden files
-            if a.startswith(("/", "~")) or ".." in a.split("/"): return False
+            if not sandboxed and (a.startswith(("/", "~")) or ".." in a.split("/")): return False
             if HIDDEN_ARG.search(a): return False
-            if not a.startswith("-"):
+            if not sandboxed and not a.startswith("-"):
                 try:
                     q = (Path(repo) / a)
                     if q.exists() and not q.resolve().is_relative_to(Path(repo).resolve()): return False
@@ -365,7 +375,9 @@ def safe_readonly(cmd: str, repo) -> bool:
             if any(a.startswith(("--pre", "--hidden", "--no-ignore", "-u", "-.", "--follow", "-L")) for a in args): return False
         if prog in ("grep", "egrep") and any(re.fullmatch(r"-\w*[rR]\w*|--recursive|--dereference-recursive|-d|--directories.*", a)
                                             for a in args):
-            if hidden_under(repo, [a for a in args if not a.startswith("-")][1:] or ["."]): return False
+            if not sandboxed and hidden_under(repo, [a for a in args if not a.startswith("-")][1:] or ["."]): return False
+        elif prog == "uniq":   # its second file is written
+            if len([a for a in args if not a.startswith("-") and not a.isdigit()]) > 1: return False
         elif prog in ("sort", "tree"):
             if any(re.match(r"-[a-zA-Z]*o|--o|--compress|--files0", a) for a in args): return False
     return True
@@ -650,6 +662,7 @@ class SwarmOrchestrator:
                 self.db.save_task(t)
         task_context.sweep(ws.root, (t["id"] for t in self.tasks.values() if t["status"] in ("RUNNING", "PAUSED") or t.get("user_files")))
         self.stats: Dict[str, dict] = db.load_stats()
+        self._answering: Set[asyncio.Task] = set()  # approved commands that run one after another (allow_task)
         self.queues: Dict[str, asyncio.Queue] = {}
         self.workers: Dict[str, asyncio.Task] = {}
         self.inflight: Dict[str, Set[str]] = {}     # agent -> task ids it is handling right now
@@ -782,9 +795,10 @@ class SwarmOrchestrator:
     # ---------- @RUN permissions ----------
     def run_allowed(self, cmd: str) -> bool:
         """Allowlisted? Exact match always counts; a wildcard pattern never matches commands with shell chaining.
-        Read-only commands that stay inside the repo (git status/log/diff, grep, wc, …) always run without asking."""
+        Read-only commands that stay inside the repo (git status/log/diff, grep, wc, …) always run without asking, and in the
+        sandbox they may look outside it too."""
         cmd = cmd.strip()
-        if safe_readonly(cmd, self.ws.active_repo): return True
+        if safe_readonly(cmd, self.ws.active_repo) or (self.settings.get("sandbox") and safe_readonly(cmd, self.ws.active_repo, True)): return True
         for pat in self.settings["run_allow"]:
             if cmd == pat: return True
             if any(ch in pat for ch in "*?[") and not SHELL_META.search(cmd) and fnmatch.fnmatchcase(cmd, pat):
@@ -807,6 +821,34 @@ class SwarmOrchestrator:
         """What this task read that makes the person's OK needed for a risky step, or "" (nothing, or allowed)."""
         rec = self._record(tid) or {}
         return "" if not self.settings["web_guard"] or rec.get("trusted") else ", ".join(rec.get("untrusted") or [])
+
+    def _may_act(self, tid: str) -> bool:
+        """No question before a command, clone or pull request: the person allowed everything, in this task or in every task
+        (and this one has read nothing by a stranger). A site that isn't on the list still asks."""
+        return bool((self._record(tid) or {}).get("trusted")) or (self.settings["run_mode"] == "all" and not self._guarded(tid))
+
+    def allow_task(self, tid: str) -> int:
+        """The person allowed everything in this task, now and until it ends. The questions already waiting are answered too,
+        except those about a new site. Only the person's own click or command gets here. Returns how many were answered."""
+        rec = self._record(tid)
+        if rec is None: raise ValueError(f"Unknown task: {tid}")
+        rec["trusted"] = True
+        rec.pop("unanswered", None)
+        if tid in self.tasks: self._save(rec)
+        known = self.net.command_sites()
+        rids = [i for i, r in self.pending_runs.items() if r["tid"] == tid and not task_sandbox.unknown_sites(r.get("sites") or [], known)]
+        if not rids: return 0
+        runs = [(i, self.pending_runs.pop(i)) for i in rids]   # all at once, so that no card stays open while the first one runs
+
+        async def one_by_one():
+            for rid, r in runs:
+                if (t := self.tasks.get(tid)) and t["status"] not in ("RUNNING", "PAUSED"): return
+                self.pending_runs[rid] = r
+                try: await self.decide_run(rid, "allow", for_task=True)
+                except Exception: traceback.print_exc()
+        job = asyncio.create_task(one_by_one())
+        self._answering.add(job); job.add_done_callback(self._answering.discard)
+        return len(runs)
 
     def _count_read(self, tid: str) -> str:
         """Counts one fetch or search; the refusal text once the task has had its share."""
@@ -961,29 +1003,29 @@ class SwarmOrchestrator:
         if res and task is not None and action == "COMMIT" and res != "ALREADY_WAITING": task["no_push"] = "nobody allowed it"
         return res
 
-    async def decide_run(self, rid: str, decision: str, pattern: str = "") -> str:
+    async def decide_run(self, rid: str, decision: str, pattern: str = "", for_task: bool = False) -> str:
         """The person's answer to a waiting step ("expired" when there was none): allow (once) | task (this and the rest of the task, #352) | always
         (allowlist `pattern` or the command) | deny. It runs in the task's own checkout."""
         r = self.pending_runs.get(rid)
         token = TASK_WS.set(self.task_ws(self.tasks.get(r["tid"])) if r else None)
-        try: return await self._decide_run(rid, decision, pattern)
+        try: return await self._decide_run(rid, decision, pattern, for_task)
         finally: TASK_WS.reset(token)
 
-    async def _decide_run(self, rid: str, decision: str, pattern: str) -> str:
+    async def _decide_run(self, rid: str, decision: str, pattern: str, for_task: bool = False) -> str:
         r = self.pending_runs.pop(rid, None)
         if not r: raise ValueError(f"Unknown or already decided run: {rid}")
         t = self.tasks.get(r["tid"])
         self._wait_end(r["tid"])
         sites, cmd = r.get("sites", []), r.get("bare", r["cmd"])
         if decision == "always" and r.get("git"): decision = "task"   # there is no list of allowed pushes
-        if decision == "task" and (rec := self._record(r["tid"])) is not None: rec["trusted"] = True
+        if decision == "task": self.allow_task(r["tid"]); for_task = True   # the others that wait are answered with it
         if decision != "expired" and (rec := self._record(r["tid"])) is not None: rec.pop("unanswered", None)   # the person is here
         if decision == "always":
             if sites: self.update_settings(run_sites=self.settings["run_sites"] + sites)
             if (self.settings["run_mode"] != "all" or r.get("why")) and not self.run_allowed(cmd):
                 self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or cmd])
         if decision in ("allow", "always", "task"):
-            self.log_msg("USER", r["agent"], "RUN", f"✓ allowed{' for this task' if decision == 'task' else ''}: {r['cmd']}", r["tid"])
+            self.log_msg("USER", r["agent"], "RUN", f"✓ allowed{' for this task' if for_task else ''}: {r['cmd']}", r["tid"])
             if r.get("clone"):
                 res = await self._clone(r["tid"], *r["clone"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
@@ -1029,7 +1071,7 @@ class SwarmOrchestrator:
             pass
         if mode == "off":
             return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
-        go, res = not new and (self.run_allowed(bare) or (mode == "all" and not self._guarded(tid))), None
+        go, res = not new and (self.run_allowed(bare) or self._may_act(tid)), None
         if not go:
             self.net.forget(new)
             go, res = await self._gate(tid, agent, cmd, sub, "start a server for this task" if port else "run a command in the project",
@@ -1063,7 +1105,7 @@ class SwarmOrchestrator:
             pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, pull requests too."
-        go, res = self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)), None
+        go, res = self.run_allowed(cmd) or self._may_act(tid), None
         if not go: go, res = await self._gate(tid, agent, cmd, sub, "open a pull request from the task's own branch", text=f"{title}\n\n{body}", pr=[title, body])
         if go:
             res = await asyncio.to_thread(self.ws.open_pr, title, body)
@@ -1083,7 +1125,7 @@ class SwarmOrchestrator:
             pass
         mode = self.settings["run_mode"]
         if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, cloning too: `{cmd}`."
-        go, res = self.run_allowed(cmd) or (mode == "all" and not self._guarded(tid)), None
+        go, res = self.run_allowed(cmd) or self._may_act(tid), None
         if not go: go, res = await self._gate(tid, agent, cmd, sub, "copy a repository into the workspace and work in it", clone=[norm, branch])
         if go:
             res = await self._clone(tid, norm, branch)
@@ -1879,10 +1921,11 @@ class SwarmOrchestrator:
         self._can_reopen(t)
         t.pop("reviewed", None)
         if t["status"] != "RUNNING":
+            ended = t["status"] != "PAUSED"
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             t["opened_at"], t["opened_steps"], t["leads"] = time.time(), t.get("steps", 0), t["lead"] and [t["lead"]] or []
             t["rate_handoffs"] = 0
-            t.pop("trusted", None)   # "for the rest of this task" ended with it (#352)
+            if ended: t.pop("trusted", None)   # "for the rest of this task" ended with it (#352)
             self._nudges.pop(t["id"], None)
             for k in [k for k in self._looking if k[0] == t["id"]]: self._looking.pop(k, None)
             for k in ("error", "json_retried", "paused_why"): t.pop(k, None)

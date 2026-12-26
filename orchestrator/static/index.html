@@ -1880,6 +1880,10 @@ async function decideRun(rid, decision, cmd) {
   }
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
+async function allowTask(tid) {
+  const d = await api(`/api/tasks/${tid}/allow`, {});
+  if (d) toast(`Everything in this task is allowed${d.answered ? `, also the ${d.answered} waiting` : ''}. A new site still asks.`);
+}
 function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
 function openSettings() { openDlg('setdlg'); devPoll(); tsPoll(); tgPoll(); refreshBridge(); refreshUpdate(); }
 // ---------- paired devices ----------
@@ -2214,7 +2218,7 @@ const COMMANDS = [
   ['/retry s3', 'redo subtask s3 (with someone else)'], ['/retry', 'hand the task to a different lead'],
   ['/pause', 'pause the task'], ['/resume', 'resume it'], ['/cancel', 'cancel the task'],
   ['/delete', 'delete the task'], ['/mode off|ask|all', 'running commands: off, ask me, or allow all'],
-  ['/allow pattern', 'always allow commands like this, e.g. /allow npm test*'], ['/settings', 'open the settings'],
+  ['/allow all', 'allow everything in this task, also what is waiting now'], ['/allow pattern', 'always allow commands like this, e.g. /allow npm test*'], ['/settings', 'open the settings'],
   ['/clone owner/repo [branch]', 'clone a repo and make the swarm work in it'], ['/repo name', 'switch the active repo (/repo alone lists them)'],
   ['/push message', 'commit and push the active repo'],
   ['@NAME text', 'talk to one Goober directly'], ['/help', 'show this list']];
@@ -2247,6 +2251,7 @@ async function runCommand(t) {
   if (/^\/cancel$/i.test(t)) return need() && api(`/api/tasks/${task.id}/cancel`, {}, 'Task cancelled');
   if ((m = t.match(/^\/mode\s+(off|ask|all)$/i))) return setSetting('run_mode', m[1].toLowerCase());
   if (/^\/mode$/i.test(t)) return toast(`Running commands: ${RUN_MODE_LABEL[last.settings.run_mode]} · /mode off|ask|all`);
+  if (/^\/allow\s+(all|everything)$/i.test(t)) return need() && allowTask(task.id);
   if ((m = t.match(/^\/allow\s+(.+)$/i))) return setSetting('run_allow', [...last.settings.run_allow, m[1].trim()]);
   if (/^\/settings$/i.test(t)) return openSettings();
   if ((m = t.match(/^\/clone\s+(\S+)(?:\s+(\S+))?$/i))) { toast('Cloning ' + m[1] + '…'); return api('/api/git/clone', {repo_url:m[1], branch:m[2] || ''}); }
@@ -2400,7 +2405,7 @@ function bubble0(m) {
       ${run && run.ask ? `<dl>${run.ask.fishy ? `<dt>The judge</dt><dd>⚖ ${esc(run.ask.fishy)}</dd>` : ''}<dt>Yes</dt><dd>${esc(run.ask.yes)}</dd><dt>No</dt><dd>${esc(run.ask.no)}</dd></dl>` : ''}
       ${why ? `<div class="meta">You are asked because this task read ${esc(why)}, which can hold instructions from a stranger. Allow it only if it fits what you asked for. ${q('security.html#reading')}</div>` : ''}
       ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
-      ${why ? `<button class="mini warn" onclick="decideRun('${rid}','task','')">✓ Allow everything in this task</button>` : ''}
+      ${run.tid ? `<button class="mini warn" onclick="decideRun('${rid}','task','')">✓ Allow everything in this task</button>` : ''}
       ${run.git ? '' : `<button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>`}
       <button class="mini bad" onclick="decideRun('${rid}','deny','')">✗ Deny</button></div>` : '<span class="meta">decided</span>'}</div>`;
   }

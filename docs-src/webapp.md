@@ -144,7 +144,8 @@ Other files, such as PDFs and zip files, are refused with a message.
 
 - **❓ asks you**: a Goober needs something only you know. Your next message in the task goes to it.
 - **wants to run**: a command waiting for your OK ([running commands](concepts.html#running)). **✓ Allow once**,
-  **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
+  **✓ Allow everything in this task** (this one, the others waiting and all that follow, until the task ends; `/allow all` does the
+  same; a new site still asks), **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
   says "and let it reach example.com", you also allow that [site](concepts.html#sandbox): once, or always. When it says what the task read, see
   [after reading a stranger's text](security.html#reading).
 - **The ring** shows how long the question waits. After that it counts as a no, and the Goober goes on ([details](security.html#questions)).
@@ -169,6 +170,7 @@ Type `/` or `+` to see them:
 | `/pause` · `/resume` | switch the task off / on |
 | `/cancel` · `/delete` | cancel / delete the task |
 | `/mode off` · `/mode ask` · `/mode all` | [running commands](concepts.html#running): off, ask me, allow all |
+| `/allow all` | allow everything in this task until it ends, also the questions waiting now |
 | `/allow pattern` | always allow commands like this, e.g. `/allow npm test*` |
 | `/settings` | open the settings |
 | `/clone owner/repo [branch]` | clone a repo and make the swarm work in it ([GitHub & repos](#git)) |
