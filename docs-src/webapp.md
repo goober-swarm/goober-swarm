@@ -130,8 +130,15 @@ image to enlarge it; **▶ play** runs a recording. Problems the layout check fo
 ([seeing the work](concepts.html#seeing)). 🎞 messages are images, GIFs, videos or sound a Goober made and showed you with
 `goober_show`.
 
-**Show them yours:** paste an image (Ctrl+V), drop one on the chat, or click **📎**. Text in the box goes with it as a
-caption. The lead gets it; Goobers that can see get the image itself.
+**Show them yours** {#attach}: paste a file (Ctrl+V), drop some on the chat, or click **📎**. They wait above the box until you
+press **Send**, and go with your text as one message. The lead gets them, or the Goober that asked you.
+
+- **Images** (png, jpeg, webp, gif; 8 MB each, 6 in a message): Goobers that can see get the image itself.
+- **Text and code files** (any UTF-8 text: `.py`, `.md`, `.csv`, …; 200 kB each, 20 files and 1 MB in a task): Goobers read them as
+  `task-context/<name>`. They are kept outside the repository until you delete the task, and a new file with the same name replaces
+  the old one. Reading one counts as [reading a stranger's text](security.html#reading), since you may have got it from someone.
+
+Other files, such as PDFs and zip files, are refused with a message.
 
 ### Questions and approvals {#run-approvals}
 

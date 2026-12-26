@@ -13,6 +13,13 @@ async function call(url, body, headers = {'Content-Type':'application/json'}, me
   if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
   return d;
 }
+async function fileText(f) {
+  if (f.size > 200000) throw new Error(`${f.name} is over 200 kB.`);
+  let text;
+  try { text = new TextDecoder('utf-8', {fatal:true}).decode(await f.arrayBuffer()); } catch (e) {}
+  if (text === undefined || text.includes('\0')) throw new Error(`Only images and text files work here, not ${f.name}.`);
+  return text;
+}
 const send = (url, body) => call(url, JSON.stringify(body)), id = encodeURIComponent;
 
 const ACTIONS = {
@@ -36,7 +43,9 @@ export const http = {
   async thread(i, most) { const d = await call(`/api/verse/rooms/${id(i)}`); return {n:d.n, entries:d.entries.slice(-most), more:d.entries.length > most}; },
   result: req => call(`/api/verse/asks/${id(req)}`).then(d => ({changes:d.changes, summary:d.result?.summary, deleted:d.result?.deleted})),
   async image(src) { return src; },
-  attach: (tid, file, text) => call(`/api/tasks/${id(tid)}/image?text=${id(text)}`, file, {'Content-Type':file.type}),
+  attach: async (tid, file, text) => !file.type.startsWith('image/')
+    ? send(`/api/tasks/${id(tid)}/message`, {text, files:[{name:file.name, text:await fileText(file)}]})
+    : call(`/api/tasks/${id(tid)}/image?text=${id(text)}`, file, {'Content-Type':file.type}),
 };
 
 async function tick() {

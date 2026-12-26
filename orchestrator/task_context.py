@@ -1,11 +1,12 @@
-"""Files a client attaches to a task (`submit_task(context_files=...)`, #365).
+"""Text files attached to a task: by an MCP client (`submit_task(context_files=...)`, #365) or by the person in the chat.
 
 Names and contents are a stranger's text. The files live outside every repository, in <workspace>/.goober/context/<task id>/,
 so they can't be committed, and the swarm's file tools can't reach that folder: a Goober reads them with its read tool as
-task-context/<name>, and only this module opens them. They are deleted when the task ends."""
+task-context/<name>, and only this module opens them. A client's files are deleted when the task ends. The person's stay until
+the task is deleted, because a message continues an ended task."""
 import os, re, shutil
 from pathlib import Path
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Tuple
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 200_000
@@ -37,13 +38,33 @@ def check(files) -> Dict[str, bytes]:
         total += len(data)
         if total > MAX_TOTAL_BYTES: raise ValueError(f"context_files: more than {MAX_TOTAL_BYTES} bytes in total")
         out[name] = data
-    folded = {n.casefold() for n in out}
-    if len(folded) < len(out): raise ValueError("context_files: two names differ only in upper and lower case")
+    check_names(out)
+    return out
+
+
+def check_names(names: Iterable[str]):
+    names = list(names)
+    folded = {n.casefold() for n in names}
+    if len(folded) < len(names): raise ValueError("context_files: two names differ only in upper and lower case")
     for n in folded:
         parts = n.split("/")
         if any("/".join(parts[:i]) in folded for i in range(1, len(parts))):
             raise ValueError(f"context_files: {n!r} needs a folder where another file is")
-    return out
+
+
+def tidy(files: Iterable[Tuple[str, str]]) -> Dict[str, bytes]:
+    """The person's files, checked, as name -> bytes. Their names come from their disk ("notes (1).md", ".env"), so characters
+    that aren't allowed become "_" instead of an error. Two files with one name both stay."""
+    out: Dict[str, str] = {}
+    for name, text in files:
+        name = re.sub(r"[^\w.\- ]", "_", re.split(r"[/\\]", name)[-1]).rstrip(" .")[-150:]
+        if not re.match(r"\w", name): name = "_" + name
+        stem, dot, ext = name.rpartition(".")
+        if not stem: stem, dot, ext = name, "", ""
+        taken, n = {x.casefold() for x in out}, 2
+        while name.casefold() in taken: name, n = f"{stem}-{n}{dot}{ext}", n + 1
+        out[name] = text
+    return check(out)
 
 
 def _base(root) -> Path:
@@ -74,6 +95,29 @@ def write(root, tid: str, files: Dict[str, bytes]):
     except Exception:
         remove(root, tid)
         raise
+
+
+def add(root, tid: str, files: Dict[str, bytes]):
+    """Files the person attached to a message. One with the same name takes the place of the earlier one."""
+    d = folder(root, tid)
+    if d.is_symlink(): raise ValueError("the task's folder is a link")
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    keep = {p.relative_to(d).as_posix(): p.stat().st_size for p in d.rglob("*") if p.is_file() and not p.is_symlink()}
+    keep = {n: size for n, size in keep.items() if n not in files}
+    check_names([*keep, *files])
+    if len(keep) + len(files) > MAX_FILES: raise ValueError(f"A task can have at most {MAX_FILES} attached files")
+    if sum(keep.values()) + sum(map(len, files.values())) > MAX_TOTAL_BYTES:
+        raise ValueError(f"A task's attached files can be at most {MAX_TOTAL_BYTES // 1000} kB together")
+    for name, data in files.items():
+        p = _inside(d, name)
+        p.unlink(missing_ok=True)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as f: f.write(data)
+
+
+def drop(root, tid: str, names: Iterable[str]):
+    """Some of a task's files; the others stay."""
+    for n in names: _inside(folder(root, tid), n).unlink(missing_ok=True)
 
 
 def lines(root, tid: str, name: str) -> List[str]:
