@@ -90,6 +90,12 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.sw._read_context(self.sw.tasks[tid], "a.py", 0, 0))
         self.assertIn("attached", self.sw._read_context(self.sw.tasks[tid], "task-context/a.py", 0, 0))
 
+    async def test_an_attached_file_is_found_behind_a_guessed_folder(self):
+        tid = await self.submit(context_files={"mine.py": "attached", "a.py": "attached"})
+        t, repo = self.sw.tasks[tid], self.h.ws.active_repo
+        for p in (f"{repo}/mine.py", "src/mine.py", "mine.py"): self.assertIn("attached", self.sw._read_context(t, p, 0, 0), p)
+        for p in (f"{repo}/a.py", "src/a.py", "src/other.py"): self.assertIsNone(self.sw._read_context(t, p, 0, 0), p)
+
     async def test_all_of_one_very_long_line_can_be_read(self):
         tid = await self.submit(context_files={"big.json": "x" * 60000 + "END"})
         t = self.sw.tasks[tid]
@@ -121,6 +127,42 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         for again in (self.sw.continue_task(tid, "more"), self.sw.retry_task(tid), self.sw.add_subtask(tid, "more")):
             with self.assertRaisesRegex(ValueError, "deleted when it ended"): await again
         self.assertEqual(self.sw.tasks[tid]["status"], "CANCELLED")
+
+    async def test_files_from_the_person_reach_the_goober_and_outlive_the_task(self):
+        tid = await self.submit()
+        self.sw._finish(tid, "DONE", "r")
+        await self.sw.continue_task(tid, "here is the files", files=[("fix (1).py", "print(1"), (".env", "A=1")])
+        t = self.sw.tasks[tid]
+        self.assertEqual((t["status"], t["user_files"]), ("RUNNING", ["fix _1_.py", "_.env"]))
+        said = [m for m in self.h.db.load_task_messages(tid) if m["kind"] == "FOLLOWUP"][-1]["body"]
+        self.assertEqual(said, "here is the files\n\n📎 `fix _1_.py`, `_.env`")
+        self.assertIn("task-context/fix _1_.py", self.h.queued("BLOOP")[-1].body)
+        self.assertIn("print(1", self.sw._read_context(t, "task-context/fix _1_.py", 0, 0))
+        self.assertEqual(t["untrusted"], [webguard.CONTEXT])
+        self.sw._finish(tid, "DONE", "r")
+        P.SwarmOrchestrator(self.h.agents, self.h.ws, self.h.db)   # (a restart sweeps)
+        await self.sw.continue_task(tid, "", files=[("fix (1).py", "print(2)")])   # the newer version takes its place
+        self.assertIn("print(2)", self.sw._read_context(t, "task-context/fix _1_.py", 0, 0))
+        self.assertEqual(len(t["context_files"]), 2)
+        self.sw.delete_task(tid)
+        self.assertFalse(self.folder(tid).exists())
+
+    async def test_files_from_the_person_next_to_a_clients(self):
+        tid = await self.submit(context_files={"a": "x"})
+        await self.sw.continue_task(tid, "hi", files=[("b", "y")])
+        self.sw._finish(tid, "DONE", "r")
+        self.assertEqual(os.listdir(self.folder(tid)), ["b"])
+        with self.assertRaisesRegex(ValueError, "deleted when it ended"): await self.sw.continue_task(tid, "", files=[("c", "z")])
+        self.assertEqual(os.listdir(self.folder(tid)), ["b"])
+
+    async def test_too_much_from_the_person_changes_nothing(self):
+        tid = await self.submit()
+        self.sw._finish(tid, "DONE", "r")
+        for files in ([("a", "x" * (C.MAX_FILE_BYTES + 1))], [(f"{i}", "x") for i in range(C.MAX_FILES + 1)]):
+            with self.assertRaises(ValueError): await self.sw.continue_task(tid, "x", files=files)
+        self.assertEqual(self.sw.tasks[tid]["status"], "DONE")
+        self.assertNotIn("user_files", self.sw.tasks[tid])
+        self.assertEqual(list(C.tidy([("a.b", "1"), ("A.b", "2"), ("x/../..", "3"), ("C:\\d\\e.py", "4")])), ["a.b", "A-2.b", "_", "e.py"])
 
     async def test_bad_input_starts_no_task(self):
         for kw in ({"output_format": "xml"}, {"context_files": {"../a": "x"}}):
@@ -216,7 +258,7 @@ class Tools(unittest.TestCase):
         tree = ast.parse((Path(P.__file__).parent / "main.py").read_text())
         tools = {f.name: [a.arg for a in f.args.args] for f in tree.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                  and any(ast.unparse(d) == "mcp.tool()" for d in f.decorator_list)}
-        self.assertEqual(tools["submit_task"], ["goal", "lead_agent", "output_format", "context_files"])
+        self.assertEqual(tools["submit_task"], ["goal", "lead_agent", "output_format", "context_files", "deny_all"])
         self.assertEqual(tools["get_task"], ["task_id"])
         self.assertEqual(tools["cancel_task"], ["task_id"])
 

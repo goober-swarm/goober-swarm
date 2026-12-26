@@ -372,6 +372,9 @@
               flex-direction:column; gap:8px; cursor:zoom-out; }
   #lightbox img { max-width:96vw; max-height:88vh; border-radius:6px; background:#fff; }
   #lightbox .cap { color:var(--text-2); font-size:12.5px; }
+  #staged:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; flex-shrink:0; }
+  #staged span { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:6px; padding:3px 4px 3px 8px; font-size:12px; }
+  #staged img { height:28px; border-radius:3px; }
   .chatbar.drop { outline:2px dashed var(--link); }
   .eye { font-size:11px; }
   .credit { font-size:11.5px; color:var(--muted); text-decoration:none; white-space:nowrap; }
@@ -469,9 +472,10 @@
   <div class="chatwrap"><div id="chatlog"></div>
     <button id="newpill" onclick="stickBottom()">↓ new messages</button></div>
   <div id="cmdhint"></div>
+  <div id="staged" aria-label="Attached files" hidden></div>
   <div class="chatbar" id="chatbar">
-    <input type="file" id="imgin" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="attachFiles(this.files); this.value=''">
-    <button aria-label="Attach an image" class="sec" onclick="$('imgin').click()" title="Attach a screenshot or mockup (or paste / drop an image)">📎</button>
+    <input type="file" id="filein" multiple hidden onchange="attachFiles([...this.files]); this.value=''">
+    <button aria-label="Attach files" class="sec" onclick="$('filein').click()" title="Attach images, text or code files (or paste / drop them)">📎</button>
     <textarea id="chatin" aria-label="Message" oninput="cmdHint()" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatSend();}"></textarea>
     <button onclick="chatSend()">Send</button>
     <a class="q" data-doc="webapp.html#messaging" style="align-self:center"></a>
@@ -1826,7 +1830,9 @@ async function newChat() {
 const CHATTY = /^\s*(please\s+)?(start|have|begin|let'?s have|let them have|make them have)?\s*(a|an)?\s*(conversation|chat|discussion|debate|talk)\b/i;
 function openTask(tid) { selTask = tid; showTab('chat'); }
 async function chatSend() {
-  const el = $('chatin'), t = el.value.trim(); if (!t) return;
+  const el = $('chatin'), t = el.value.trim();
+  if ((staged[selTask] || []).length) return sendStaged(selTask, t);
+  if (!t) return;
   const dmm = t.match(/^@([A-Za-z]+)[\s:,]+([\s\S]+)$/);
   el.value = ''; $('cmdhint').style.display = 'none'; stickBottom();
   if (/^[\/+]/.test(t)) return runCommand(t);
@@ -2135,25 +2141,59 @@ function playFrames(id) {
   let i = 0;
   players[id] = setInterval(() => { i = (i + 1) % fr.length; const el = $(id); if (el) el.src = fr[i].src; else clearInterval(players[id]); }, 350);
 }
-async function attachFiles(files) {
-  const t = selTask && last.tasks.find(x => x.id === selTask);
-  if (!t) return toast('Open a task first, then attach images to it', true);
-  for (const f of [...files].filter(f => f.type.startsWith('image/'))) {
-    if (f.size > 8e6) { toast(`${f.name} is over 8 MB`, true); continue; }
-    const text = $('chatin').value.trim(); $('chatin').value = '';
-    const r = await fetch(`/api/tasks/${t.id}/image?text=${encodeURIComponent(text)}`, {method:'POST', headers:{'Content-Type':f.type}, body:f});
-    toast(r.ok ? 'Image sent' : 'Upload failed', !r.ok);
+const staged = {};   // task id -> files waiting for Send: {name, size, image: a data URL} or {name, size, text}
+let sending = false;
+function readAs(f, how) { return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r[how](f); }); }
+async function readAttachment(f) {
+  if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(f.type)) {
+    if (f.size > 8 * 1024 * 1024) throw Error(`${f.name} is over 8 MB`);
+    return {name:f.name, size:f.size, image:await readAs(f, 'readAsDataURL')};
   }
-  stickBottom(); tick();
+  if (f.size > 200000) throw Error(`${f.name} is over 200 kB, the most a text file can be`);
+  let text;
+  try { text = new TextDecoder('utf-8', {fatal:true}).decode(await readAs(f, 'readAsArrayBuffer')); } catch (e) {}
+  if (text === undefined || text.includes('\0')) throw Error(`${f.name} can't be attached: only images and text or code files work here`);
+  return {name:f.name, size:f.size, text};
+}
+async function attachFiles(files) {
+  const tid = selTask, t = tid && last.tasks.find(x => x.id === tid);
+  if (!t) return toast('Open a task first, then attach files to it', true);
+  for (const f of files) {
+    try { const a = await readAttachment(f); (staged[tid] = staged[tid] || []).push(a); }
+    catch (e) { toast(e.message || `${f.name} could not be read`, true); }
+  }
+  drawStaged(); $('chatin').focus();
+}
+function unstage(i) { staged[selTask].splice(i, 1); drawStaged(); $('chatin').focus(); }
+let stagedKey = '';
+function drawStaged() {
+  const list = staged[selTask] || [], key = selTask + '|' + list.map(a => a.name + a.size).join('|');
+  if (key === stagedKey) return;
+  stagedKey = key; $('staged').hidden = !list.length;
+  $('staged').innerHTML = list.map((a, i) => `<span>${a.image ? `<img src="${a.image}" alt="">` : '📄'} ${esc(a.name)} <small>${Math.max(1, Math.round(a.size / 1000))} kB</small>
+    <button class="mini sec" onclick="unstage(${i})" aria-label="Remove ${escA(a.name)}">✕</button></span>`).join('');
+}
+async function sendStaged(tid, text) {
+  if (sending) return;
+  sending = true;
+  const list = staged[tid], n = list.length;
+  try {
+    const d = await api(`/api/tasks/${tid}/message`, {text, files:list.filter(a => !a.image).map(a => ({name:a.name, text:a.text})),
+      images:list.filter(a => a.image).map(a => a.image)}, `Sent with ${n} file${n > 1 ? 's' : ''}`);
+    if (!d) return;   // (the text and the files stay, to try again)
+    staged[tid] = list.slice(n); drawStaged();
+    if (selTask === tid && $('chatin').value.trim() === text) $('chatin').value = '';
+    stickBottom();
+  } finally { sending = false; }
 }
 $('chatin').addEventListener('paste', e => {
-  const imgs = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith('image/'));
-  if (imgs.length) { e.preventDefault(); attachFiles(imgs); }
+  const files = [...(e.clipboardData || {}).files || []];
+  if (files.length) { e.preventDefault(); attachFiles(files); }
 });
 for (const el of [$('chatbar'), $('chatlog')]) {
   el.addEventListener('dragover', e => { e.preventDefault(); $('chatbar').classList.add('drop'); });
   el.addEventListener('dragleave', () => $('chatbar').classList.remove('drop'));
-  el.addEventListener('drop', e => { e.preventDefault(); $('chatbar').classList.remove('drop'); attachFiles(e.dataTransfer.files); });
+  el.addEventListener('drop', e => { e.preventDefault(); $('chatbar').classList.remove('drop'); attachFiles([...e.dataTransfer.files]); });
 }
 const startedAt = {};
 function since(tid, name) {  // how long a Goober has been on its current turn (seen by this page)
@@ -2463,6 +2503,7 @@ function renderChat(d, fromThread) {
   $('taskhead').innerHTML = t ? taskCard(t, d, true)
     : `<div class="tk" style="cursor:default"><b>Activity</b> <span class="meta">· everything the swarm says, across all tasks. Open a task
        from <a href="#tasks" onclick="showTab('tasks'); return false" style="color:var(--link)">Tasks</a> to talk to it; typing below starts a new task.</span></div>`;
+  drawStaged();
   $('chatin').placeholder = t
     ? (t.asking ? `Answer ${t.asking.agent}'s question…` : t.kind === 'chat' ? 'Join the conversation…' : `Message ${t.lead} (the lead)${t.status !== 'RUNNING' ? ' — reopens the task' : ''}… · @NAME message = one Goober`)
     : 'Start a new task… · @NAME message = talk to one Goober';

@@ -1,4 +1,4 @@
-import asyncio, functools, json, logging, os, socket, time
+import asyncio, base64, functools, json, logging, os, socket, time
 from pathlib import Path
 from typing import Annotated, Dict, List, Literal, Optional
 import uvicorn
@@ -109,12 +109,14 @@ class CancelledTask(BaseModel):
 
 @mcp.tool()
 async def submit_task(goal: str, lead_agent: str = "", output_format: str = "",
-                      context_files: Optional[Dict[str, str]] = None) -> Annotated[CallToolResult, SubmittedTask]:
+                      context_files: Optional[Dict[str, str]] = None,
+                      deny_all: bool = False) -> Annotated[CallToolResult, SubmittedTask]:
     """Submit a coding or research goal to the Goober AI swarm. The orchestrator picks the lead automatically unless
     `lead_agent` names one. Returns the `task_id`; poll get_task with it. `output_format` "json": the final answer is one
     raw JSON value, checked, with one retry. `context_files`: text files for the task by relative name, for example
-    {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends."""
-    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files)
+    {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends.
+    `deny_all` true: whatever needs a person's permission in this task is refused at once, and nobody is asked."""
+    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files, deny_all=deny_all)
     except ValueError as e: raise ToolError(str(e)) from e
     text = f"Submitted task {tid}"
     return CallToolResult(content=[TextContent(type="text", text=text)],
@@ -936,6 +938,23 @@ async def view_shot(path: str):
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 
 
+IMAGES_MAX = 6   # one Goober turn gets no more
+
+
+def _store_image(tid: str, data: bytes, ext: str, n: int = 0) -> str:
+    path = browser.new_shot_prefix(ws_mgr.root, tid, f"u{n or ''}-").with_suffix("." + ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return str(path)
+
+
+class AttachedFile(BaseModel): name: str; text: str
+class MessageReq(BaseModel):
+    text: str = ""
+    files: List[AttachedFile] = []   # text files; Goobers read them as task-context/<name>
+    images: List[str] = []           # data URLs: png, jpeg, webp or gif, max 8 MB each
+
+
 @app.post("/api/tasks/{tid}/image")
 async def api_task_image(tid: str, request: Request, text: str = ""):
     """Attach an image (raw body; png, jpeg, webp or gif, max 8 MB) to a task's thread, with optional text.
@@ -945,18 +964,29 @@ async def api_task_image(tid: str, request: Request, text: str = ""):
     if not ext: raise HTTPException(415, "Send a png, jpeg, webp or gif image")
     data = await request.body()
     if not data or len(data) > 8 * 1024 * 1024: raise HTTPException(413, "Images up to 8 MB")
-    path = browser.new_shot_prefix(ws_mgr.root, tid, "u").with_suffix("." + ext)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    try: return {"task_id": await swarm.continue_task(tid, text, images=[str(path)])}
+    try: return {"task_id": await swarm.continue_task(tid, text, images=[_store_image(tid, data, ext)])}
     except ValueError as e: raise HTTPException(404, str(e))
 
 
 @app.post("/api/tasks/{tid}/message")
-async def api_task_message(tid: str, req: TextReq):
-    """Send a follow-up into a task's thread. Goes to the lead (or into a conversation); reopens a finished task."""
-    try: return {"task_id": await swarm.continue_task(tid, req.text)}
-    except ValueError as e: raise HTTPException(404, str(e))
+async def api_task_message(tid: str, req: MessageReq):
+    """Send a follow-up into a task's thread. Goes to the lead (or into a conversation); reopens a finished task.
+    `files` are text files (`name`, `text`; 20 per task, 200 kB each, 1 MB together) and `images` are data URLs."""
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    if len(req.images) > IMAGES_MAX: raise HTTPException(413, f"At most {IMAGES_MAX} images in one message")
+    images = []
+    for url in req.images:
+        head, _, body = url.partition(";base64,")
+        if not (ext := IMAGE_TYPES.get(head.removeprefix("data:"))): raise HTTPException(415, "Images must be png, jpeg, webp or gif")
+        try: data = base64.b64decode(body, validate=True)
+        except ValueError: raise HTTPException(422, "An image could not be read") from None
+        if not data or len(data) > 8 * 1024 * 1024: raise HTTPException(413, "Images up to 8 MB")
+        images.append((data, ext))
+    try:
+        return {"task_id": await swarm.continue_task(
+            tid, req.text, images=[_store_image(tid, d, x, n) for n, (d, x) in enumerate(images, 1)],
+            files=[(f.name, f.text) for f in req.files])}
+    except ValueError as e: raise HTTPException(422 if req.files else 404, str(e))
 
 
 class TopicReq(BaseModel): topic: str = ""; size: int = 4
@@ -1146,8 +1176,9 @@ async def api_network_log(task: str = "", limit: int = 500, before: float = 0, d
 
 @app.post("/api/runs/{rid}")
 async def api_run_decision(rid: str, req: RunDecisionReq):
-    """Answer a pending @RUN: `allow` (once), `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
-    if req.decision not in ("allow", "always", "deny"): raise HTTPException(400, "decision: allow | always | deny")
+    """Answer a pending @RUN: `allow` (once), `task` (this and the rest of the task),
+    `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
+    if req.decision not in ("allow", "task", "always", "deny"): raise HTTPException(400, "decision: allow | task | always | deny")
     try: return {"decision": await swarm.decide_run(rid, req.decision, req.pattern)}
     except ValueError as e: raise HTTPException(404, str(e))
 

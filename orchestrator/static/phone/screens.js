@@ -27,8 +27,8 @@ const HTML = `
     <button id="newpill" data-do="bottom">↓ New messages</button>
   </div>
   <div class="composer">
-    <input type="file" id="img" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-    <button class="round" id="clip" data-do="pick" title="Attach an image" aria-label="Attach an image">＋</button>
+    <input type="file" id="img" hidden>
+    <button class="round" id="clip" data-do="pick" title="Attach an image or a text file" aria-label="Attach an image or a text file">＋</button>
     <textarea id="msg" rows="1" aria-label="Message" placeholder="Ask the swarm"></textarea>
     <button class="round send" id="send" data-do="send" title="Send" aria-label="Send">↑</button>
   </div>
@@ -675,7 +675,7 @@ function vsend() {
 }
 async function attach(file) {
   if (!file) return;
-  if (!sel) { toast('Start the task first, then add images'); return; }
+  if (!sel) { toast('Start the task first, then add files'); return; }
   const text = $('msg').value.trim(); $('msg').value = ''; grow($('msg'), 'send');
   try { await conn.attach(sel, file, text); stick = true; loadThread(); } catch (e) { toast(e.message); }
 }

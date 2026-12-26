@@ -9,7 +9,8 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "opened_at", "opened_steps", "leads", "paused_at", "budget_paused", "waiting_since", "repo",
              "unanswered", "no_push",
              "untrusted",   # what a stranger wrote that the task has read: a restart must not make it trusted (#352)
-             "output_format", "json_retried", "context_files", "error", "paused_why")  # extra task fields kept in the JSON `meta` column
+             "output_format", "json_retried", "context_files", "user_files", "error", "paused_why",
+             "deny_all")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [

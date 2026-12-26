@@ -41,7 +41,7 @@ the commit and pull request. Its prompt names the teammates who are free right n
 Two budgets keep it that way, and both are lifted when no other Goober is available:
 
 - **Reading.** It reads at most {{lead_read_budget}} files in a task (re-reading them, and the files the task changed,
-  is free; printing files with `cat`, `sed -n`, `nl` or `head` in `goober_run` counts too). A goal that needs many files read,
+  is free, and so are paths that don't exist; printing files with `cat`, `sed -n`, `nl` or `head` in `goober_run` counts too). A goal that needs many files read,
   like a review, an audit or "go through the code", gets its reading split: each part is a group of files plus what to
   look for, helpers read in parallel and report their findings, and the lead combines them.
 - **Building.** It changes at most {{lead_write_budget}} files of its own. Files it already changed, and files its parts

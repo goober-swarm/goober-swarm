@@ -39,6 +39,14 @@ With `submit_task(goal, output_format="json")` the Goober answers with one JSON 
 swarm checks the answer and asks once more if it isn't valid JSON. If the second one isn't either, the task ends as `FAILED` and
 `final_output` keeps the raw answer.
 
+## Tasks that ask nobody {#deny-all}
+
+With `submit_task(goal, deny_all=true)` you aren't asked to allow a step or to answer a question in that task, not in the app, on the phone
+or in Telegram. A step that would need your permission (a command that isn't on your allowlist, cloning, a pull request) is refused at once and
+noted in the task. The Goober is told, and goes on without it. What needs no permission works as always, and your other tasks ask you as before.
+A site that isn't on the list is still asked about, because that list belongs to the whole swarm. Use it for work that only needs an answer,
+such as writing, handed in by a program.
+
 ## Context files {#context}
 
 `context_files` gives a task its own text files: `{"context/brief.md": "…"}`.
