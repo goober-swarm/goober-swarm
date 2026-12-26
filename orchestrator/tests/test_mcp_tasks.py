@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +85,10 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No such attached file: nope.md", body)
         self.assertEqual(self.sw.tasks[tid]["untrusted"], [webguard.CONTEXT])
         self.assertEqual(DB.SwarmDB(str(self.h.db.db_path)).load_tasks()[tid]["untrusted"], [webguard.CONTEXT])   # over a restart
+
+    async def test_tasks_made_in_the_same_millisecond_are_two_tasks(self):
+        with unittest.mock.patch.object(P.time, "time", return_value=1700000000.0):
+            self.assertEqual(len({self.h.task(goal=str(i)) for i in range(3)}), 3)
 
     async def test_a_repo_file_keeps_its_own_name(self):
         tid = await self.submit(context_files={"a.py": "attached"})
