@@ -45,6 +45,12 @@ class WebAppUIContract(unittest.TestCase):
         self.assertNotRegex(self.html, r"#approvec \{[^}]*display:none")
         self.assertIn("$('approvec').hidden = !n", self.script)
 
+    def test_the_chat_takes_any_text_file_and_says_no_out_loud(self):
+        # A .py file was dropped without a word: the picker and attachFiles() took images only.
+        self.assertRegex(self.html, r'<input type="file" id="filein" multiple hidden onchange="attachFiles\(\[\.\.\.this\.files\]\)')
+        self.assertIn("can't be attached: only images and text or code files work here", self.script)
+        self.assertIn("files:list.filter(a => !a.image)", self.script)
+
     def test_paired_devices(self):
         # #289: the notice is a button shown with `hidden`, and Settings has everything the owner needs.
         self.assertRegex(self.html, r'<button class="badge" id="devnote" hidden')

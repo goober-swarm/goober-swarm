@@ -122,7 +122,7 @@ instructions, but a model can fall for it anyway. So the swarm remembers what a 
 | Repositories a Goober clones | Cloning another repository |
 | What a command downloads from a site | Pushes and pull requests |
 | Messages from other swarms | Comments and new issues on GitHub |
-| Files an MCP client attached to the task | |
+| Text files attached to the task, by you or an MCP client | |
 
 This also holds with *Allow everything*. The question says what the task read. Answer it with **Allow once**, **Allow everything in this
 task** or **Deny**. Allow a step only if it fits what you asked for.

@@ -14,7 +14,7 @@ import task_sandbox
 READS_MAX = 60       # fetches and searches per task; a new message from the person starts the count again
 ANSWER_MAX = 4000    # characters of a reader's answer that reach the Goober that asked
 
-CONTEXT = "files a client attached"
+CONTEXT = "files attached to the task"
 PAGES, ISSUE, CLONE, SWARM, COMMAND = ("a web page or search results", "an issue by someone without write access",
                                        "a repository it cloned", "a message from another swarm",
                                        "what a command got from the internet")
