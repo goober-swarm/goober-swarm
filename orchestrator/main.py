@@ -1174,8 +1174,9 @@ async def api_network_log(task: str = "", limit: int = 500, before: float = 0, d
 
 @app.post("/api/runs/{rid}")
 async def api_run_decision(rid: str, req: RunDecisionReq):
-    """Answer a pending @RUN: `allow` (once), `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
-    if req.decision not in ("allow", "always", "deny"): raise HTTPException(400, "decision: allow | always | deny")
+    """Answer a pending @RUN: `allow` (once), `task` (this and the rest of the task),
+    `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
+    if req.decision not in ("allow", "task", "always", "deny"): raise HTTPException(400, "decision: allow | task | always | deny")
     try: return {"decision": await swarm.decide_run(rid, req.decision, req.pattern)}
     except ValueError as e: raise HTTPException(404, str(e))
 

@@ -51,6 +51,14 @@ class WebAppUIContract(unittest.TestCase):
         self.assertIn("can't be attached: only images and text or code files work here", self.script)
         self.assertIn("files:list.filter(a => !a.image)", self.script)
 
+    def test_the_server_takes_every_answer_the_approval_card_offers(self):
+        # "Allow everything in this task" sent "task", which the endpoint refused: decision: allow | always | deny.
+        offered = set(re.findall(r"decideRun\('\$\{rid\}','(\w+)'", self.script))
+        self.assertEqual(offered, {"allow", "task", "always", "deny"})
+        api = (ROOT / "main.py").read_text().split("async def api_run_decision", 1)[1]
+        taken = re.search(r"req\.decision not in \(([^)]*)\)", api)[1]
+        self.assertEqual(set(re.findall(r'"(\w+)"', taken)), offered)
+
     def test_paired_devices(self):
         # #289: the notice is a button shown with `hidden`, and Settings has everything the owner needs.
         self.assertRegex(self.html, r'<button class="badge" id="devnote" hidden')

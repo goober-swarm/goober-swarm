@@ -1409,9 +1409,13 @@ class SwarmOrchestrator:
         return f"[FS OK] Edited {path} ({len(hunks)} change{'s' if len(hunks) > 1 else ''})" if res.startswith("[FS OK]") else res
 
     def _lead_may_read(self, task: dict, lead: str, path: str) -> bool:
-        """Lead read budget: files the task changed, and files already read, are free; new ones count. Unlimited when
-        nobody else could take a reading part."""
-        path = split_range(path)[0].strip().lstrip("./")
+        """Lead read budget: files the task changed, and files already read, are free; new ones count, and a path that
+        doesn't exist isn't a file read. Unlimited when nobody else could take a reading part."""
+        path = split_range(path)[0].strip()
+        try:
+            if not self.ws._safe_path(path).exists(): return True   # (the read itself says so)
+        except (OSError, ValueError): return True
+        path = path.removeprefix(f"{self.ws.active_repo}/").lstrip("./")
         read = task.setdefault("lead_reads", [])
         if path in read or path in task.get("files", []): return True
         if len(read) >= LEAD_READ_BUDGET and self._candidates("", exclude=(lead,), n=1): return False

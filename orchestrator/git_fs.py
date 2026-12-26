@@ -350,7 +350,8 @@ class WorkspaceManager:
     HIDDEN = (".goober_swarm.db", ".env", ".goober")  # .goober: swarm scratch (screenshots, server logs)
 
     def _safe_path(self, rel_path: str) -> Path:
-        target = (self.active_repo / rel_path.strip().strip("`'\"").lstrip("/")).resolve()
+        rel = rel_path.strip().strip("`'\"").removeprefix(f"{self.active_repo}/")   # (a full path into the repo works too)
+        target = (self.active_repo / rel.lstrip("/")).resolve()
         if not target.is_relative_to(self.active_repo):
             raise PermissionError(f"Blocked path: {rel_path}")
         if any(part.startswith(self.HIDDEN) for part in target.relative_to(self.root).parts):
