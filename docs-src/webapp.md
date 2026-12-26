@@ -145,7 +145,7 @@ Other files, such as PDFs and zip files, are refused with a message.
 - **❓ asks you**: a Goober needs something only you know. Your next message in the task goes to it.
 - **wants to run**: a command waiting for your OK ([running commands](concepts.html#running)). **✓ Allow once**,
   **✓ Allow everything in this task** (this one, the others waiting and all that follow, until the task ends; `/allow all` does the
-  same; a new site still asks), **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
+  same; a new site still asks, and this button on such a question allows that site for the task too), **✓ Always allow…** (edit the pattern, e.g. `npm test` or `pytest*`), or **✗ Deny**. Output shows up as ▶ lines. When it
   says "and let it reach example.com", you also allow that [site](concepts.html#sandbox): once, or always. When it says what the task read, see
   [after reading a stranger's text](security.html#reading).
 - **The ring** shows how long the question waits. After that it counts as a no, and the Goober goes on ([details](security.html#questions)).

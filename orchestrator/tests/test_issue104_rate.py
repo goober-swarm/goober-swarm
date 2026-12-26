@@ -5,6 +5,7 @@ cooldown already had) instead of excluding it, and the penalty expires: it is no
 
 Standard library only:  python3 -m unittest discover -s orchestrator/tests -v
 """
+import asyncio
 import unittest
 from unittest import mock
 
@@ -21,6 +22,19 @@ class RateLimitScoringTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(sw._rate_now("SPLAT"))
             self.assertLess(sw._prescore("SPLAT", "x", role="lead"), before - 0.5)
             self.assertEqual(sw._candidates("x", exclude=("BLOOP",), n=1, role="lead"), ["ZORP"])
+
+    async def test_a_reroute_goes_to_a_goober_that_can_start_now(self):
+        # task-1798318618435: the part went to GOOBER, who looked idle while its last reply's tests ran, and waited minutes
+        for how in ("working", "queued"):
+            async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
+                sw = h.swarm
+                tid = h.task()
+                self.assertEqual(sw._candidates("goal", exclude=("BLOOP",), n=1), ["SPLAT"])
+                if how == "working": sw.working.add("SPLAT")
+                else: sw.queues.setdefault("SPLAT", asyncio.Queue()).put_nowait(P.Msg("other", "USER", "SPLAT", "g", "b"))
+                sw._load = lambda name: 0   # SPLAT stays the better one
+                self.assertTrue(await sw._reroute(P.Msg(tid, "ORCHESTRATOR", "BLOOP", "goal", "go on"), sw.tasks[tid], "returned ERROR"))
+                self.assertEqual(sw.tasks[tid]["lead"], "ZORP", how)
 
     async def test_a_rate_limit_reroutes_to_a_goober_that_is_not_rate_limited(self):
         async with Harness(names=("BLOOP", "SPLAT", "ZORP")) as h:
