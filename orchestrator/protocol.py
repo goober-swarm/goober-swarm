@@ -923,6 +923,7 @@ class SwarmOrchestrator:
     def _ask_person(self, tid: str, agent: str, cmd: str, sub: str, **what):
         """Puts a step in front of the person."""
         rid, now, minutes = f"r{int(time.time() * 1000)}{random.randint(10, 99)}", time.time(), self.settings["ask_minutes"]
+        while rid in self.pending_runs: rid = f"r{int(rid[1:]) + 1}"   # several in one millisecond: none may replace another
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": now,
                                   "expires": now + minutes * 60 if minutes else 0, "port": 0, "why": self._guarded(tid), **what}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
