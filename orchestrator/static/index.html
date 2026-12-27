@@ -1880,6 +1880,11 @@ async function decideRun(rid, decision, cmd) {
   }
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
+async function stopJob(tid, jid, ev) {
+  ev.stopPropagation();
+  if (await ask({title: `Stop job ${jid}?`, text: 'The files it made so far come back into the project. It does not start again by itself.', ok: 'Stop it', danger: true}))
+    api(`/api/tasks/${tid}/jobs/${jid}/stop`, {}, `Stopped ${jid}`);
+}
 async function allowTask(tid) {
   const d = await api(`/api/tasks/${tid}/allow`, {});
   if (d) toast(`Everything in this task is allowed${d.answered ? `, also the ${d.answered} waiting` : ''}. A new site still asks.`);
@@ -2308,6 +2313,7 @@ function taskCard(t, d, full) {
     t.usage && t.usage.tokens ? `<span title="tokens the Goobers' CLIs reported for this task">🪙 ${t.usage.tokens.toLocaleString()} tokens</span>` : '',
     cnt('cancelled') ? `<span class="meta">⊘ ${cnt('cancelled')} cancelled</span>` : '',
     `⏱ ${dur}`,
+    (t.jobs || []).some(j => j.state === 'running') ? `<span class="working">⚙ ${t.jobs.filter(j => j.state === 'running').length} long job</span>` : '',
     run && act.length ? `<span class="working">${faces(act, 6)} working${!d.enabled ? ' (swarm OFF)' : ''}</span>` : '',
     t.phase ? `<span class="working">🗳 ${esc(t.phase)}…</span>` : '',
     (t.pending || []).length ? `<span style="color:#d29922">⚠ ${t.pending.length} to approve</span>` : '',
@@ -2340,6 +2346,12 @@ function taskCard(t, d, full) {
     ${full && (t.ledger || []).length ? `<details class="subsd"><summary>Task ledger (${t.ledger.length})</summary>
       <div class="subs">${t.ledger.map(e => `<div><span class="meta">${esc(e.kind)}</span> ${who(e.by)} ${esc(e.text)}</div>`).join('')}</div>
     </details>` : ''}
+    ${full && (t.jobs || []).length ? `<div class="subs jobs">${t.jobs.slice(-6).map(j => `<div class="sb" title="${escA(j.command)}">
+        <span class="ic">${{running: '▶', done: j.exit ? '✗' : '✓', stopped: '■', lost: '✗'}[j.state] || '?'}</span>
+        <span class="who">job ${esc(j.id)} · ${{running: 'running', done: `ended, exit ${esc(j.exit)}`, stopped: 'stopped', lost: 'gone: the VM restarted'}[j.state] || ''} · ${fmtDur((j.ended || now) - j.started)}</span>
+        <span class="txt">${esc(j.command)}${j.tail ? ` <i>→ ${esc(j.tail.trim().split('\n').pop().slice(0, 200))}</i>` : ''}</span>
+        ${j.state === 'running' ? `<button class="mini bad" onclick="stopJob('${t.id}', '${escA(j.id)}', event)" title="Stop this job. The files it made so far come back">Stop</button>` : ''}
+      </div>`).join('')}</div>` : ''}
     ${full && (subs.length || (t.files || []).length) ? `<details class="subsd" ${openSubs.has(t.id) ? 'open' : ''} ontoggle="this.open ? openSubs.add('${t.id}') : openSubs.delete('${t.id}')">
       <summary>Subtasks${(t.files || []).length ? ' & files' : ''} ${q('concepts.html#subtasks')}</summary>
       ${subs.length ? `<div class="subs">${sublist}</div>` : ''}

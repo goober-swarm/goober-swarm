@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import jobs
 import selfdev
 import task_sandbox as S
 
@@ -44,6 +45,18 @@ def small_repo(root: Path, line: str) -> tuple:
     return root, git("rev-parse", "HEAD")
 
 
+async def long_job(client, ws: Path, repo: Path) -> str:
+    """A job (jobs.py), watched as the swarm does. Its process stays when the caller's connection is gone."""
+    job = await jobs.start(client, ws, repo, "check", "j1", "sleep 8; echo made by the job | tee job.txt", [], "check")
+    for _ in range(30):
+        await asyncio.sleep(1)
+        seen = await jobs.look(job)
+        if seen and not seen["running"]: break
+    note = await jobs.finish(client, job)
+    await jobs.drop(client, job)
+    return f"exit {(seen or {}).get('exit')}\n{(seen or {}).get('tail')}{note}"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gate", type=Path); ap.add_argument("--cargo", type=Path)
@@ -61,6 +74,9 @@ def main(argv=None) -> int:
             t0 = time.time()
             out = asyncio.run(S.run_command(client, ws, repo, "check", cmd, 120, S.sites_for(cmd) if sites is None else sites))
             say("[RUN ERROR]" not in out and all(x in out for x in has) and not any(x in out for x in hasnt), what, out, t0)
+        t0 = time.time()
+        out = asyncio.run(long_job(client, ws, repo))
+        say("made by the job" in out and "job.txt (new)" in out and "exit 0" in out, "a background job runs on and its file comes back", out, t0)
         asyncio.run(S.end_task(client, "check"))
         for what, line, want in (("the commit gate passes inside", "self.assertEqual(os.environ['HOME'], '/home/goober')", (True, "passed")),
                                  ("the commit gate fails when a test does", "self.fail('on purpose')", (False, "tests"))):

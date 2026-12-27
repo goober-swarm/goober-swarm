@@ -197,7 +197,7 @@ _mcp_server: Optional[uvicorn.Server] = None
 # which the swarm puts in that turn's CLI environment; anything else gets an error, never a tool run.
 gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is: "
                                           "read, search, diff, run, edit, write, fetch, web, git, shot, "
-                                          "show, serve, split, to, cancel, wait, consult, ask, note, done, blocked.")
+                                          "show, serve, job, split, to, cancel, wait, consult, ask, note, done, blocked.")
 
 
 async def _gcall(ctx: Context, tool: str, **args) -> str:
@@ -287,6 +287,11 @@ async def gt_show(path: str, ctx: Context, caption: str = "") -> str:
 @gtools.tool(name="serve", description=goober_tools.TOOLS["serve"][0])
 async def gt_serve(command: str, port: str, ctx: Context, sites: str = "") -> str:
     return await _gcall(ctx, "serve", command=command, port=port, sites=sites)
+
+
+@gtools.tool(name="job", description=goober_tools.TOOLS["job"][0])
+async def gt_job(action: str, ctx: Context, command: str = "", id: str = "", sites: str = "") -> str:
+    return await _gcall(ctx, "job", action=action, command=command, id=id, sites=sites)
 
 
 @gtools.tool(name="note", description=goober_tools.TOOLS["note"][0])
@@ -1198,6 +1203,14 @@ async def api_task_allow(tid: str):
     if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
     if swarm.tasks[tid]["status"] not in ("RUNNING", "PAUSED"): raise HTTPException(409, "This task has ended. Send it a message first")
     return {"answered": swarm.allow_task(tid)}
+
+
+@app.post("/api/tasks/{tid}/jobs/{jid}/stop")
+async def api_job_stop(tid: str, jid: str):
+    """Stop a long-running job of this task. The files it made so far come back into the repo, and its Goober is told."""
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    try: return {"output": await swarm.stop_job(tid, jid, by="USER")}
+    except ValueError as e: raise HTTPException(409, str(e))
 
 
 @app.post("/api/tasks/{tid}/cancel")

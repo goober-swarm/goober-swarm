@@ -51,7 +51,7 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
            {"name": ("teammate name", True), "brief": ("complete brief", True)}),
     "handoff": ("HELPER ONLY: hand your current part to a teammate with the reason and what you have done so far. Leave name out to let the swarm choose.", {"name": ("teammate name (optional)", False), "reason": ("why you are handing off", True)}),
     "cancel": ("LEAD ONLY: stop parts you no longer need.", {"parts": ("part ids, e.g. s4,s5", True)}),
-    "wait": ("LEAD ONLY: nothing to do until your running parts report; end your turn after this.", {}),
+    "wait": ("Nothing to do until your running parts (or a job) report; end your turn after this.", {}),
     "git": ("Git and GitHub. action: status | commit (arg = message: runs the tests, pushes your branch, opens or "
             "updates the pull request) | sync (rebase onto main; after fixing conflicts with edit, sync again; arg abort "
             "gives up) | resolve (arg = path|both, mine or upstream) | pr (arg = title|description) | issue (arg = "
@@ -68,6 +68,12 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "serve": ("Start a dev server in the background (for shot); it stops when the task ends.",
               {"command": ("the command", True), "port": ("its port", True),
                "sites": ("sites it must reach (optional, as for run)", False)}),
+    "job": ("Run a command that takes longer than 3 minutes (up to 24 hours) in the background: a long download, build or test. action: start "
+            "(command, sites) | status | stop (id). It works on its own copy of the repo; when it ends you get its output, and the "
+            "files it changed come back (up to 16 MB each, 128 MB in all: let it write several smaller or compressed files). "
+            "With nothing else to do, call goober_wait and end your turn: you are called when it ends.",
+            {"action": ("start|status|stop", True), "command": ("the command (start)", False), "id": ("the job, e.g. j1 (stop)", False),
+             "sites": ("sites it must reach (optional, as for run)", False)}),
     "note": ("Add to the task's shared ledger, which every teammate sees. kind: finding, decision, interface, "
              "blocker or progress (the lead's running note of what is done and left).",
              {"kind": ("finding|decision|interface|blocker|progress", True), "text": ("the note", True)}),
@@ -83,9 +89,9 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
 }
 DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff"}
 GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "CREATE_ISSUE", "REPOS", "CLONE"}
-LEAD_ONLY = {"split", "to", "cancel", "wait"}
+LEAD_ONLY = {"split", "to", "cancel"}
 
-_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
+_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|JOB|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
                   r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|CREATE_ISSUE|REPOS|CLONE)\b)?")
 
 
@@ -150,6 +156,13 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "cmd", "SHOW", a["path"].strip() + (f"|{a['caption'].strip()}" if a.get("caption", "").strip() else "")
     if tool == "serve":
         return "cmd", "SERVE", task_sandbox.with_sites(a.get("sites", "").split(), f"{a['command'].strip()}|{a['port'].strip()}")
+    if tool == "job":
+        action, jid = a["action"].strip().lower(), a.get("id", "").strip().lower()
+        if action not in ("start", "status", "stop"): raise ValueError(f"job: unknown action {a['action']!r}")
+        if action == "start":
+            if not a.get("command", "").strip(): raise ValueError("job: `command` is required")
+            return "cmd", "JOB", "start " + task_sandbox.with_sites(a.get("sites", "").split(), a["command"].strip())
+        return "cmd", "JOB", f"{action} {jid}".strip()
     if tool == "run":
         return "cmd", "RUN", task_sandbox.with_sites(a.get("sites", "").split(), a["command"].strip())
     if tool == "consult":

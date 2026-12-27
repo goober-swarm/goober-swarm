@@ -119,7 +119,8 @@ who gets them.
 
 ## Running commands {#running}
 
-`goober_run` runs a shell command in the active repository and `goober_serve` starts a background dev server. What's allowed is
+`goober_run` runs a shell command in the active repository (for at most 3 minutes), `goober_job` one that takes longer, and
+`goober_serve` starts a background dev server. What's allowed is
 **your** choice (setting *Running commands*):
 
 | Mode | What happens |
@@ -127,6 +128,12 @@ who gets them.
 | ⛔ Off | Goobers can't run commands; they're told to do without. |
 | ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**, or [a Goober judges it](security.html#questions). |
 | ⚠ Allow everything | Every command runs without asking. In the sandbox, a site that isn't on your list still asks, and so does a task that has [read a stranger's text](security.html#reading). |
+
+A **job** (`goober_job`) runs in the background for up to 24 hours: a long download, build or test. It follows the same rules as a
+command: your run setting, the sandbox and its sites. It needs the sandbox to be on. The task shows each job with its last line of
+output and a **Stop** button. A job works on its own copy of the project. When it ends or you stop it, the files it changed come
+back, up to 16 MB each and 128 MB in all; bigger ones are lost, and the Goober is told so. An update of the app doesn't stop it, a
+restart of the VM does, and so does the end of its task. Pausing the task doesn't. At most two run at once in a task.
 
 Whatever the mode, every result a Goober gets back (command output, files, pages) is checked for your own secrets
 first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹withheld›`; one in disguise (reversed,

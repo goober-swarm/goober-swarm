@@ -27,6 +27,8 @@ def run(r: dict, tasks: Dict[str, dict], sandbox: bool) -> dict:
     elif r.get("git"):
         yes = {"COMMIT": "The work is tested, and pushed to the task's own branch on GitHub with a pull request. Nothing is merged.",
                "COMMENT": "A comment is posted on GitHub in your name.", "CREATE_ISSUE": "An issue is created on GitHub in your name."}[r["git"][0]]
+    elif r.get("job"):
+        yes = "It runs in the background until it is done, for at most 24 hours, in the sandbox: on a copy of the project, without your logins and keys. You can stop it in the task."
     else:
         yes = "It runs once" + (", in the sandbox: on a copy of the project, without your logins and keys." if sandbox else ", in the VM, where it can read your logins and keys.")
     return {"tid": r["tid"], "agent": r["agent"], "goal": _goal(tasks, r["tid"]), "cmd": r["cmd"][:1500], "at": r["ts"], "expires": r.get("expires") or 0,
