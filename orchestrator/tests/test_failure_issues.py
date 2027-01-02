@@ -275,15 +275,16 @@ class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
             h.swarm.reporter = F.FailureReporter(gh=gh, repo="o/r", path=Path(tmp.name) / "f.json")
             tid = h.task(goal="my private plan for acme corp", lead="SPLAT")
             for _ in range(F.THRESHOLD): h.swarm._on_turn("SPLAT", "TIMEOUT")
-            for _ in range(20):
+            feed = []
+            for _ in range(200):
                 await asyncio.sleep(0.01)
-                if any(c[0] == "POST" and c[1].endswith("/issues") for c in gh.calls): break
+                feed = [m for m in h.swarm.db.load_task_messages(tid) if "Filed issue:" in m["body"]]
+                if feed: break
             posts = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
             self.assertEqual(len(posts), 1)
             self.assertIn("SPLAT", posts[0][2]["title"])
             self.assertNotIn("acme", str(posts[0][2]))
             # #242: the task feed links to the filed issue (no private task content).
-            feed = [m for m in h.swarm.db.load_task_messages(tid) if "Filed issue:" in m["body"]]
             self.assertEqual(len(feed), 1)
             self.assertIn("https://github.com/o/r/issues/1", feed[0]["body"])
             self.assertNotIn("acme", feed[0]["body"])
@@ -299,8 +300,11 @@ class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(F.THRESHOLD): draft = h.swarm.reporter.turn("SPLAT", "TIMEOUT", "fake") or draft
             self.assertTrue(draft)
             h.swarm._file_issue(draft, tid)
-            await asyncio.sleep(0.05)
-            feed = [m for m in h.swarm.db.load_task_messages(tid) if "Filed issue:" in m["body"]]
+            feed = []
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                feed = [m for m in h.swarm.db.load_task_messages(tid) if "Filed issue:" in m["body"]]
+                if feed: break
             self.assertEqual(len(feed), 1)
             self.assertIn("https://github.com/o/r/issues/9", feed[0]["body"])
             posts = [c for c in gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
@@ -352,7 +356,11 @@ class SwarmHookTests(unittest.IsolatedAsyncioTestCase):
             draft = None
             for _ in range(F.THRESHOLD): draft = h.swarm.reporter.turn("SPLAT", "TIMEOUT", "fake") or draft
             h.swarm._file_issue(draft, tid)
-            await asyncio.sleep(0.05)
+            feed = []
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                feed = [m for m in h.swarm.db.load_task_messages(tid) if "Filed issue:" in m["body"]]
+                if feed: break
             # Simulate restart: new orchestrator over the same DB.
             agents2 = FakeAgents(("BLOOP", "SPLAT"))
             swarm2 = P.SwarmOrchestrator(agents2, h.ws, h.db)
