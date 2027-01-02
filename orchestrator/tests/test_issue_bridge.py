@@ -826,5 +826,65 @@ class Revert(unittest.TestCase):
 
 
 
+class LongIssueBodies(unittest.TestCase):
+    """#394: long issue bodies are cut with a note that names @GIT:ISSUE and keep acceptance criteria."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.gh, self.swarm = FakeGH(), FakeSwarm()
+        self.b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg",
+                                ledger_dir=self.dir / "ledger", repo=REPO)
+        self.b.update_config({"project_number": 0})
+
+    def prompts(self, body, number=42):
+        """The work, research, and review prompts built for one issue body."""
+        data = {"number": number, "title": "Long issue", "body": body}
+        work = self.b._goal(data, owner_label="goober", repo=REPO)
+        research = self.b._goal(data, owner_label="prospect", repo=REPO)
+        self.swarm.submitted.clear()
+        self.b.state["active"] = None
+        asyncio.run(self.b._start(data, kind="review", owner_label="goober", repo=REPO))
+        return {"work": work, "research": research, "review": self.swarm.submitted[-1][1]}
+
+    def test_short_body_is_unchanged_in_every_prompt(self):
+        body = "Do the thing.\n\n## Acceptance criteria\n\n- [ ] It works\n"
+        for kind, prompt in self.prompts(body).items():
+            self.assertIn(body, prompt, kind)
+            self.assertNotIn("was cut", prompt, kind)
+            self.assertNotIn("@GIT:ISSUE:", prompt, kind)
+
+    def test_long_body_is_cut_and_says_how_to_read_the_rest_in_every_prompt(self):
+        body = "Background detail. " * 400
+        self.assertGreater(len(body), 6000)
+        for kind, prompt in self.prompts(body, number=392).items():
+            self.assertIn("was cut after 6000 characters", prompt, kind)
+            self.assertIn("@GIT:ISSUE:392", prompt, kind)
+
+    def test_acceptance_criteria_after_the_limit_survives_in_every_prompt(self):
+        body = ("Background detail.\n" * 400 + "\n## Acceptance criteria\n\n"
+                "- [ ] Keep the goal intact\n- [ ] Keep the tests\n")
+        self.assertGreater(body.index("## Acceptance criteria"), 6000)
+        for kind, prompt in self.prompts(body).items():
+            self.assertIn("## Acceptance criteria", prompt, kind)
+            self.assertIn("- [ ] Keep the goal intact", prompt, kind)
+            self.assertIn("- [ ] Keep the tests", prompt, kind)
+
+    def test_done_when_section_after_the_limit_survives_in_every_prompt(self):
+        body = ("Background detail.\n" * 400 + "\n### Done when\n\n"
+                "- [ ] Live probes are never run\n- [ ] Sources are cited\n")
+        self.assertGreater(body.index("### Done when"), 6000)
+        for kind, prompt in self.prompts(body).items():
+            self.assertIn("### Done when", prompt, kind)
+            self.assertIn("- [ ] Live probes are never run", prompt, kind)
+            self.assertIn("- [ ] Sources are cited", prompt, kind)
+
+    def test_acceptance_section_straddling_the_limit_is_kept_whole_and_once(self):
+        body = ("x" * 5950 + "\n\n## Acceptance criteria\n\n- [ ] First\n- [ ] After the limit\n")
+        self.assertLess(body.index("## Acceptance criteria"), 6000)
+        for kind, prompt in self.prompts(body).items():
+            self.assertEqual(prompt.count("## Acceptance criteria"), 1, kind)
+            self.assertIn("- [ ] After the limit", prompt, kind)
+
+
 if __name__ == "__main__":
     unittest.main()
