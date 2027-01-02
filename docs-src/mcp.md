@@ -57,3 +57,31 @@ such as writing, handed in by a program.
 - Reading one counts as [reading a stranger's text](security.html#reading): the swarm then asks you before risky steps.
 - They are deleted when the task ends, and kept while it is paused. So a task that had files can't be continued after it ended: submit a
   new one with the files.
+
+## Library {#library}
+
+`library` gives a task background that the Goobers look up when they need it, so the goal can stay short:
+
+```json
+{
+  "people/ada": {"about": "Ada, lead of the billing team", "text": "…"},
+  "decisions/errors": {"about": "How we handle errors, decided in March", "text": "…"}
+}
+```
+
+| Put it in | When |
+|---|---|
+| the goal | every Goober needs it: what to do, and the rules that always apply |
+| a context file | it is something to work on, and is read as a whole |
+| a library page | it is something to look up, and most of the work doesn't need it |
+
+- At most 200 pages, 20 kB each and 1 MB together. Many small pages work best. Names follow the rules for context files. A page that
+  breaks a rule stops the call with a message, and no task starts.
+- `about` is one line of at most 150 characters. A page can also be just its text: then `about` is its first line.
+- The Goobers see the list of pages in their prompt. When it gets longer than about 2,000 characters, they see the folders instead.
+- They look things up with `goober_know`: nothing for the list, a folder (`people`), a page (`people/ada`, or `ada` when only one page
+  has that name), or a question (`who decides about refunds?`). A question is matched by its words, without a model, so use the words
+  in `about` that someone would ask with. A long page comes in parts: `people/ada:2` is the second one.
+- Helpers in the same task have the same pages. The task's log shows who looked up what, and which pages they got.
+- Looking something up counts as [reading a stranger's text](security.html#reading), like a context file. A page can't allow anything.
+- The pages are deleted when the task ends, and kept while it is paused. No other task can read them.

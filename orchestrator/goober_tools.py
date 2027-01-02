@@ -44,6 +44,8 @@ TOOLS: Dict[str, Tuple[str, Dict[str, Tuple[str, bool]]]] = {
     "fetch": ("Read a web page as markdown. With `question`, a teammate without tools reads it and answers: shorter, and safer "
               "with an unknown site.", {"url": ("https URL", True), "question": ("what to find out (optional)", False)}),
     "web": ("Search the web: titles, links and snippets come back.", {"query": ("search query", True)}),
+    "know": ("Look something up in this task's library: pages with background from whoever gave the task. `about`: a page or folder "
+             "name, or a question in a few words; leave it out for the list of pages.", {"about": ("page, folder or question (optional)", False)}),
     "split": ("LEAD ONLY: give one sizeable independent part to a teammate (runs in parallel).",
               {"brief": ("complete, self-contained brief", True), "files": ("files the part owns, comma separated", False),
                "after": ("parts it needs done first, e.g. s1,s2 (optional): it starts by itself after them", False)}),
@@ -91,7 +93,7 @@ DEFERRED = {"split", "to", "cancel", "wait", "ask", "done", "blocked", "handoff"
 GIT_ACTIONS = {"STATUS", "COMMIT", "SYNC", "RESOLVE", "PR", "ISSUE", "COMMENT", "CREATE_ISSUE", "REPOS", "CLONE"}
 LEAD_ONLY = {"split", "to", "cancel"}
 
-_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|JOB|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
+_TAG = re.compile(r"@(READ|EDIT|WRITE|RUN|JOB|SEARCH|DIFF|SHOT|SHOW|SERVE|FETCH|WEB|KNOW|ASK|SPLIT|CANCEL|WAIT|TO|NOTE|DONE|"
                   r"BLOCKED|GIT)\b(?::(STATUS|COMMIT|SYNC|RESOLVE|PR|ISSUE|COMMENT|CREATE_ISSUE|REPOS|CLONE)\b)?")
 
 
@@ -104,12 +106,13 @@ def tags_to_tools(text: str) -> str:
     return _TAG.sub(sub, text or "")
 
 
-def tools_help(role: str) -> str:
+def tools_help(role: str, library: bool = False) -> str:
     """The tools for this role, for the prompt (the CLI's tool list has the arguments)."""
-    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items() if role == "lead" or n not in LEAD_ONLY]
+    lines = [f"  goober_{n}: {d}" for n, (d, _) in TOOLS.items()
+             if (role == "lead" or n not in LEAD_ONLY) and (n != "know" or library)]
     return ("YOUR TOOLS are the `goober` MCP server's tools, real tool calls (in your tool list as goober_read, "
             "goober.read or similar). Use ONLY them: your CLI's own shell, file and web tools are switched off. "
-            "read/search/diff/run/edit/write/git/fetch/web/shot/consult answer straight away; done, blocked, split, to, "
+            "read/search/diff/run/edit/write/git/fetch/web/shot/consult" + ("/know" if library else "") + " answer straight away; done, blocked, split, to, "
             "cancel, wait, handoff and ask apply when your turn ends, so end your turn after them. Do not write @ tags.\n"
             + "\n".join(lines) + "\nFinish with goober_done (or goober_blocked with why).\n")
 
@@ -169,6 +172,8 @@ def to_command(tool: str, args: dict) -> Tuple[str, str, Optional[str]]:
         return "consult", a.get("name", "").strip(), a["question"].strip()
     if tool == "fetch":
         return "cmd", "FETCH", f"{(a['url'].split() or [''])[0]} {' '.join(a.get('question', '').split())}".strip()
+    if tool == "know":
+        return "cmd", "KNOW", a.get("about", "").strip()
     key = {"diff": "path", "web": "query", "cancel": "parts", "ask": "question",
            "done": "report", "blocked": "reason", "wait": ""}[tool]
     return "cmd", tool.upper(), a.get(key, "").strip() if key else ""

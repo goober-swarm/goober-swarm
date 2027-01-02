@@ -13,7 +13,7 @@ META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done"
              "allowed_sites",   # the sites the person allowed together with it
              "jobs",        # long-running commands (jobs.py): they outlive a restart of the orchestrator
              "cloned",      # the repo a task copied into the workspace and works in: a restart must not lose it
-             "output_format", "json_retried", "context_files", "user_files", "error", "paused_why",
+             "output_format", "json_retried", "context_files", "user_files", "library", "error", "paused_why",
              "deny_all")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.

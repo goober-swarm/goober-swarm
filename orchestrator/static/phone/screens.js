@@ -228,7 +228,7 @@ function loadOpen() {
 const FAIL = ['BLOCKED', 'FAILED', 'STALLED', 'ERROR', 'MAX_STEPS'];
 // Tool-activity events (the "📖 read … / 🔎 search …" lines). Issue #147: fold a run of
 // these into one collapsible "thinking now" block instead of one line per event.
-const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF', 'RUN', 'BID'];
+const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'KNOW', 'SEARCH', 'DIFF', 'RUN', 'BID'];
 function kindOf(m, t) {
   const me = m.sender === 'USER' || m.sender === 'MCP_CLIENT', k = m.kind;
   if (me) return k === 'RUN' ? 'line' : (k === 'SUBTASK' ? 'ms' : 'me');
@@ -327,7 +327,7 @@ function thinkingSummary(group) {
   const last = group[group.length - 1];
   const who = last.sender === 'ORCHESTRATOR' ? 'The swarm' : last.sender;
   const verb = {WRITE:'writing', READ:'reading', GIT:'running git', REROUTE:'rerouting', SYSTEM:'system',
-                TALENT:'picking talents', FETCH:'fetching', SEARCH:'searching', DIFF:'checking the diff',
+                TALENT:'picking talents', FETCH:'fetching', KNOW:'looking it up', SEARCH:'searching', DIFF:'checking the diff',
                 RUN:'running', BID:'bidding'}[last.kind] || last.kind.toLowerCase();
   const count = {}, order = [];
   for (const m of group) { if (!count[m.kind]) order.push(m.kind); count[m.kind] = (count[m.kind] || 0) + 1; }

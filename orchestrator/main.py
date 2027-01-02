@@ -1,6 +1,6 @@
 import asyncio, base64, functools, json, logging, os, socket, time
 from pathlib import Path
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
@@ -110,13 +110,19 @@ class CancelledTask(BaseModel):
 @mcp.tool()
 async def submit_task(goal: str, lead_agent: str = "", output_format: str = "",
                       context_files: Optional[Dict[str, str]] = None,
-                      deny_all: bool = False) -> Annotated[CallToolResult, SubmittedTask]:
+                      deny_all: bool = False,
+                      library: Optional[Dict[str, Any]] = None) -> Annotated[CallToolResult, SubmittedTask]:
     """Submit a coding or research goal to the Goober AI swarm. The orchestrator picks the lead automatically unless
     `lead_agent` names one. Returns the `task_id`; poll get_task with it. `output_format` "json": the final answer is one
     raw JSON value, checked, with one retry. `context_files`: text files for the task by relative name, for example
     {"context/brief.md": "..."}: at most 20 files, 200 kB each and 1 MB together, deleted when the task ends.
-    `deny_all` true: whatever needs a person's permission in this task is refused at once, and nobody is asked."""
-    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files, deny_all=deny_all)
+    `deny_all` true: whatever needs a person's permission in this task is refused at once, and nobody is asked.
+    `library`: background the Goobers look up when they need it, so the goal can stay short. It maps page names to
+    {"about": "one line, at most 150 characters", "text": "..."}, or to just the text, for example
+    {"people/ada": {"about": "Ada, lead of the billing team", "text": "..."}}: at most 200 pages, 20 kB each and 1 MB
+    together, deleted when the task ends. Many small pages work best."""
+    try: tid = await swarm.submit_task(goal, lead_agent or None, output_format=output_format, context_files=context_files,
+                                       deny_all=deny_all, library=library)
     except ValueError as e: raise ToolError(str(e)) from e
     text = f"Submitted task {tid}"
     return CallToolResult(content=[TextContent(type="text", text=text)],
@@ -197,7 +203,7 @@ _mcp_server: Optional[uvicorn.Server] = None
 # which the swarm puts in that turn's CLI environment; anything else gets an error, never a tool run.
 gtools = MCPServer("goober", instructions="Goober Swarm's tools for the Goober whose turn this is: "
                                           "read, search, diff, run, edit, write, fetch, web, git, shot, "
-                                          "show, serve, job, split, to, cancel, wait, consult, ask, note, done, blocked.")
+                                          "show, serve, job, split, to, cancel, wait, consult, ask, know, note, done, blocked.")
 
 
 async def _gcall(ctx: Context, tool: str, **args) -> str:
@@ -207,6 +213,11 @@ async def _gcall(ctx: Context, tool: str, **args) -> str:
 @gtools.tool(name="read", description=goober_tools.TOOLS["read"][0])
 async def gt_read(path: str, ctx: Context, start: int = 0, end: int = 0) -> str:
     return await _gcall(ctx, "read", path=path, start=start or "", end=end or "")
+
+
+@gtools.tool(name="know", description=goober_tools.TOOLS["know"][0])
+async def gt_know(ctx: Context, about: str = "") -> str:
+    return await _gcall(ctx, "know", about=about)
 
 
 @gtools.tool(name="search", description=goober_tools.TOOLS["search"][0])
