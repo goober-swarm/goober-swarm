@@ -543,7 +543,7 @@ class IssueBridge:
                 if changed:
                     branch = t.get("branch") or selfdev.task_branch(a["task"])
                     message = f"Fixes #{a['issue']}: {a.get('title') or 'issue bridge task'} (issue bridge timeout)"
-                    result = await self.swarm._request_git(t, a["task"], t.get("lead", ""), "COMMIT", message, "")
+                    result = await self.swarm.ship_task(a["task"], message)
                     self.swarm.cancel_task(a["task"])
                     if result and result.startswith("[GIT OK]"):
                         pr = re.search(r"https://github\.com/\S+/pull/\d+", result)

@@ -60,8 +60,8 @@ class FakeSwarm:
     def task_ws(self, task):
         return types.SimpleNamespace(changed=lambda: self.changed_files)
 
-    async def _request_git(self, task, tid, agent, action, arg, sub):
-        self.git_calls.append((task, tid, agent, action, arg, sub))
+    async def ship_task(self, tid, message):
+        self.git_calls.append((tid, message))
         return self.git_result
 
     async def submit_task(self, goal, lead=None, kind="work", **extra):
@@ -620,7 +620,7 @@ class ProjectMode(unittest.TestCase):
         self.assertEqual(self.tick(), "closed #12 as goober:done")
         self.assertEqual(self.board.items[12].status, "In review")
         self.assertEqual(len(self.swarm.git_calls), 1)
-        self.assertIn("Fixes #12", self.swarm.git_calls[0][4])
+        self.assertIn("Fixes #12", self.swarm.git_calls[0][1])
         comment = self.gh.posted("/comments")[-1][2]["body"]
         self.assertIn("unreviewed", comment)
         self.assertIn("pull/42", comment)
