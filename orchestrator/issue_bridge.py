@@ -48,6 +48,29 @@ TRIAGE_BODY = ("The issue bridge saw a failing `tests` run on `main` for a commi
                "green again.")
 
 
+def _issue_body(issue: dict) -> str:
+    """Keep the acceptance section visible when a long issue body is shortened for a prompt."""
+    body = issue.get("body") or ""
+    if len(body) <= 6000:
+        return body
+
+    headings = list(re.finditer(r"(?im)^(#{1,6})[ \t]+(?:acceptance criteria|done when)[ \t]*#*[ \t]*$", body))
+    sections = []
+    for heading in headings:
+        level = len(heading.group(1))
+        next_heading = re.search(rf"(?m)^#{{1,{level}}}[ \t]+", body[heading.end():])
+        end = heading.end() + next_heading.start() if next_heading else len(body)
+        sections.append((heading.start(), end, body[heading.start():end].strip()))
+
+    excerpt = body[:6000]
+    for start, end, _ in reversed(sections):
+        if start < 6000:
+            excerpt = excerpt[:start] + excerpt[min(end, 6000):]
+    note = f"[Issue body was cut after 6000 characters. Read the full issue with @GIT:ISSUE:{issue['number']}.]"
+    preserved = "\n\n".join(section for _, _, section in sections)
+    return f"{excerpt}\n\n{note}" + (f"\n\n{preserved}" if preserved else "")
+
+
 class GitHub:
     """`gh api` through a subprocess: the VM's signed-in GitHub CLI. Returns (ok, parsed JSON or error text)."""
 
@@ -358,7 +381,7 @@ class IssueBridge:
 
     def _goal(self, issue: dict, owner_label: Optional[str] = None, repo: str = "") -> str:
         repo = repo or self.repo
-        n, title, body = issue["number"], issue.get("title", ""), (issue.get("body") or "")[:6000]
+        n, title, body = issue["number"], issue.get("title", ""), _issue_body(issue)
         labels = {(label or {}).get("name") for label in issue.get("labels") or []}
         owner_label = owner_label or (self.research_label if self.research_label in labels else self.owners[0])
         if owner_label == self.research_label:
@@ -498,7 +521,7 @@ class IssueBridge:
             await self._relabel(n, [self.ready_label], [self.progress_label], repo=repo)
         if kind == "review":
             goal = (f"Review the {owner_label} issue #{n} in {repo}: {issue.get('title', '')}\n\n"
-                    f"{(issue.get('body') or '')[:6000]}\n\n"
+                    f"{_issue_body(issue)}\n\n"
                     f"For implementation work, inspect the code, tests, and linked pull request. For research work, "
                     f"check the evidence, primary-source URLs, claims, and conclusions. Do not edit, commit, or push anything. "
                     f"Report concrete findings with file/line or source URL, or say it looks right.")
