@@ -2449,8 +2449,8 @@ function bubble0(m) {
   }
   if (k === 'ASK') return `<div class="cm ask"><div class="hd">❓ ${who(m.sender, 1)} asks you · ${time}</div><div class="txt">${linkifiedMd(m.body)}</div>
     <div class="meta">Reply in the box below: your answer goes to ${esc(m.sender)}.</div></div>`;
-  if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF'].includes(k)) {
-    const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨', FETCH:'🌐', SEARCH:'🔎', DIFF:'±'}[k];
+  if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'KNOW', 'SEARCH', 'DIFF'].includes(k)) {
+    const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨', FETCH:'🌐', KNOW:'📚', SEARCH:'🔎', DIFF:'±'}[k];
     return `<div class="cm sys" title="${escA(m.body)}">${ic} ${who(m.sender)} ${k.toLowerCase()} ${linkified(m.body.length > 160 ? m.body.slice(0, 160) + '…' : m.body)} · ${time}</div>`;
   }
   const user = m.sender === 'USER' || m.sender === 'MCP_CLIENT';
@@ -2465,7 +2465,7 @@ function bubble0(m) {
 
 // Contiguous tool/activity lines fold into one collapsed "thinking" block (issue #147), like the mobile view:
 // the summary stays visible, the full lines are one click away, and everything else renders as before.
-const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF', 'RUN', 'BID'];
+const ACT = ['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'KNOW', 'SEARCH', 'DIFF', 'RUN', 'BID'];
 const isActivity = m => ACT.includes(m.kind) && m.sender !== 'USER' && m.sender !== 'MCP_CLIENT';
 function thinkingActivity(group) {
   const last = group[group.length - 1];
