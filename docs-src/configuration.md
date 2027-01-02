@@ -123,7 +123,7 @@ WebSocket (`/ws/terminal/*`). API writes require both a matching same-origin `Or
 `X-CSRF-Token`; the UI restores the CSRF token after reload and attaches it to write requests. The terminal also
 requires the session cookie and a same-origin WebSocket handshake.
 
-The standalone MCP listener now requires the same operator bearer token on every request to Streamable HTTP
+The standalone MCP listener requires the same operator bearer token on every request to Streamable HTTP
 (`/mcp`) and legacy SSE (`/sse` and its message endpoint). Send it as
 `Authorization: Bearer <token>`; clients must not put credentials in URLs. This check wraps both transports and
 rejects missing, malformed, duplicate, or invalid Authorization headers before dispatch. Obtain the token through

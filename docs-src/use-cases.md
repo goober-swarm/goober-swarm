@@ -4,14 +4,14 @@ What can the swarm actually do today for marketing, social, a blog, design, docu
 personal assistant, and research? This page answers that with the built-in tools only: no extra integrations, no
 accounts, no keys.
 
-**Scope and method.** The tool claims below are checked against `TOOLS` in `orchestrator/goober_tools.py`, not guessed. Every Goober can use `goober_read`, `goober_edit`, `goober_write`, `goober_run`, `goober_search`, `goober_diff`, `goober_shot`, `goober_show`, `goober_serve`, `goober_fetch`, `goober_web`, `goober_ask`, `goober_git`, `goober_note`, `goober_done` and `goober_blocked`; a lead also has `goober_split`, `goober_cancel`, `goober_wait` and `goober_to` for coordinating parts ([the UCP-1 tag list](protocol.html#tags) is generated from the same source — it is the orchestrator's internal log format and the format of scripted test Goobers, not what Goobers write). In short:
+**Scope and method.** The tool claims below are checked against `TOOLS` in `orchestrator/goober_tools.py`, not guessed. Every Goober can use `goober_read`, `goober_edit`, `goober_write`, `goober_run`, `goober_search`, `goober_diff`, `goober_shot`, `goober_show`, `goober_serve`, `goober_job`, `goober_fetch`, `goober_web`, `goober_consult`, `goober_ask`, `goober_git`, `goober_note`, `goober_wait`, `goober_handoff`, `goober_done` and `goober_blocked`, and `goober_know` when the task came with a [library](mcp.html#library); a lead also has `goober_split`, `goober_cancel` and `goober_to` for coordinating parts ([the UCP-1 tag list](protocol.html#tags) is generated from the same source — it is the orchestrator's internal log format and the format of scripted test Goobers, not what Goobers write). In short:
 
 - `goober_read`/`goober_search`/`goober_diff` inspect the repo; `goober_edit`/`goober_write` change it.
-- `goober_run` runs a shell command in the VM, subject to the run-mode policy.
+- `goober_run` runs a shell command in the [sandbox](concepts.html#sandbox), if your run mode allows it; `goober_job` does the same for work that takes up to 24 hours.
 - `goober_serve` starts a local dev server; `goober_shot` sees a repo page or that local server (layout report and image);
   `goober_show` shows an image, GIF, video or sound to you.
 - `goober_fetch` reads a web page as markdown; `goober_web` searches the web.
-- `goober_git` works on the repo (status, commit, pull request, issue, comment); `goober_ask` asks you a question.
+- `goober_git` works on the repo (status, commit, pull request, issue, comment); `goober_ask` asks you a question, and `goober_consult` asks a teammate.
 - Nothing in that list posts to a social network, sends email, books a meeting, or spends money.
 
 ✅ works today · ◐ partly · ✗ not yet. Every ✗ links an open issue that would close the gap.

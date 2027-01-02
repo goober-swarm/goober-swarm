@@ -104,6 +104,15 @@ class DocsGenerator(unittest.TestCase):
         self.assertIn("no longer written by Goobers", protocol)
         self.assertIn("scripted test Goobers", protocol)
 
+    def test_descriptions_of_several_lines_stay_inside_their_box(self):
+        """A docstring's line breaks ended the HTML block, so the page showed "</p></div>" as text."""
+        env = {**os.environ, "GOOBER_SITE": str(self.site)}
+        subprocess.run([sys.executable, str(GEN)], env=env, check=True, capture_output=True, timeout=120)
+        for page in ("mcp.html", "api.html"):
+            text = (self.site / "docs" / page).read_text()
+            self.assertIn('class="endpoint"', text)
+            for tag in ("&lt;/p&gt;", "&lt;/div&gt;"): self.assertNotIn(tag, text, page)
+
 
 if __name__ == "__main__":
     unittest.main()

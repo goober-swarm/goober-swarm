@@ -1,7 +1,9 @@
-The web app lives at **http://127.0.0.1:5700**. It has five tabs (Tasks, Chat, Goobers, Scout, Gooberverse); the **?** next to a control links to its section here.
+The web app lives at **http://127.0.0.1:5700**. It has five tabs (Tasks, Activity, Goobers, Scout, Gooberverse); the **?** next to a control links to its section here.
 
 ## Header {#header}
 
+- **📱 Simple**: a plain view for phones, with you and the swarm in one conversation (`/m`).
+- **🐙 GitHub**: [sign in and choose the repo](#git).
 - **N/{{n_goobers}} Goobers ready**: how many passed their last health ping.
 - **⚙ Settings**: [settings](#settings), from any tab (or `/settings` in the chat).
 - **⚠ N to approve**: commands waiting for your OK; click to jump there ([running commands](concepts.html#running)).
@@ -45,12 +47,12 @@ before anything goes out.
 ### Settings {#settings}
 
 **⚙ Settings** (in the header, or `/settings` in the chat; saved in the VM). Its **Orchestration** section holds
-the options below; further sections cover [paired devices](phone-app.html#devices) (the phone app), Tailscale, Telegram, **AI clients (MCP)** (the MCP address plus **Copy MCP
-JSON** / **Copy AI prompt**, see [MCP](mcp.html)) and the swarm password. Running
-commands can also be switched with `/mode` in the chat. Its other sections: Tailscale, Telegram,
+the options below; further sections cover [paired devices](phone-app.html#devices) (the phone app), [Tailscale](configuration.html#tailscale), [Telegram](configuration.html#telegram),
 **🛠 Self-development: issue bridge** (on/off, the Project #3 queue it reads — Ready work taken, In progress claimed,
 In review reviewed — limits, preflight checks and recent events, see
-[development](development.html)), **⬆ Updates**, AI clients and the password.
+[development](development.html)), **⬆ Updates** (looks for a new release when you switch it on), **AI clients (MCP)** (the address, **Copy MCP
+JSON** and **Copy AI prompt**; the [token](mcp.html#connect) you add yourself) and the [swarm password](vm-access.html#web-login). Running
+commands can also be switched with `/mode` in the chat.
 
 - **Choosing who works**: *Bidding* asks candidates to score themselves; *Quick* uses talents and track record only
   ([details](concepts.html#choosing)).
@@ -245,6 +247,17 @@ Folded under **🧰 Swarm tools** at the top of the Goobers tab:
 - **Ping all** {#health-check}: ping every installed Goober and update `[READY]` / `[NEEDS_AUTH]`.
 - **Probe all** {#probe-talents}: ask each ready Goober for its strengths and re-run the vision check now (the
   orchestrator also does this by itself, gently, in the background).
+
+## Scout tab {#scout-tab}
+
+Scout looks for new free models, and suggests Goobers that could run on them. **🔎 Scan catalogue now** reads OpenRouter's public list; it sends
+no key and nothing of yours. Each find waits under **Candidate review** until you **approve** or **reject** it. An approved one joins the
+Goobers the next time the orchestrator starts. Nothing is installed, and the prices and abilities in the list aren't checked, so **Ping** the
+new Goober before you count on it.
+
+Scheduled scans are off until you switch them on here: hourly, daily or weekly, with a limit on models and time. The mode says what a scan may do:
+only report, suggest candidates (the default), or approve those that pass the strict checks by itself, marked `[EXPERIMENTAL]`. Details:
+[Goober Scout](providers.html#scout).
 
 ## GitHub & repos {#git}
 

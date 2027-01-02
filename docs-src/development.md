@@ -6,6 +6,13 @@
 | `orchestrator/agents.py` | the Goober roster and how each CLI is run (terminals, sessions, auth, health) |
 | `orchestrator/protocol.py` | the swarm: queues, leads, subtasks, UCP-1, on/off, demos, conversations |
 | `orchestrator/db.py` | SQLite persistence |
+| `orchestrator/goober_tools.py` | the tools Goobers work with (`goober_read`, `goober_run`, …) |
+| `orchestrator/task_context.py`, `task_library.py` | files and [library pages](mcp.html#library) that come with a task |
+| `orchestrator/task_sandbox.py`, `task_runner.py`, `jobs.py` | the [command sandbox](command-sandbox.html) and long jobs |
+| `orchestrator/egress.py`, `webguard.py`, `judge.py` | the one way out, questions after reading a stranger's text, and the judge ([security](security.html)) |
+| `orchestrator/devices.py`, `static/phone/` | the [phone app](phone-app.html) and who is paired |
+| `orchestrator/issue_bridge.py`, `selfdev.py` | [self-development](#selfdev): the issue queue and the push gate |
+| `link/` | `goober-link`, the Gooberverse's daemon (Rust) |
 | `orchestrator/git_fs.py` | sandboxed workspace file access and git |
 | `orchestrator/browser.py`, `shot.js` | `goober_shot` / `goober_fetch`: the VM's headless Chrome via puppeteer-core |
 | `orchestrator/static/index.html` | the web app (single file, no build step) |
@@ -106,11 +113,10 @@ review:
 2. **Work intake: the Project #3 queue** (`orchestrator/issue_bridge.py`, `orchestrator/project_board.py`, *off by default*). GitHub Project #3 in the `goober-swarm` org is the central task queue: an issue must be added to Project #3 to appear in it at all. Ready work follows the board's manual position: the top of the Ready column goes first; drag a card up to make it next. The bridge reads the project's own **Status** field — not issue labels and not GitHub's native issue state — and labels are ownership only (`goober` or `prospect`); a `human-led` issue is never taken. The statuses mean: **Backlog** (never picked up automatically), **Ready** (picked up), **In progress** (claimed), **In review** (completed work waiting for, or returned from, a review), **Blocked** (a blocker is recorded on the issue) and **Done** (finished). Claiming is atomic enough for one bridge: the bridge moves an item from Ready to In progress *before* starting its task, and runs one active bridge task at a time, so two agents do not claim the same item. A `goober` item is code or infrastructure work to implement; a `prospect` item is research — verify the provider's claims against primary sources and document the findings on the issue, with no code push expected. The bridge also picks up **In review** items: for `goober` it reviews the code, tests and pull request without making changes, and for `prospect` it checks the evidence, sources and conclusions. A review returns the item to In review for a person, and that item is not reviewed again until it leaves In review. Intake is free Goobers only, with issue comments carrying the results and commits.
 **Multiple target repositories (#232).** The bridge's `target_repos` setting is an explicit comma-separated allowlist of GitHub `owner/repo` slugs. It defaults to `goober-swarm/goober-swarm` for the existing self-development workflow; it never expands to every repository visible to the GitHub token. Project items retain their repository identity, so two repositories may both have issue #12 without colliding. Issue reads, comments and Project Status changes use the item's repository. Each task gets a separate clone under `workspace/.goober/repos/<owner>/<repo>` and a task-owned worktree/branch. The preflight checks write access and provisions each enabled checkout before the bridge can be enabled. Multi-repository intake requires the Project queue; legacy label-only mode (`project_number: 0`) is deliberately restricted to one target repository. For non-swarm repositories, the push gate verifies the checkout origin and `goober/<task id>` branch, rebases against that repository's default branch, checks the diff, runs a recognized existing test suite in a fresh credential-free checkout (without installing dependencies), and opens a PR against that repository's default branch. Code changes with no supported test suite fail closed; documentation-only changes still receive the diff check. The default branch is never pushed directly. Repository instructions (`AGENTS.md` and contribution docs) are loaded from the selected checkout, but cannot override the orchestrator's allowlist, isolation, or push safety rules.
 
-3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every commit on `main`,
-   gated or not. A red gated push is reverted with new commits made in a fresh clone (and gated like any push), and
-   its Project #3 item is moved to **Blocked**. A red commit that did not go through the gate (a person's, or an ungated
-   push) is never reverted automatically: it is reported on one open `human-led` issue, *CI is red on main*, which
-   the bridge opens if none is open. Commits that start no run (docs-only) are dropped after `ci_wait_minutes`.
+3. **After the push: the CI watch.** A Goober's push is a pull request, so its CI shows there, before anything is merged. While the
+   bridge is on, it also watches the CI of every commit on `main`. A red one is reported on one open `human-led` issue, *CI is red on main*,
+   which the bridge opens if none is open. What a person merged is never reverted automatically. (Auto-revert is only for commits the gate
+   itself put on `main`, which it no longer does.) Commits that start no run (docs-only) are dropped after `ci_wait_minutes`.
 4. **Before switching on: the preflight.** Turning the bridge on is refused, with the reasons, unless every check
    passes: `gh` is signed in; it can push to the repo; the run mode is `off` or `all` (with `ask` every command
    waits for a person and unattended tasks stall); a free Goober is ready; and the workspace clone, if there is
@@ -178,11 +184,11 @@ is green. Keep the sandbox on (Settings → *Where commands run*): commands and 
 
 ### Turning it on {#selfdev-on}
 
-1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights) and
-   `gh auth setup-git` (so the gated push and the auto-revert can push over https; the preflight checks it), then
-   `goober_git (clone):goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
+1. In the VM: `gh auth login` (an account or token that can push branches, open pull requests and write issues; no admin rights) and
+   `gh auth setup-git` (so the gated push can push over https; the preflight checks it), then
+   clone `goober-swarm/goober-swarm` once ([GitHub & repos](webapp.html#git)) (that also installs the push guard) and set the run mode to `off`
    (Goobers rely on the gate for tests) or `all` (they also run commands, in the sandbox; one that asks for a new site waits for you).
-2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
-   not require pull requests, or the swarm cannot push.
+2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It can also require
+   pull requests: that is how the swarm delivers its work.
 3. Use the *Goober task* issue form, add the issue to Project #3 in the `goober-swarm` org, and set its Project Status to **Ready** only after review. Labels (`goober` or `prospect`) say ownership only; the bridge reads the Project Status, and **Backlog** items are never picked up automatically. Security-critical work is `human-led`.
 4. Press *Run checks* in the bridge panel, fix what fails, then switch the bridge on and watch the first few issues.

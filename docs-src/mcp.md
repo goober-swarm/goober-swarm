@@ -2,20 +2,34 @@ The swarm is also an MCP server, so an AI client (Claude, Cursor, …) can hand 
 
 ## Connect {#connect}
 
+The client needs the swarm's service token. Show it on the computer that runs the swarm, and keep it private:
+
+```bash
+./vm.sh ssh -t 'cd /mnt/orchestrator && python3 auth_cli.py show-token'
+```
+
+Then give the client the address and the token:
+
 ```json
 {
   "mcpServers": {
-    "goober-swarm": { "type": "http", "url": "http://127.0.0.1:5762/mcp" }
+    "goober-swarm": {
+      "type": "http",
+      "url": "http://127.0.0.1:5762/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
   }
 }
 ```
 
+Without the right token, every request is refused. **Copy MCP JSON** (web app → ⚙ Settings → AI clients) copies only the address, so add
+the `headers` part yourself. A leaked token can be [replaced](vm-access.html#web-login).
+
 Streamable HTTP is at `/mcp`; legacy SSE clients use `http://127.0.0.1:5762/sse`. The SDK accepts only
 `127.0.0.1`, `localhost` and `[::1]` Host headers, with matching loopback HTTP Origins (DNS-rebinding protection).
 Connect through the host's forwarded loopback URL shown above; a Tailscale hostname/IP is not an accepted MCP
-origin. This is a browser/DNS-rebinding guard, **not client authentication**: a non-browser client can supply its
-own Host and Origin headers. The MCP listener binds to all guest interfaces, so tailnet network access is still
-possible; treat every tailnet member as trusted. The **Copy MCP JSON** button (web app → ⚙ Settings → AI clients) copies the snippet.
+origin. That check is against web pages in a browser; the token is what keeps other programs out. The MCP listener binds to all guest
+interfaces, so devices on your tailnet can reach the port, but not use it without the token.
 
 ## Tools {#tools}
 

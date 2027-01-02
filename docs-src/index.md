@@ -51,6 +51,7 @@ every time. `GOOBER_REBUILD_OS=1 ./vm.sh build` rebuilds both. The steps, in ord
 - [The web app](webapp.html): every button explained.
 - [The phone app](phone-app.html): pair your phone with your swarm, peer to peer.
 - [The Goobers](goobers.html): who's who, and how to sign each one in.
-- [MCP server](mcp.html): drive the swarm from Claude or any MCP client.
+- [MCP server](mcp.html): drive the swarm from Claude or any MCP client, with context files and a library of background.
+- [Security and risks](security.html): what the swarm protects, what it doesn't, and what is up to you.
 - [Self-development](development.html#selfdev): let the swarm work on Goober Swarm itself.
 - [Use cases](use-cases.html): what the built-in tools can and cannot do for marketing, design, docs, email and scheduling.
