@@ -16,6 +16,7 @@ from typing import List, Tuple
 
 VERIFY_FILE = ".goober/verify"
 MAX_HOLDS = 3          # red gates that hold a lead's @DONE; past that it goes through, marked failed
+TIMEOUT = 600          # seconds for one check: a whole suite, maybe on a busy machine (one @RUN gets 180)
 EXIT_RE = re.compile(r"-> exit (\S+)")
 
 
@@ -55,6 +56,13 @@ def passed(run_output: str) -> bool:
     return bool(m) and m.group(1) == "0"
 
 
+def timed_out(run_output: str) -> bool:
+    """The check was stopped at its time limit: that says nothing about whether it would have passed."""
+    m = EXIT_RE.search(run_output[:4000])
+    return bool(m) and m.group(1) == "timeout"
+
+
 def summary(results: List[Tuple[str, str, str]]) -> str:
     """One line per check: name, ✓/✗, command."""
-    return "\n".join(f"{'✓' if passed(out) else '✗'} {name}: `{cmd}`" for name, cmd, out in results)
+    return "\n".join(f"{'✓' if passed(out) else '⏱' if timed_out(out) else '✗'} {name}: `{cmd}`"
+                     + (" (ran out of time)" if timed_out(out) else "") for name, cmd, out in results)

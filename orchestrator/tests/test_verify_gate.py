@@ -3,6 +3,7 @@ files; red holds the @DONE (a few times), green goes on to the reviewer with the
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from harness import Harness, P
@@ -55,7 +56,7 @@ class GateInTheLoopTests(unittest.IsolatedAsyncioTestCase):
         h.swarm.settings["review"] = False
         ran = []
 
-        async def run(cmd, tid=""):
+        async def run(cmd, tid="", timeout=0):
             ran.append(cmd)
             return f"RUN {cmd} -> exit {0 if ok() else 1}\n```\n{'fine' if ok() else 'boom'}\n```"
         h.swarm._run = run
@@ -89,6 +90,27 @@ class GateInTheLoopTests(unittest.IsolatedAsyncioTestCase):
                 await h.handle(fb)
             self.assertEqual(t["status"], "DONE")
             self.assertIn("Verify gate still failing", t["result"])
+
+    async def test_out_of_time_is_not_called_a_failure(self):
+        """A slow machine, 2027-01-02: "tests failed" sent a Goober looking for a fault that wasn't there (#394's task)."""
+        async with Harness(scripts={"BLOOP": ["@DONE:x"]}) as h:
+            tid, _ = await self._setup(h, lambda: True)
+            given = []
+            async def run(cmd, tid="", timeout=0):
+                given.append(timeout)
+                return f"RUN {cmd} -> exit timeout after {timeout}s (sandboxed)\n```\n....\n```"
+            h.swarm._run = run
+            h.swarm.reporter = mock.Mock(gate=mock.Mock(return_value=None), stall=mock.Mock(return_value=None),
+                                         turn=mock.Mock(return_value=None))
+            await h.handle(tid, "BLOOP", "do it")
+            t = h.swarm.tasks[tid]
+            self.assertEqual(t["status"], "RUNNING")   # still held: nobody knows whether the checks pass
+            (fb,) = h.queued("BLOOP")
+            self.assertIn("[VERIFY TIMEOUT]", fb.body)
+            self.assertNotIn("Fix what fails", fb.body)
+            self.assertIn("ran out of time", t["verify_summary"])
+            self.assertEqual(given, [verify.TIMEOUT])
+            h.swarm.reporter.gate.assert_not_called()
 
     async def test_ask_mode_runs_only_allowed_checks(self):
         async with Harness(scripts={"BLOOP": ["@DONE:x"]}) as h:

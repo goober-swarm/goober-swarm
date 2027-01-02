@@ -2872,18 +2872,18 @@ class SwarmOrchestrator:
                          f"({t['stall_resumes']} automatic retries).", t["id"])
             await self.toggle_task(t["id"])
 
-    async def _run(self, cmd: str, tid: str = "", sites: Iterable[str] = (), agent: str = "") -> str:
+    async def _run(self, cmd: str, tid: str = "", sites: Iterable[str] = (), agent: str = "", timeout: int = RUN_TIMEOUT) -> str:
         """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env.
         In the sandbox (the default) it runs as goober-task on a private copy, and reaches only the sites it was given
         (task_sandbox; fails closed)."""
         if self.settings.get("sandbox"):
             if args := self._git_reading(cmd):   # the sandbox has no .git: the orchestrator reads it, without a shell
-                code, text = await asyncio.to_thread(self.ws._git, args, None, RUN_TIMEOUT)
+                code, text = await asyncio.to_thread(self.ws._git, args, None, timeout)
                 if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
                 return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
             who = egress.tag(tid, agent, "run")
             return await task_sandbox.run_command(
-                self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, RUN_TIMEOUT,
+                self.sandbox, self.ws.root, self.ws.active_repo, tid or "-", cmd, timeout,
                 task_sandbox.sites_for(cmd, sites, self.net.command_sites()), who=who, tell=lambda hosts: self.net.command_blocked(hosts, who, cmd))
         env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
@@ -2895,12 +2895,12 @@ class SwarmOrchestrator:
         except Exception as e:
             return f"[RUN ERROR] {e}"
         try:
-            out, _ = await asyncio.wait_for(p.communicate(), RUN_TIMEOUT)
+            out, _ = await asyncio.wait_for(p.communicate(), timeout)
             code = p.returncode
         except asyncio.TimeoutError:
             try: os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError: pass
-            out, code = b"", f"timeout after {RUN_TIMEOUT}s"
+            out, code = b"", f"timeout after {timeout}s"
         text = out.decode(errors="replace")
         if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
         return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
@@ -3952,7 +3952,7 @@ class SwarmOrchestrator:
             return "", f"⚠ Not tested: the verify gate was skipped (not allowed to run {', '.join(no)})."
         results = []
         for name, cmd in checks:
-            out = await self._run(cmd, tid)
+            out = await self._run(cmd, tid, timeout=verify.TIMEOUT)
             results.append((name, cmd, out))
             if not verify.passed(out): break
         text = verify.summary(results)
@@ -3962,11 +3962,16 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"✅ Verify gate passed:\n{text}", tid)
             return "", ""
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"❌ Verify gate failed:\n{text}", tid)
-        if self.reporter and task.get("lead"):
+        slow = verify.timed_out(results[-1][2])
+        if self.reporter and task.get("lead") and not slow:
             lead = task["lead"]
             self._file_issue(self.reporter.gate(lead, self._agent_model(lead), text), tid)
         n = task["verify_held"] = task.get("verify_held", 0) + 1
         tail = results[-1][2][-3000:]
+        if n <= verify.MAX_HOLDS and slow:
+            return (f"[VERIFY TIMEOUT] The repo's own checks didn't finish within {verify.TIMEOUT} s, so nobody knows yet whether "
+                    f"they pass:\n{text}\nNo test is known to fail. The machine may be busy, or a test you added or changed hangs: "
+                    "run only the tests for the files you changed. If they pass, @DONE again; don't look for other faults.", "")
         if n <= verify.MAX_HOLDS:
             return (f"[VERIFY FAILED] Before this task can be done, the repo's own checks must pass. They didn't:\n"
                     f"{text}\n{tail}\nFix what fails (or @SPLIT the fix), then @DONE again.", "")
