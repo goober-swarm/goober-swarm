@@ -315,7 +315,10 @@ ROSTER = [
                           "to http://localhost:..., paste that URL here to relay it."),
     AgentConfig("CHONK", "Codex CLI", CODEX_EXEC + ["{prompt}"], ["codex", "login", "--device-auth"],
                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
+                # approve: without it Codex refuses each of our tool calls, because nobody can be asked in `codex exec`.
+                # It is for this server only; what a Goober may do is decided by the swarm.
                 mcp_args=["-c", 'mcp_servers.goober.url="{mcp_url}"',
+                          "-c", 'mcp_servers.goober.default_tools_approval_mode="approve"',
                           "-c", 'mcp_servers.goober.bearer_token_env_var="GOOBER_TURN_TOKEN"'],
                 image_args=["-i", "{image}"], tier="free tier", runtime_id="codex", provider_id="openai-codex", role="sage",
                 tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
@@ -537,7 +540,8 @@ def codex_answer(out: str) -> str:
     """`codex exec` prints a banner, the prompt, warnings and then the answer between a line `codex` and
     `tokens used`. Keep only the answer (the whole output if that shape isn't there)."""
     m = list(re.finditer(r"^codex\s*$", out, re.MULTILINE))
-    if not out.lstrip().startswith("OpenAI Codex") or not m: return out
+    banner = re.search(r"^OpenAI Codex v\S+\s*\n-{4,}\s*$", out, re.MULTILINE)   # warnings can come before it
+    if not banner or not m or m[-1].start() < banner.end(): return out
     ans = out[m[-1].end():]
     ans = re.split(r"^tokens used\s*$", ans, maxsplit=1, flags=re.MULTILINE)[0]
     return ans.strip() or out
@@ -624,6 +628,10 @@ class AgentState:
         }
 
 
+# Node's own warnings, from CLIs written in it: "(node:93077) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, ..."
+NODE_WARNING_RE = re.compile(r"(?m)^\(node:\d+\) (?:\[[\w-]+\] )?\w*Warning: .*\n?(?:^\(Use `?node --trace-\S+ \.\.\.`? to show where .*\)[ \t]*\n?)?")
+
+
 def clean_output(raw: bytes, prompt: str = "") -> str:
     s = ANSI_RE.sub("", raw.decode("utf-8", errors="replace"))
     s = s.replace("\r\n", "\n").replace("\r", "\n")
@@ -631,6 +639,7 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
         s = s.replace(prompt.replace("\r\n", "\n"), "")  # some CLIs (codex) echo the prompt back
     s = re.sub(r"(?m)^\s*> [\w-]+ · \S+\s*$\n?", "", s)   # opencode/kilo one-shot banner: "> build · big-pickle"
     s = re.sub(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✔✖] Thinking\.\.\.", "", s)       # venice's spinner frames (it runs in a PTY)
+    s = NODE_WARNING_RE.sub("", s)
     return s.strip()
 
 

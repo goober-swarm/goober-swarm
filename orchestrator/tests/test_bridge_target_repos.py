@@ -201,5 +201,14 @@ class TargetRepoLinkTests(unittest.TestCase):
         self.assertIn("https://github.com/alice/app.git", calls[0])
 
 
+class PullRequestTitle(unittest.TestCase):
+    def test_only_the_first_line_of_the_commit_message(self):
+        from git_fs import pr_title
+        self.assertEqual(pr_title("Fixes #5: a thing (#5)\n\nCo-authored-by: Bot <bot@example.com>"), "Fixes #5: a thing (#5)")
+        self.assertEqual(pr_title("\n  one line "), "one line")
+        self.assertEqual(len(pr_title("x" * 300)), 200)
+        self.assertTrue(pr_title(""))
+
+
 if __name__ == "__main__":
     unittest.main()

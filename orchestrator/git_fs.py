@@ -37,6 +37,11 @@ def gh_user() -> str:
     return login
 
 
+def pr_title(message: str) -> str:
+    """A pull request's title from a commit message: its first line, without the trailers below it."""
+    return next((line.strip() for line in message.splitlines() if line.strip()), "Goober Swarm change")[:200]
+
+
 class WorkspaceManager:
     def __init__(self, root: str = "/home/aiuser/workspace", repo: str = "", expected_repo: str = ""):
         self.root = Path(root).resolve()
@@ -538,7 +543,7 @@ class WorkspaceManager:
                             "--json", "url", "--jq", ".[0].url"], timeout=60)
         if rc == 0 and out.strip().startswith("https://"): return True, out.strip().splitlines()[0]
         rc, out = self._gh(["pr", "create", "--repo", slug, "--head", branch, "--base", base,
-                            "--title", title[:200], "--body", (body.strip() + "\n\n" if body.strip() else "")
+                            "--title", pr_title(title), "--body", (body.strip() + "\n\n" if body.strip() else "")
                             + "_Opened by Goober Swarm. Its commits passed the pre-push gate (compileall + the full "
                               "unit suite in a fresh clone). A person reviews and merges; Goobers never push main._"],
                            timeout=90)
@@ -572,7 +577,7 @@ class WorkspaceManager:
         rc, push = self._git(["push", "-u", "origin", branch], timeout=180)
         if rc != 0: return f"[GIT ERROR] push: {push[-400:]}"
         head = f"{gh['slug'].split('/')[0]}:{branch}" if gh["parent"] else branch
-        rc, out = self._gh(["pr", "create", "--repo", target, "--head", head, "--base", base, "--title", title[:200],
+        rc, out = self._gh(["pr", "create", "--repo", target, "--head", head, "--base", base, "--title", pr_title(title),
                             "--body", (body.strip() + "\n\n" if body.strip() else "") + "_Opened by Goober Swarm._"], timeout=90)
         if rc != 0:
             if m := re.search(r"https://github\.com/\S+/pull/\d+", out): return f"[GIT OK] A pull request is already open: {m.group(0)}"
@@ -810,7 +815,7 @@ class WorkspaceManager:
             url = existing.strip().splitlines()[0]
         else:
             rc, out = self._gh(["pr", "create", "--repo", slug, "--head", target, "--base", info["default"],
-                               "--title", msg[:200], "--body",
+                               "--title", pr_title(msg), "--body",
                                f"_Opened by Goober Swarm. Repository identity and task branch were validated; gate result: {gate}. " 
                                "A person reviews and merges; the default branch is never pushed directly._"],
                               timeout=90)
