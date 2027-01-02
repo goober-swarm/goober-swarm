@@ -2311,6 +2311,7 @@ function taskCard(t, d, full) {
     cnt('blocked') ? `<span style="color:#f85149">✗ ${cnt('blocked')} blocked</span>` : '',
     (t.files || []).length ? `📄 ${t.files.length} file${t.files.length > 1 ? 's' : ''}` : '',
     t.usage && t.usage.tokens ? `<span title="tokens the Goobers' CLIs reported for this task">🪙 ${t.usage.tokens.toLocaleString()} tokens</span>` : '',
+    t.consults ? `<span title="questions Goobers asked each other in this task (at most 12)">💬 ${t.consults} question${t.consults > 1 ? 's' : ''}</span>` : '',
     cnt('cancelled') ? `<span class="meta">⊘ ${cnt('cancelled')} cancelled</span>` : '',
     `⏱ ${dur}`,
     (t.jobs || []).some(j => j.state === 'running') ? `<span class="working">⚙ ${t.jobs.filter(j => j.state === 'running').length} long job</span>` : '',
@@ -2475,9 +2476,31 @@ function thinkingActivity(group) {
   if (line.length > 120) line = line.slice(0, 120) + '…';
   return `<details class="cm sys thinking"><summary>thinking: ${esc(line)} · ${group.length} actions: ${esc(kinds)}</summary>${group.map(bubble).join('')}</details>`;
 }
+// A question to a teammate (goober_consult) and its answer. Other Goobers' messages can come in between.
+function answerTo(msgs, i) {
+  const q = msgs[i];
+  for (let j = i + 1; j < msgs.length; j++) {
+    const m = msgs[j];
+    if (m.task_id !== q.task_id || m.sender !== (m.kind === 'REPLY' ? q.target : q.sender) || m.target !== (m.kind === 'REPLY' ? q.sender : q.target)) continue;
+    if (m.kind === 'REPLY') return j;
+    if (m.kind === 'CONSULT') return -1;   // asked again: that answer belongs to the later question
+  }
+  return -1;
+}
+function consultBubble(q, r) {
+  const t = new Date(q.ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+  return `<div class="cm chat" style="border-left-color:${colorOf(q.sender)}"><div class="hd">${who(q.sender, 1)} asked ${who(q.target, 1)} · ${t}</div>
+    <div class="txt">${linkifiedMd(q.body)}</div><div class="hd">→ ${who(r.sender, 1)}</div><div class="txt">${linkifiedMd(r.body)}</div></div>`;
+}
 function bubbles(msgs) {
+  const shown = new Set();   // answers already shown with their question
   let html = '';
   for (let i = 0; i < msgs.length;) {
+    if (shown.has(i)) { i++; continue; }
+    if (msgs[i].kind === 'CONSULT') {
+      const r = answerTo(msgs, i);
+      if (r > 0) { shown.add(r); html += consultBubble(msgs[i++], msgs[r]); continue; }
+    }
     if (!isActivity(msgs[i])) { html += bubble(msgs[i++]); continue; }
     let j = i;
     while (j < msgs.length && isActivity(msgs[j])) j++;
