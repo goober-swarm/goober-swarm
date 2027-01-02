@@ -34,6 +34,16 @@ class WebAppUIContract(unittest.TestCase):
         self.assertIn('onchange="setRunMode(this.value)"', self.html)   # asks first when it is "all", then the same setting
         self.assertIn("setSetting('run_mode', value)", self.script)
 
+    def test_a_question_to_a_teammate_is_shown_with_its_answer(self):
+        # #184: one bubble for both, also when other Goobers' messages came in between.
+        body = self.script.split("function bubbles(msgs)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("answerTo(msgs, i)", body)
+        self.assertIn("consultBubble(", body)
+        bubble = self.script.split("function consultBubble(", 1)[1].split("\n}\n", 1)[0]
+        for text in ("q.body", "r.body"):   # a Goober's text goes through the escaping Markdown renderer
+            self.assertEqual(bubble.count(text), bubble.count(f"linkifiedMd({text})"))
+        self.assertIn("t.consults ?", self.script)
+
     def test_swarm_switch_asks_before_switching_off(self):
         body = self.script.split("async function togglePower()", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("ask(", body)
