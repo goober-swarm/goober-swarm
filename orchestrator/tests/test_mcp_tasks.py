@@ -64,6 +64,18 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.h.close()
 
+    async def test_the_bridges_commit_runs_in_the_tasks_own_checkout(self):
+        """#393: from outside a turn `ws` is the shared folder, so the commit would have taken the wrong files."""
+        tid = await self.submit()
+        own, used = self.sw.task_ws(self.sw.tasks[tid]), []
+        self.assertIsNot(own, self.sw.ws_main)
+        async def write(task, tid, action, arg): used.append((self.sw.ws, action, arg)); return "[GIT OK]"
+        with unittest.mock.patch.object(self.sw, "_git_write", write):
+            self.assertEqual(await self.sw.ship_task(tid, "Fixes #1: x"), "[GIT OK]")
+        self.assertEqual(used, [(own, "COMMIT", "Fixes #1: x")])
+        self.assertIs(self.sw.ws, self.sw.ws_main)
+        self.assertIn("nothing was pushed", await self.sw.ship_task("task-none", "x"))
+
     async def submit(self, **kw):
         tid = await self.sw.submit_task("summarise context/brief.md", "BLOOP", **kw)
         self.assertEqual(self.sw.tasks[tid]["status"], "RUNNING", self.sw.tasks[tid]["result"])

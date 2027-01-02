@@ -13,7 +13,7 @@ taken. Config: ~/.config/goober/issue_bridge.json (#238: owner labels, skip labe
 are settings too).
 Nothing here stores credentials: GitHub access is the VM's signed-in `gh`.
 """
-import asyncio, json, os, random, subprocess, time
+import asyncio, json, os, random, re, subprocess, time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -534,7 +534,29 @@ class IssueBridge:
         a = self.state["active"]
         t = (self.swarm.tasks or {}).get(a["task"])
         if t and t.get("status") in ("RUNNING", "PAUSED"):
-            if time.time() - a["started"] > self.config["max_task_minutes"] * 60:
+            now = time.time()
+            started = t.get("opened_at", a["started"])
+            ended = t.get("paused_at", now) if t.get("status") == "PAUSED" else now
+            if ended - started > self.config["max_task_minutes"] * 60:
+                ws = self.swarm.task_ws(t)
+                changed = ws.changed() if ws else []
+                if changed:
+                    branch = t.get("branch") or selfdev.task_branch(a["task"])
+                    message = f"Fixes #{a['issue']}: {a.get('title') or 'issue bridge task'} (issue bridge timeout)"
+                    result = await self.swarm.ship_task(a["task"], message)
+                    self.swarm.cancel_task(a["task"])
+                    if result and result.startswith("[GIT OK]"):
+                        pr = re.search(r"https://github\.com/\S+/pull/\d+", result)
+                        link = f"\n\nPull request: {pr.group(0)}" if pr else ""
+                        return await self._close(self.done_label, f"The bridge's time limit was reached. The task's changes passed "
+                                                       f"the commit gate and were pushed for an unreviewed pull request.{link}\n\n"
+                                                       f"{result}")
+                    detail = result or "The gated commit is waiting for authorization."
+                    step = re.search(r"failed at ['\"]([^'\"]+)['\"]", detail)
+                    failed_step = step.group(1) if step else "commit/push"
+                    return await self._close(self.blocked_label, f"The bridge's time limit was reached. The gated commit failed at "
+                                                   f"step **{failed_step}**; nothing was pushed. The task branch `{branch}` is "
+                                                   f"still available.\n\n{detail}")
                 self.swarm.cancel_task(a["task"])
                 return await self._close(self.blocked_label, f"Stopped: the task ran longer than {self.config['max_task_minutes']} "
                                                   f"minutes (the bridge's limit).")

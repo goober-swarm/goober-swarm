@@ -288,6 +288,12 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
     _, subjects = git(["log", "--format=%H %s", "origin/main..HEAD"])
     g = gate(repo, sha)
     if not g.ok:
+        if g.step == "clone":
+            return (f"[GIT ERROR] Pre-push gate failed at 'clone' for {sha[:10]} while making its fresh clone. "
+                    "Your change is not at fault: this is a git or network problem in the gate's own clone, so "
+                    "compileall and the unit suite never ran and nothing was tested. NOTHING was pushed; your "
+                    "commit(s) are still local. Don't look for a mistake in your change; retry @GIT:COMMIT once "
+                    f"the clone problem clears.\n{g.detail}")
         return (f"[GIT ERROR] Pre-push gate failed at '{g.step}' for {sha[:10]} (fresh clone: compileall + the full "
                 f"unit suite). NOTHING was pushed; your commit(s) are still local. Fix it and @GIT:COMMIT again.\n"
                 f"{g.detail}")

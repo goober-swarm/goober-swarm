@@ -55,6 +55,14 @@ class FakeGH:
 class FakeSwarm:
     def __init__(self):
         self.tasks, self.submitted, self.cancelled = {}, [], []
+        self.changed_files, self.git_calls, self.git_result = [], [], None
+
+    def task_ws(self, task):
+        return types.SimpleNamespace(changed=lambda: self.changed_files)
+
+    async def ship_task(self, tid, message):
+        self.git_calls.append((tid, message))
+        return self.git_result
 
     async def submit_task(self, goal, lead=None, kind="work", **extra):
         tid = f"task-{len(self.submitted) + 1}"
@@ -167,12 +175,42 @@ class Bridge(unittest.TestCase):
         self.ready(5)
         self.assertEqual(self.tick(), "daily cap reached")
 
-    def test_time_limit_cancels_and_blocks(self):
+    def test_time_limit_cancels_and_blocks_without_changes(self):
         self.ready(5); self.tick()
         self.b.state["active"]["started"] -= 121 * 60
         self.assertEqual(self.tick(), "closed #5 as goober:blocked")
         self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertEqual(self.swarm.git_calls, [])
         self.assertIsNone(self.b.state["active"])
+
+    def test_time_limit_with_missing_workspace_cancels_and_blocks_without_changes(self):
+        self.ready(5); self.tick()
+        self.b.state["active"]["started"] -= 121 * 60
+        self.swarm.task_ws = lambda task: None
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertEqual(self.swarm.git_calls, [])
+
+    def test_paused_time_does_not_count_toward_limit(self):
+        self.ready(5); self.tick()
+        now = time.time()
+        self.b.state["active"]["started"] = now - 121 * 60
+        self.swarm.tasks["task-1"].update(status="PAUSED", opened_at=now - 121 * 60, paused_at=now - 120 * 60)
+        self.assertEqual(self.tick(), "working")
+        self.assertEqual(self.swarm.cancelled, [])
+
+    def test_time_limit_keeps_branch_and_reports_gate_step_on_failure(self):
+        self.ready(5); self.tick()
+        self.b.state["active"]["started"] -= 121 * 60
+        self.swarm.tasks["task-1"]["branch"] = "goober/task-1"
+        self.swarm.changed_files = ["README.md"]
+        self.swarm.git_result = "[GIT ERROR] target-repository gate failed; nothing pushed. Pre-push gate failed at 'tests': failed"
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(len(self.swarm.git_calls), 1)
+        comment = self.gh.posted("/comments")[-1][2]["body"]
+        self.assertIn("goober/task-1", comment)
+        self.assertIn("step **tests**", comment)
+        self.assertIn("nothing was pushed", comment)
 
     def test_done_with_push_closes_done_reviews_and_watches(self):
         self.ready(5); self.tick()
@@ -570,6 +608,22 @@ class ProjectMode(unittest.TestCase):
         self.assertEqual(self.tick(), "closed #8 as goober:blocked")
         self.assertEqual(self.board.moves, [(8, "In progress"), (8, "Blocked")])
         self.assertEqual(self.board.items[8].status, "Blocked")
+
+    def test_time_limit_gates_branch_work_and_moves_issue_to_in_review(self):
+        self.queue(12)
+        self.assertEqual(self.tick(), "started #12")
+        now = time.time()
+        self.b.state["active"]["started"] = now - 121 * 60
+        self.swarm.tasks["task-1"].update(opened_at=now - 121 * 60, branch="goober/task-1")
+        self.swarm.changed_files = ["README.md"]
+        self.swarm.git_result = "[GIT OK] pushed goober/task-1 and opened/updated https://github.com/goober-swarm/goober-swarm/pull/42."
+        self.assertEqual(self.tick(), "closed #12 as goober:done")
+        self.assertEqual(self.board.items[12].status, "In review")
+        self.assertEqual(len(self.swarm.git_calls), 1)
+        self.assertIn("Fixes #12", self.swarm.git_calls[0][1])
+        comment = self.gh.posted("/comments")[-1][2]["body"]
+        self.assertIn("unreviewed", comment)
+        self.assertIn("pull/42", comment)
 
     def test_in_review_issue_is_reviewed_once_and_returned_to_in_review(self):
         self.queue(9, status="In review", labels=("prospect",))

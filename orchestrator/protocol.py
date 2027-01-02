@@ -1036,6 +1036,16 @@ class SwarmOrchestrator:
         if res and task is not None and action == "COMMIT" and res != "ALREADY_WAITING": task["no_push"] = "nobody allowed it"
         return res
 
+    async def ship_task(self, tid: str, message: str) -> Optional[str]:
+        """The gated commit for a task from outside its turns (the issue bridge at its time limit), in the task's own
+        checkout. None: it needs the person's permission first."""
+        t = self.tasks.get(tid)
+        ws = self.task_ws(t)
+        if not ws: return "[GIT ERROR] The task has no checkout of its own; nothing was pushed."
+        token = TASK_WS.set(ws)
+        try: return await self._request_git(t, tid, t.get("lead") or "ORCHESTRATOR", "COMMIT", message, "")
+        finally: TASK_WS.reset(token)
+
     async def decide_run(self, rid: str, decision: str, pattern: str = "", for_task: bool = False) -> str:
         """The person's answer to a waiting step ("expired" when there was none): allow (once) | task (this and the rest of the task, #352) | always
         (allowlist `pattern` or the command) | deny. It runs in the task's own checkout."""

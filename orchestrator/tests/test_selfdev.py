@@ -294,6 +294,31 @@ class GatedPush(unittest.TestCase):
         self.assertEqual(SD.read_pushes(self.state), [])
         self.assertNotEqual(must(self.work, "rev-parse", "HEAD").strip(), before)   # the commit is kept locally
 
+    def test_clone_step_failure_says_the_change_is_not_at_fault_and_keeps_branch(self):
+        """#393: a failed gate clone is the gate's git/network fault, not the Goober's change."""
+        before = self.origin_head()
+        (self.work / "new.txt").write_text("hi")
+        detail = "Couldn't make the gate's clone (a git or network problem, not a test failure; the code was not tested)"
+        with mock.patch.object(self, "gate", side_effect=lambda repo, sha: SD.GateResult(False, "clone", detail)):
+            res = self.push()
+        self.assertIn("[GIT ERROR] Pre-push gate failed at 'clone'", res)
+        self.assertIn("Your change is not at fault", res)
+        self.assertIn("NOTHING was pushed", res)
+        self.assertIn(detail, res)
+        self.assertEqual(self.origin_head(), before)
+        self.assertFalse(self.origin_has("goober/task-1"))
+        self.assertEqual(self.prs, [])
+        self.assertEqual(SD.read_pushes(self.state), [])
+        self.assertEqual(must(self.work, "branch", "--show-current").strip(), "goober/task-1")
+        self.assertNotEqual(must(self.work, "rev-parse", "HEAD").strip(), before)   # the commit is kept locally
+
+    def test_non_clone_gate_failure_still_asks_for_a_fix(self):
+        (self.work / "new.txt").write_text("hi")
+        self.gate_ok = False
+        res = self.push()
+        self.assertIn("Fix it and @GIT:COMMIT again", res)
+        self.assertNotIn("not at fault", res)
+
     def test_work_on_another_branch_moves_to_the_task_branch(self):
         must(self.work, "checkout", "-q", "-b", "feature")
         (self.work / "new.txt").write_text("hi")
