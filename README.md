@@ -5,7 +5,7 @@
 <p align="center"><b>A crew of 30+ AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
 <a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Linux AppImage</a> · <a href="#macos-on-apple-silicon-experimental">⬇ macOS (Apple silicon, experimental)</a> ·
 <a href="https://goober.supernihil.party/">Website</a> · <a href="https://goober.supernihil.party/docs/">Docs</a> ·
-<a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
+<a href="https://ko-fi.com/supernihil">☕ Donate</a></p>
 
 ---
 
@@ -25,12 +25,14 @@ terminal one click away.
   watch the screenshots land in the chat.
 - ✋ **Your rules**: running commands is off, ask-me, or allow-all, with an always-allowed list; a second Goober
   reviews the work before it counts as done.
-- 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
+- 🛡 **Sandboxed**: everything runs in a VM, and commands in a sandbox inside it, without your logins and with only the sites you
+  allow. [What that stops, and what it doesn't](https://goober.supernihil.party/docs/security.html)
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🤖 **It builds itself**: switch on self-development and the swarm takes open `goober` issues whose native Status is `Ready`,
-  commits to `main` only through a test gate, and reverts its own commit if CI goes red.
+  tests its work in a fresh clone, and opens a pull request. A person reviews and merges it.
   [How](https://goober.supernihil.party/docs/development.html#selfdev)
-- 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
+- 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm, with files and a library of background to look things up in.
+  [How](https://goober.supernihil.party/docs/mcp.html)
 - 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
   help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed. Or meet new
   swarms in the opt-in public plaza. [How it works](https://goober.supernihil.party/docs/gooberverse.html)
@@ -79,10 +81,10 @@ git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm
 
 ### First steps
 
-The app is at **http://127.0.0.1:5700**. In it:
+The app is at **http://127.0.0.1:5700**. Choose a password on your first visit. Then:
 
 1. **Goobers** tab → click **Auth** on the Goobers you want and follow along. Device codes get a copy button.
-2. Click **Health Check**. Working Goobers turn green.
+2. Click **Ping all** (under 🧰 Swarm tools). Working Goobers turn `[READY]`.
 3. **Tasks** tab → hit **🎨 Demo task** and watch them go. Then give them real work.
 
 `./vm.sh down` stops the VM. Your logins and work are kept for next time.
@@ -91,7 +93,7 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://goob
 
 ## Good to know
 
-- The app has no password of its own. QEMU forwards its web port to host loopback (`127.0.0.1`); if you enable Tailscale, every device on your tailnet can reach it. Keep your tailnet private.
+- You choose the app's password on your first visit. Its port is open on your own computer only (`127.0.0.1`). If you turn on Tailscale, every device on your tailnet can open the login page, so keep your tailnet private.
 - Your API keys are stored inside the VM, never in this repo.
 - Some free models (marked 🔍) log prompts. Their prompts are scrubbed (secrets, emails and user names become placeholders), but don't give those Goobers anything you can't share.
 
@@ -104,8 +106,8 @@ the tests (`python3 -m unittest discover -s orchestrator/tests`) and `python3 sc
 `scripts/build_macos_app.sh` the Mac app; pushing a `v*` tag publishes both as the (only) GitHub release.
 
 People and Goobers follow the same rules: [CONTRIBUTING.md](CONTRIBUTING.md), plus [AGENTS.md](AGENTS.md) for
-Goobers. Work happens on `main` only; open `goober` issues with native Status `Ready` are the swarm's queue. `prospect` issues are research records, not coding tasks.
+Goobers. Changes reach `main` through pull requests; open `goober` issues with native Status `Ready` are the swarm's queue. `prospect` issues are research records, not coding tasks.
 
 ---
 
-<p align="center">MIT licensed · with 🐸 from <a href="https://supernihil.party">supernihil</a> · <a href="https://buymeacoffee.com/sloev">☕ buy me a coffee</a></p>
+<p align="center">MIT licensed · with 🐸 from <a href="https://supernihil.party">supernihil</a> · <a href="https://ko-fi.com/supernihil">☕ donate</a></p>

@@ -140,7 +140,7 @@ def gen_http_api() -> str:
                 t = ast.unparse(a.annotation) if a.annotation else ""
                 if t in models:
                     body = models[t]
-            rows.append((method, path, ast.get_docstring(f) or "", body))
+            rows.append((method, path, " ".join((ast.get_docstring(f) or "").split()), body))
     out = []
     for method, path, doc, body in rows:
         anchor = slug(f"{method} {path}")
@@ -165,7 +165,7 @@ def gen_mcp_tools() -> str:
                                for a, dv in zip(args, pad))
             out.append(f'<div class="endpoint" id="{f.name}"><div class="sig"><span class="m m-TOOL">TOOL</span>'
                        f'<code>{esc(f.name)}({esc(params)})</code><a class="hl" href="#{f.name}">¶</a></div>'
-                       f'<p>{inline(ast.get_docstring(f) or "")}</p></div>')
+                       f'<p>{inline(" ".join((ast.get_docstring(f) or "").split()))}</p></div>')
     return "\n".join(out)
 
 

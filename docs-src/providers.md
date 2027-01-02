@@ -1,5 +1,8 @@
 # Providers, Models, Runtimes & the self-expanding swarm {#providers}
 
+> Looking for who works today, and what each one costs? See [the Goobers](goobers.html). To find new free models from the app, see
+> [the Scout tab](webapp.html#scout-tab). This page is for people who work on the swarm itself.
+
 This page is the working plan for [issue #7](https://github.com/goober-swarm/goober-swarm/issues/7):
 turning the swarm into a self-expanding workforce of specialised Goobers. Milestone 1 (the data
 layer) is merged into the orchestrator; the later milestones build on it. Each milestone keeps the
@@ -398,7 +401,7 @@ The `goober_web` tool asks a private [SearXNG](https://docs.searxng.org/) in the
 `127.0.0.1:8888`, installed by `scripts/install-searxng.sh`). SearXNG sends each query to several engines (Google,
 DuckDuckGo, Brave, Wikipedia and others) and keeps what answers, so one engine's bot check no longer leaves the swarm
 without search; the answer names the engines that answered. When SearXNG is missing, fails or finds nothing, the `goober_web` tool
-falls back to DuckDuckGo's HTML page, paced and paused on its bot check as before. Settings → *SearXNG for gopher_web*
+falls back to DuckDuckGo's HTML page, paced and paused on its bot check as before. Settings → *SearXNG for goober_web*
 holds the URL (default `http://127.0.0.1:8888`; empty means DuckDuckGo only).
 
 SearXNG runs as its own `goober-search` user from a root-owned venv in `/opt/goober-searxng`, pinned to one SearXNG
@@ -559,7 +562,7 @@ Prepare both the source code and a running Goober Swarm deployment for continuou
 
 ### Dedicated deployment and remote operations channel
 
-The detailed [SSH deployment broker design](ssh-deployment.md) defines the proposed trust boundary, request contract, credential handling, deployment transaction, approvals, failure behavior, and acceptance tests. It is design-only; no remote access is implemented.
+The detailed [SSH deployment broker design](https://github.com/goober-swarm/goober-swarm/blob/main/docs-src/ssh-deployment.md) defines the proposed trust boundary, request contract, credential handling, deployment transaction, approvals, failure behavior, and acceptance tests. It is design-only; no remote access is implemented.
 
 Plan for a dedicated, SSH-based deployment and host-operations capability if the product
 needs to manage provisioned VMs beyond the current image/provisioning workflow. Treat

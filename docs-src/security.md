@@ -43,7 +43,7 @@ Goober does the same harm through it.
 
 ## If something looks wrong {#wrong}
 
-1. Press **⏻ SWARM ON**. That stops every Goober at once. `./vm.sh down` turns the whole VM off.
+1. Press the big **⏻ SWARM ON** button, so that it says **SWARM OFF**. That stops every Goober at once. `./vm.sh down` turns the whole VM off.
 2. Open Settings → **Connections**, and **Save** the log. The task's own page shows every command and page.
 3. Take back what the swarm could use: sign the CLIs out at their providers, and make new keys and a new GitHub token.
 4. `./vm.sh backup`, then `./vm.sh reset-state` starts with an empty VM. Nothing from inside the old one is kept.
@@ -123,6 +123,7 @@ instructions, but a model can fall for it anyway. So the swarm remembers what a 
 | What a command downloads from a site | Pushes and pull requests |
 | Messages from other swarms | Comments and new issues on GitHub |
 | Text files attached to the task, by you or an MCP client | |
+| Pages a Goober looks up in the task's [library](mcp.html#library) | |
 
 This also holds with *Allow everything*. The question says what the task read. Answer it with **Allow once**, **Allow everything in this
 task** or **Deny**. *Everything in this task* also answers the questions that wait, and lasts until the task ends. A site that isn't

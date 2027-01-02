@@ -36,8 +36,8 @@ The app is a web app, so the swarm does not have to live on the machine in front
 hypervisor on the device you are typing on, which is why it is first:
 
 - **[Tailscale](configuration.html#tailscale) is already built in** (VMs from v2.6.0): the VM joins your tailnet,
-  and any device you own opens `http://goober-swarm.<tailnet>:5700`. The swarm has no password of its own —
-  the tailnet is the boundary, so keep it to your own devices.
+  and any device you own opens `http://goober-swarm.<tailnet>:5700`. You sign in with your
+  [swarm password](configuration.html#service-credential); still, keep the tailnet to your own devices.
 - **plain SSH tunnel** for one machine: `ssh -L 5700:127.0.0.1:5700 user@vmhost`, then open
   `http://127.0.0.1:5700` locally. Zero changes; the MCP listener behaves the same (see `mcp.html` for the
   loopback Host/Origin rule).
