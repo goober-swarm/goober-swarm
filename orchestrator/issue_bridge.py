@@ -539,7 +539,7 @@ class IssueBridge:
             ended = t.get("paused_at", now) if t.get("status") == "PAUSED" else now
             if ended - started > self.config["max_task_minutes"] * 60:
                 ws = self.swarm.task_ws(t)
-                changed = ws.changed()
+                changed = ws.changed() if ws else []
                 if changed:
                     branch = t.get("branch") or selfdev.task_branch(a["task"])
                     message = f"Fixes #{a['issue']}: {a.get('title') or 'issue bridge task'} (issue bridge timeout)"

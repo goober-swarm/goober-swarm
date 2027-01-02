@@ -183,6 +183,14 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.swarm.git_calls, [])
         self.assertIsNone(self.b.state["active"])
 
+    def test_time_limit_with_missing_workspace_cancels_and_blocks_without_changes(self):
+        self.ready(5); self.tick()
+        self.b.state["active"]["started"] -= 121 * 60
+        self.swarm.task_ws = lambda task: None
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertEqual(self.swarm.git_calls, [])
+
     def test_paused_time_does_not_count_toward_limit(self):
         self.ready(5); self.tick()
         now = time.time()
